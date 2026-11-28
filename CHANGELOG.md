@@ -6,6 +6,13 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Added
 
+- **AB#9926 — operators preview, set and read the roles a client hands to its mirrors.** `SetClientMirrorRoles -id <client>
+  -r <role>[,<role>] | --clear [--apply] [-j]` runs `Client.SetMirrorRoles-1` (System.Identity 3.9.0) as a dry run unless
+  `--apply` is given and prints one line per child tenant (status, roles before, roles after); a failed mirror, a refusal
+  (`MIRROR_ROLE_NOT_ALLOWED`, `CLIENT_NOT_CONFIDENTIAL`, `MIRROR_ROLE_NOT_FOUND`, `CONCURRENT_CHANGE`, `METHOD_FORBIDDEN`) or an
+  unknown client end non-zero. `GetClientMirrorRoles -id <client> [-j]` prints the list (`Client.MirrorRoleNames`). GraphQlDtos
+  imports `System.Identity-[3.9,4.0)`. **Requires identity services with System.Identity 3.9.0.** Docs:
+  `docs/identity-commands.md`, `docs/cli-usage-examples.md`.
 - **AB#8452 — a starter tenant created from the system tenant gets its default LLM cap.** `Create --blueprint
   System.Ai.Starter-<version>` with a person login of the system tenant then calls the AI service's `starterDefault`
   endpoint for the new tenant (the cluster's default monthly cap on the central key, created once, never changed), as MCP
