@@ -71,8 +71,11 @@ Tests: `tests/ManagementTool.Tests/CkModelFileInspectorTests.cs`, `ImportConstru
 
 ### Tenant upgrade guard for the file import (CK v2 F2.5)
 
-`ImportCk -f <file>` is guarded by the service like `ImportFromCatalog`: a file that would break an installed model - a `System` file
-included - is refused with `409 CK_UPGRADE_BLOCKED`, nothing is imported. The command calls the additive SDK overload
+`ImportCk -f <file>` is guarded by the service like `ImportFromCatalog`: a file that would break an installed model is refused with
+`409 CK_UPGRADE_BLOCKED`, nothing is imported. A `System` / `System.*` model never gets that far: since asset-repo AB#9293 `ImportCk`,
+`ImportFromCatalog` and its set form refuse service-managed models with `403 CK_SERVICE_MANAGED_MODEL` (any version, forced or not);
+they are upgraded by updating the services. The help of `ImportCk`, `ImportFromCatalog` and `CheckUpgrade` says so (AB#9338, text in
+`Asset/CkModelLibraries/ServiceManagedModelHelp.cs`; `CheckUpgrade` answers for a System model like for any other, as a read-only preview). The command calls the additive SDK overload
 `ImportCkModelAsync(tenantId, path, forceBreakingUpdate)`, logs the blockers (`UpgradeGuardReport`, level Error), and fails with a
 `ToolException` whose message carries `CK_UPGRADE_BLOCKED` (non-zero exit code, as for `ImportFromCatalog`).
 

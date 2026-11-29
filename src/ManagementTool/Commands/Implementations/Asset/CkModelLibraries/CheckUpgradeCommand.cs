@@ -16,8 +16,8 @@ internal class CheckUpgradeCommand : ServiceClientOctoCommand<IAssetServicesClie
         IAssetServicesClient assetServicesClient, IAuthenticationService authenticationService)
         : base(logger, Constants.AssetRepositoryServicesGroup, "CheckUpgrade",
             "Pre-flight check for CK model upgrade/migration. 'Breaking Changes' is the migration view of the model itself; " +
-            "'Would break' (isBlocked/blockers) is the tenant upgrade guard: which installed models the import would break, " +
-            "also for System.",
+            "'Would break' (isBlocked/blockers) is the tenant upgrade guard: which installed models the import would break. " +
+            $"{ServiceManagedModelHelp.ServiceManagedCheckUpgrade}",
             options, assetServicesClient, authenticationService)
     {
         _catalogNameArg = CommandArgumentValue.AddArgument("cn", "catalogName", ["Catalog name"], true, 1);
@@ -57,6 +57,10 @@ internal class CheckUpgradeCommand : ServiceClientOctoCommand<IAssetServicesClie
                       - EnergyCommunity.Registration-2.8.0: exact pin Basic-2.4.0: Basic-2.5.0 replaces it
                           resolve: update EnergyCommunity.Registration to 2.10.0 first
                     """),
+            ],
+            Notes:
+            [
+                $"{ServiceManagedModelHelp.ServiceManagedCheckUpgrade}"
             ]
         );
 
