@@ -1,6 +1,6 @@
 ---
 description: Project structure, key services, configuration files, environment variables and the command categories of octo-cli.
-applies_to: src/ManagementTool/*.cs, **/Services/**, *.csproj, Octo.Cli.sln, devops-build/**
+applies_to: ["src/ManagementTool/*.cs", "**/Services/**", "*.csproj", "Octo.Cli.sln", "devops-build/**"]
 ---
 
 # Architecture and configuration

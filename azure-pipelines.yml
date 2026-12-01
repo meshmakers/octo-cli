@@ -57,7 +57,7 @@ resources:
       type: github
       name: meshmakers/octo-pipeline-templates
       endpoint: meshmakers-access-token
-      ref: refs/tags/tpl-v1.15.0
+      ref: refs/heads/philipp/AB#9304_agent-docs-toolsref
 
 trigger:
   batch: true
