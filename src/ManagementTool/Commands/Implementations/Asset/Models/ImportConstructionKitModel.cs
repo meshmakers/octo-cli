@@ -24,8 +24,8 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
             "Accepted: a compiled CK model (json, yaml or a zip of one) or a zip of the source ConstructionKit/ folder (a zip that holds " +
             "ckModel.yaml); the service compiles a source zip like ValidateCk and refuses compile errors with CK_MODEL_COMPILE_FAILED " +
             "(file and element of each error) before anything is imported. " +
-            "The tenant upgrade guard refuses a file that would break an installed model (also for System) with CK_UPGRADE_BLOCKED; " +
-            "--forceBreakingUpdate overrides it. " +
+            "The tenant upgrade guard refuses a file that would break an installed model with CK_UPGRADE_BLOCKED; " +
+            "--forceBreakingUpdate overrides it. " + $"{ServiceManagedModelHelp.ServiceManagedImportRefusal} " +
             "Requires the tenant role DataModelManagement (TenantOwners carry it); otherwise 403 DataModelManagementRequired.",
             options, botServicesClient, authenticationService)
     {
@@ -37,7 +37,7 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
         // -f is the file, so the override of the tenant upgrade guard has its own name (the same as for the blueprints).
         _forceBreakingUpdateArg = CommandArgumentValue.AddArgument("fbu", "forceBreakingUpdate",
             [
-                "Import although the file would break an installed CK model (tenant upgrade guard, also for System).",
+                "Import although the file would break an installed CK model (tenant upgrade guard). It does not apply to System models: they are always refused (403 CK_SERVICE_MANAGED_MODEL).",
                 "The broken models become ResolveFailed or the tenant may fail to load. Without it the service refuses with CK_UPGRADE_BLOCKED and nothing is changed. Needs the data model management role."
             ],
             false, 0);
@@ -69,6 +69,10 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
                     new CodeSampleArgument(_forceBreakingUpdateArg),
                 ],
                     description: "Import although the file breaks an installed model (deliberate override of the tenant upgrade guard)"),
+            ],
+            Notes:
+            [
+                $"{ServiceManagedModelHelp.ServiceManagedImportRefusal}"
             ]
         );
 
