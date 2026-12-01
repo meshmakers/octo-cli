@@ -21,7 +21,7 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
         : base(logger, Constants.AssetRepositoryServicesGroup, "ImportFromCatalog",
             "Imports one or more CK models from a catalog with all dependencies. A comma-separated -m list is imported as one " +
             "set (judged together by the tenant upgrade guard, sent in dependency order). Use -w to wait for completion. " +
-            $"{ServiceManagedModelHelp.ServiceManagedImportRefusal} One System model in the set (requested or by catalog content) refuses the whole set. " +
+            $"{ServiceManagedModelHelp.ServiceManagedCatalogSkip} " +
             "Requires the tenant role DataModelManagement (TenantOwners carry it); otherwise 403 DataModelManagementRequired.",
             options, botServicesClient, authenticationService)
     {
@@ -32,7 +32,7 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
         _forceArg = CommandArgumentValue.AddArgument("f", "force",
             ["Import even if the update would break installed models (tenant upgrade guard). The broken models " +
              "become ResolveFailed until they are updated; without this option the import is refused and nothing is changed. " +
-             "It does not apply to System models: they are always refused (403 CK_SERVICE_MANAGED_MODEL)"],
+             "It does not apply to System models: they are never imported (skipped, or refused with 403 CK_SERVICE_MANAGED_MODEL)"],
             false, 0);
     }
 
@@ -72,8 +72,7 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
             ],
             Notes:
             [
-                $"{ServiceManagedModelHelp.ServiceManagedImportRefusal}" +
-                " One System model in the set (requested or by catalog content) refuses the whole set."
+                $"{ServiceManagedModelHelp.ServiceManagedCatalogSkip}"
             ]
         );
 

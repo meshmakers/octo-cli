@@ -71,8 +71,9 @@ All notable changes to octo-cli are listed here. Newest first.
 ### Changed
 
 - **AB#9338 — CK import help on System models.** The help and the generated command reference of `ImportCk`, `ImportFromCatalog` and
-  `CheckUpgrade` say that System and System.* models are service-managed, are refused with `403 CK_SERVICE_MANAGED_MODEL` (also with the
-  force option) and are upgraded by updating the services; the phrase "also for System" is gone. `CheckUpgrade` is described as a
+  `CheckUpgrade` say that System and System.* models are service-managed and are upgraded by updating the services: `ImportCk` refuses them
+  with `403 CK_SERVICE_MANAGED_MODEL` (also with the force option), `ImportFromCatalog` skips them in its dependency resolution (403 only
+  when the catalog content behind another id is a System model); the phrase "also for System" is gone. `CheckUpgrade` is described as a
   read-only preview for them. Help text only, no behaviour change.
 - **AB#9059 — tests ready for the obsolete stream-data REST methods.** `AddArchiveColumnCommandTests` and
   `ComputedColumnBackfillCommandTests` assert that the REST methods `AddArchiveColumnAsync` / `AddComputedColumnAsync`

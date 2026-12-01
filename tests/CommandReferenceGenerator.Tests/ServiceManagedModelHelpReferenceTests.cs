@@ -12,18 +12,34 @@ public class ServiceManagedModelHelpReferenceTests
 {
     private const string Refusal = "System and System.* models are service-managed: the import refuses them with 403 CK_SERVICE_MANAGED_MODEL";
 
+    // ImportFromCatalog resolves the dependencies first; the resolution skips System models, so the command never sends them.
+    private const string CatalogSkip = "System and System.* models are service-managed: ImportFromCatalog does not import them.";
+
+    // MarkdownRenderer escapes braces for MDX, so an unresolved constant would render as "&#123;ServiceManaged...&#125;".
+    private const string UnresolvedConstant = "&#123;ServiceManaged";
+
     [Theory]
-    [InlineData("Models/ImportConstructionKitModel.cs", "ImportCk")]
-    [InlineData("CkModelLibraries/ImportFromCatalogCommand.cs", "ImportFromCatalog")]
-    public void ImportCommands_StateTheRefusal_InDescriptionAndNotes(string file, string verb)
+    [InlineData("Models/ImportConstructionKitModel.cs", "ImportCk", Refusal)]
+    [InlineData("CkModelLibraries/ImportFromCatalogCommand.cs", "ImportFromCatalog", CatalogSkip)]
+    public void ImportCommands_StateTheServiceManagedRule_InDescriptionAndNotes(string file, string verb, string statement)
     {
         var markdown = Render(file, verb);
 
-        Assert.Contains(Refusal, markdown);
+        Assert.Contains(statement, markdown);
         Assert.Contains("## Notes", markdown);
-        Assert.Equal(2, CountOf(markdown, Refusal)); // intro paragraph and note
+        Assert.Equal(2, CountOf(markdown, statement)); // intro paragraph and note
         Assert.DoesNotContain("also for System", markdown);
-        Assert.DoesNotContain("{ServiceManaged", markdown); // every constant resolved
+        Assert.DoesNotContain(UnresolvedConstant, markdown); // every constant resolved
+    }
+
+    [Fact]
+    public void ImportFromCatalog_DoesNotClaimARequestedSystemModelRefusesTheSet()
+    {
+        var markdown = Render("CkModelLibraries/ImportFromCatalogCommand.cs", "ImportFromCatalog");
+
+        Assert.Contains("The dependency resolution skips them", markdown);
+        Assert.DoesNotContain("refuses the whole set", markdown);
+        Assert.DoesNotContain(Refusal, markdown);
     }
 
     [Fact]
@@ -32,9 +48,9 @@ public class ServiceManagedModelHelpReferenceTests
         var markdown = Render("CkModelLibraries/CheckUpgradeCommand.cs", "CheckUpgrade");
 
         Assert.Contains("For a System or System.* model CheckUpgrade answers like for any other model", markdown);
-        Assert.Contains("refuse System models with 403 CK_SERVICE_MANAGED_MODEL", markdown);
+        Assert.Contains("ImportCk refuses System models with 403 CK_SERVICE_MANAGED_MODEL and ImportFromCatalog skips them", markdown);
         Assert.DoesNotContain("also for System", markdown);
-        Assert.DoesNotContain("{ServiceManaged", markdown);
+        Assert.DoesNotContain(UnresolvedConstant, markdown);
     }
 
     private static string Render(string relativeFile, string verb)
