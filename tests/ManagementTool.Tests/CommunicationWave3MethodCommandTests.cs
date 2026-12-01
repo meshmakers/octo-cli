@@ -307,7 +307,7 @@ public class CommunicationWave3MethodCommandTests
         var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
             Create(Cases[name].Command, ["-pid", PipelineRtId]).Execute());
 
-        Assert.Contains("System.Communication 4.21.0 or newer", ex.Message);
+        Assert.Contains("System.Communication 4.22.0 or newer", ex.Message);
         AssertNoRestWrite();
     }
 

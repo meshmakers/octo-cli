@@ -61,7 +61,7 @@ names, arguments, confirmations and output are unchanged; the reads (`Get*`), `E
 | `MovePipelinesToAdapter` | `Pipeline.MoveToAdapter-1`, once per pipeline | each pipeline is reported on its own; a declared or platform error of one pipeline (unknown pipeline, `METHOD_TIMEOUT`, ...) is a failed item and the rest still move; only `METHOD_FORBIDDEN` (the caller) ends the command |
 | `DeployDataFlow` / `UndeployDataFlow` | `DataFlow.Deploy-1` / `Undeploy-1` | |
 | `DeployDeploymentSite` / `UndeployDeploymentSite` | `DeploymentSite.Deploy-1` / `Undeploy-1` | |
-| `DeployTriggers` / `UndeployTriggers` | `PipelineTrigger.DeployAll-1` / `UndeployAll-1` | static: every trigger of the tenant, or with `-tids` / `-pid` / `-dfid` only the selected ones (parameters `triggerRtIds` / `pipelineRtId` / `dataFlowRtId`, System.Communication 4.21.0, AB#9387); without an option the 4.19-shaped document without input |
+| `DeployTriggers` / `UndeployTriggers` | `PipelineTrigger.DeployAll-1` / `UndeployAll-1` | static: every trigger of the tenant, or with `-tids` / `-pid` / `-dfid` only the selected ones (parameters `triggerRtIds` / `pipelineRtId` / `dataFlowRtId`, System.Communication 4.22.0, AB#9387); without an option the 4.19-shaped document without input |
 | `DeployWorkload` / `UndeployWorkload` | `DeployableWorkload.Deploy-1` / `Undeploy-1` | on the client of the workload's concrete type |
 | `UpdateWorkloadChartVersion` | `DeployableWorkload.SetChartVersion-1` | on the client of the workload's concrete type |
 | `CancelQueuedExecution` | `AdapterPool.CancelQueuedExecution-1` | `EXECUTION_ALREADY_LEASED` / `QUEUED_EXECUTION_NOT_FOUND` are reported as before (warning, exit 0) |

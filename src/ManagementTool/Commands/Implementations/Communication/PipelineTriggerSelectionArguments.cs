@@ -6,7 +6,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 ///     AB#9387: reads the selection options of <c>DeployTriggers</c> and <c>UndeployTriggers</c>: <c>-tids</c> (comma-separated
 ///     trigger RtIds), <c>-pid</c> (the triggers of one pipeline) or <c>-dfid</c> (the triggers of one data flow), at most one
 ///     of them. Without any of them the command acts on every trigger of the tenant, as before. The server validates the ids
-///     (System.Communication 4.21.0 <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c>, parameters
+///     (System.Communication 4.22.0 <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c>, parameters
 ///     <c>triggerRtIds</c>, <c>pipelineRtId</c>, <c>dataFlowRtId</c>); this class only reads and passes them.
 /// </summary>
 /// <remarks>

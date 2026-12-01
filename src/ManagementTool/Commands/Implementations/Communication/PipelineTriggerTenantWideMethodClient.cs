@@ -6,11 +6,11 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 
 /// <summary>
 ///     AB#9387: <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c> WITHOUT a selection, with the documents the generator
-///     wrote for System.Communication 4.19 / 4.20 (no <c>$input</c>). From 4.21.0 the generated client declares
-///     <c>$input: SystemCommunicationPipelineTrigger…MethodInput</c>, a type a 4.19 / 4.20 server does not know, so the
+///     wrote for System.Communication 4.19 to 4.21 (no <c>$input</c>). From 4.22.0 the generated client declares
+///     <c>$input: SystemCommunicationPipelineTrigger…MethodInput</c>, a type a 4.19 to 4.21 server does not know, so the
 ///     tenant-wide call would fail there in GraphQL validation. With these documents <c>DeployTriggers</c> /
 ///     <c>UndeployTriggers</c> without options keep working against every server with the wave 3 methods
-///     (<see cref="CommunicationMethodCall.RequiredSystemCommunicationVersion" />); only a selection needs 4.21.0.
+///     (<see cref="CommunicationMethodCall.RequiredSystemCommunicationVersion" />); only a selection needs 4.22.0.
 ///     A test pins the documents.
 /// </summary>
 internal sealed class PipelineTriggerTenantWideMethodClient(ITenantClient tenantClient) : CkMethodClientBase(tenantClient)
