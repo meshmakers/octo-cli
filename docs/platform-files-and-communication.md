@@ -80,7 +80,10 @@ names, arguments, confirmations and output are unchanged; the reads (`Get*`), `E
   ends the command before any write (`Workload '<id>' not found.`).
 - **Runtime ids.** An argument that is no runtime id ends the command before any call (`<Name> '<value>' is not a valid
   id.`); otherwise the asset repository would refuse the variable in GraphQL validation, which reads like a service
-  without the method.
+  without the method. The same holds for every id of the trigger selection (`-tids` entries, `-pid`, `-dfid`: `TriggerRtId`,
+  `PipelineRtId`, `DataFlowRtId`), and an empty `-tids` list (`-tids ","` or a blank value) is refused locally
+  (`TriggerRtIds is empty: ...`), never read as "all triggers". So the 4.22.0 message of a selection only appears when
+  the server really lacks the selection parameters (AB#9387).
 - **No REST fallback.** A service without the method (the asset repository rejects the document in GraphQL validation, or
   `METHOD_HANDLER_NOT_AVAILABLE`) ends the command with a message that names communication controller services with
   System.Communication 4.19.0. Nothing was changed in that case. Roll out the communication controller with these methods

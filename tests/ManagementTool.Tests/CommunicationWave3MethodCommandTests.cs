@@ -311,6 +311,45 @@ public class CommunicationWave3MethodCommandTests
         AssertNoRestWrite();
     }
 
+    // AB#5701 review: a malformed selection is refused locally. Sent as is, the asset repository would refuse the
+    // OctoObjectId variable in GraphQL validation and the command would wrongly blame an older server (4.22.0 message).
+    [Theory]
+    [InlineData("DeployTriggers", "-tids", PipelineRtId + ",65f0c0ffee0000000000010", "TriggerRtId '65f0c0ffee0000000000010'")]
+    [InlineData("UndeployTriggers", "-tids", "not-an-id", "TriggerRtId 'not-an-id'")]
+    [InlineData("DeployTriggers", "-pid", "65f0c0ffee0000000000010", "PipelineRtId '65f0c0ffee0000000000010'")]
+    [InlineData("UndeployTriggers", "-pid", "xyz", "PipelineRtId 'xyz'")]
+    [InlineData("DeployTriggers", "-dfid", "123", "DataFlowRtId '123'")]
+    [InlineData("UndeployTriggers", "-dfid", "65f0c0ffee000000000001zz", "DataFlowRtId '65f0c0ffee000000000001zz'")]
+    public async Task TriggerCommand_AnInvalidSelectionId_FailsBeforeAnyCall_InsteadOfTheVersionMessage(string name,
+        string option, string value, string expected)
+    {
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, [option, value]).Execute());
+
+        Assert.Equal($"{expected} is not a valid id.", ex.Message);
+        Assert.DoesNotContain("4.22.0", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(_requests);
+        Assert.Empty(_queries);
+        AssertNoRestWrite();
+    }
+
+    [Theory]
+    [InlineData("DeployTriggers", ",")]
+    [InlineData("UndeployTriggers", ",")]
+    [InlineData("DeployTriggers", " , ,")]
+    [InlineData("UndeployTriggers", " ")]
+    public async Task TriggerCommand_AnEmptyTriggerList_IsRefusedBeforeAnyCall_AndNeverMeansAllTriggers(string name,
+        string value)
+    {
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, ["-tids", value]).Execute());
+
+        Assert.StartsWith("TriggerRtIds is empty: give at least one trigger runtime id with -tids", ex.Message);
+        Assert.Empty(_requests);
+        Assert.Empty(_queries);
+        AssertNoRestWrite();
+    }
+
     [Theory]
     [InlineData("DeployTriggers", "PIPELINE_TRIGGERS_DEPLOY_FAILED")]
     [InlineData("UndeployTriggers", "PIPELINE_TRIGGERS_UNDEPLOY_FAILED")]
