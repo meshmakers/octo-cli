@@ -3,7 +3,7 @@ using Meshmakers.Octo.Frontend.CommandReferenceGenerator;
 namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 
 /// <summary>
-///     AB#9338: the generated command reference of the CK import commands says that System and System.* models are
+///     The generated command reference of the CK import commands says that System and System.* models are
 ///     service-managed and refused (403 CK_SERVICE_MANAGED_MODEL), and no longer that the upgrade guard applies "also for
 ///     System". Runs the generator's extraction and rendering on the real command sources, with the constants collected as
 ///     Program.cs collects them.
@@ -37,7 +37,8 @@ public class ServiceManagedModelHelpReferenceTests
     {
         var markdown = Render("CkModelLibraries/ImportFromCatalogCommand.cs", "ImportFromCatalog");
 
-        Assert.Contains("The dependency resolution skips them", markdown);
+        Assert.Contains("The dependency resolution skips them with action none or incompatible", markdown);
+        Assert.Contains("a model that needs a System version other than the installed one is not imported either", markdown);
         Assert.DoesNotContain("refuses the whole set", markdown);
         Assert.DoesNotContain(Refusal, markdown);
     }
