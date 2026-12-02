@@ -61,7 +61,7 @@ names, arguments, confirmations and output are unchanged; the reads (`Get*`), `E
 | `MovePipelinesToAdapter` | `Pipeline.MoveToAdapter-1`, once per pipeline | each pipeline is reported on its own; a declared or platform error of one pipeline (unknown pipeline, `METHOD_TIMEOUT`, ...) is a failed item and the rest still move; only `METHOD_FORBIDDEN` (the caller) ends the command |
 | `DeployDataFlow` / `UndeployDataFlow` | `DataFlow.Deploy-1` / `Undeploy-1` | |
 | `DeployDeploymentSite` / `UndeployDeploymentSite` | `DeploymentSite.Deploy-1` / `Undeploy-1` | |
-| `DeployTriggers` / `UndeployTriggers` | `PipelineTrigger.DeployAll-1` / `UndeployAll-1` | static: every trigger of the tenant |
+| `DeployTriggers` / `UndeployTriggers` | `PipelineTrigger.DeployAll-1` / `UndeployAll-1` | static: every trigger of the tenant, or with `-tids` / `-pid` / `-dfid` only the selected ones (parameters `triggerRtIds` / `pipelineRtId` / `dataFlowRtId`, System.Communication 4.24.0, AB#9387); without an option the 4.19-shaped document without input |
 | `DeployWorkload` / `UndeployWorkload` | `DeployableWorkload.Deploy-1` / `Undeploy-1` | on the client of the workload's concrete type |
 | `UpdateWorkloadChartVersion` | `DeployableWorkload.SetChartVersion-1` | on the client of the workload's concrete type |
 | `CancelQueuedExecution` | `AdapterPool.CancelQueuedExecution-1` | `EXECUTION_ALREADY_LEASED` / `QUEUED_EXECUTION_NOT_FOUND` are reported as before (warning, exit 0) |
@@ -80,7 +80,10 @@ names, arguments, confirmations and output are unchanged; the reads (`Get*`), `E
   ends the command before any write (`Workload '<id>' not found.`).
 - **Runtime ids.** An argument that is no runtime id ends the command before any call (`<Name> '<value>' is not a valid
   id.`); otherwise the asset repository would refuse the variable in GraphQL validation, which reads like a service
-  without the method.
+  without the method. The same holds for every id of the trigger selection (`-tids` entries, `-pid`, `-dfid`: `TriggerRtId`,
+  `PipelineRtId`, `DataFlowRtId`), and an empty `-tids` list (`-tids ","` or a blank value) is refused locally
+  (`TriggerRtIds is empty: ...`), never read as "all triggers". So the 4.24.0 message of a selection only appears when
+  the server really lacks the selection parameters (AB#9387).
 - **No REST fallback.** A service without the method (the asset repository rejects the document in GraphQL validation, or
   `METHOD_HANDLER_NOT_AVAILABLE`) ends the command with a message that names communication controller services with
   System.Communication 4.19.0. Nothing was changed in that case. Roll out the communication controller with these methods
@@ -165,8 +168,8 @@ rendering (`Status` stays the number). Tests: `PipelineExecutionFailureKindOutpu
 
 | Command | Parameters | Description |
 |---------|-----------|-------------|
-| `DeployTriggers` | | Deploy all pipeline triggers for the tenant |
-| `UndeployTriggers` | | Undeploy all pipeline triggers for the tenant |
+| `DeployTriggers` | `-tids` / `-pid` / `-dfid` (optional, at most one) | Deploy all pipeline triggers of the tenant, or only the selected ones |
+| `UndeployTriggers` | `-tids` / `-pid` / `-dfid` (optional, at most one) | Undeploy all pipeline triggers of the tenant, or only the selected ones |
 
 ### Pools
 
