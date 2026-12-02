@@ -70,6 +70,12 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
+- **AB#9286 — waited jobs print their warnings; a restore with warnings only exits 0.** Every `-w` job command prints each
+  warning of the finished job (`JobDto.Warnings`; from an older bot `Reason` of a `SucceededWithWarnings` job), for example
+  "run ClearCache for the tenant" after a restore whose tenant notification failed. Such a restore now ends with
+  "restored with N warning(s)" and exit code **0** instead of the generic "restored with warnings … not fully restored" and
+  exit -5; failed archives and blocking not-checked rollups still exit -5. Needs octo-sdk with `JobDto.Warnings`. Docs:
+  `docs/tenant-data-operations.md`.
 - **AB#9338 — CK import help on System models.** The help and the generated command reference of `ImportCk`, `ImportFromCatalog` and
   `CheckUpgrade` say that System and System.* models are service-managed and are upgraded by updating the services: `ImportCk` refuses them
   with `403 CK_SERVICE_MANAGED_MODEL` (also with the force option), `ImportFromCatalog` skips them in its dependency resolution (403 only

@@ -1,4 +1,6 @@
 using FakeItEasy;
+using Meshmakers.Common.CommandLineParser;
+using Meshmakers.Common.CommandLineParser.Commands;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands;
@@ -12,7 +14,8 @@ namespace ManagementTool.Tests;
 
 /// <summary>
 ///     <c>Restore -w</c> must not report a plain "restored" when the finished job lists failed archives or rollups that
-///     could not be checked, and must end non-zero (AB#6969).
+///     could not be checked, and must end non-zero. A restore whose only warnings say what is still to do prints each
+///     warning and ends with exit code 0.
 /// </summary>
 public sealed class RestoreOutcomeTests : IDisposable
 {
@@ -87,6 +90,111 @@ public sealed class RestoreOutcomeTests : IDisposable
 
         Assert.Contains(logger.Entries, e => e.Message.EndsWith(" restored", StringComparison.Ordinal));
         Assert.Contains(logger.Entries, e => e.Message.Contains("not checked (info)"));
+    }
+
+    private const string NotificationWarning =
+        "Tenant 'acme' was restored, but the tenant-created notification failed: run ClearCache for the tenant.";
+
+    private const string SecondWarning =
+        "The tenant-deleted notification failed: run ClearCache for the tenant.";
+
+    [Fact]
+    public async Task Restore_Wait_WarningsOnly_PrintsEachWarningInsteadOfTheGenericText_AndExitsZero()
+    {
+        var job = new JobDto
+        {
+            Status = "Succeeded",
+            Outcome = "SucceededWithWarnings",
+            Reason = NotificationWarning + " " + SecondWarning,
+            Warnings = [NotificationWarning, SecondWarning],
+            FailedArchives = [],
+            NotCheckedRollups = []
+        };
+        var (command, logger) = NewRestore(job);
+
+        var exitCode = await RunThroughTheRunner(command);
+
+        Assert.Equal(0, exitCode);
+        var printed = logger.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
+        Assert.EndsWith(NotificationWarning, printed[0], StringComparison.Ordinal);
+        Assert.EndsWith(SecondWarning, printed[1], StringComparison.Ordinal);
+        Assert.Contains("restored with 2 warning(s)", printed[2]);
+        Assert.Equal(3, printed.Count);
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("restored with warnings"));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.EndsWith(" restored", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restore_Wait_OlderBotWithTheWarningOnlyInReason_PrintsTheReason_AndExitsZero()
+    {
+        var job = new JobDto { Status = "Succeeded", Outcome = "SucceededWithWarnings", Reason = NotificationWarning };
+        var (command, logger) = NewRestore(job);
+
+        var exitCode = await RunThroughTheRunner(command);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(logger.Entries,
+            e => e.Level == LogLevel.Warning && e.Message.EndsWith(NotificationWarning, StringComparison.Ordinal));
+        Assert.Contains(logger.Entries, e => e.Message.Contains("restored with 1 warning(s)"));
+    }
+
+    [Fact]
+    public async Task Restore_Wait_FailedArchiveAndWarning_PrintsTheWarning_AndExitsNonZero()
+    {
+        var job = new JobDto
+        {
+            Status = "Succeeded",
+            Outcome = "SucceededWithWarnings",
+            Warnings = [NotificationWarning],
+            FailedArchives = [new JobFailedArchiveDto("6700000000000000000000b1", "copy failed")]
+        };
+        var (command, logger) = NewRestore(job);
+
+        var exitCode = await RunThroughTheRunner(command);
+
+        Assert.Equal(-5, exitCode);
+        Assert.Contains(logger.Entries,
+            e => e.Level == LogLevel.Warning && e.Message.EndsWith(NotificationWarning, StringComparison.Ordinal));
+        var exception = await Assert.ThrowsAsync<ToolException>(() => NewRestore(job).Command.Execute());
+        Assert.Contains("restored with 1 failed archive(s): 6700000000000000000000b1", exception.Message);
+        Assert.Contains("The tenant is not fully restored.", exception.Message);
+    }
+
+    [Fact]
+    public async Task Restore_Wait_BlockingRollupAndWarning_ExitsNonZero()
+    {
+        var job = new JobDto
+        {
+            Status = "Succeeded",
+            Outcome = "SucceededWithWarnings",
+            Warnings = [NotificationWarning],
+            NotCheckedRollups = [new JobNotCheckedRollupDto("6700000000000000000000a1", "NoLiveTable", "no table")]
+        };
+        var (command, _) = NewRestore(job);
+
+        Assert.Equal(-5, await RunThroughTheRunner(command));
+    }
+
+    [Fact]
+    public async Task Restore_Wait_NoWarnings_IsRestoredPrintsNoWarning_AndExitsZero()
+    {
+        var job = new JobDto { Status = "Succeeded", Outcome = "Succeeded", Warnings = [] };
+        var (command, logger) = NewRestore(job);
+
+        var exitCode = await RunThroughTheRunner(command);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(logger.Entries, e => e.Message.EndsWith(" restored", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    private static Task<int> RunThroughTheRunner(RestoreTenant command)
+    {
+        var parser = A.Fake<ICommandParser>();
+        A.CallTo(() => parser.ParseAndValidateAsync(A<string?>._)).ReturnsLazily(() => command.Execute());
+        var contexts = A.Fake<IContextManager>();
+        A.CallTo(() => contexts.GetEffectiveContextName()).Returns("test");
+        return new Runner(new RecordingLogger<Runner>(), parser, contexts, ContextSelection.None).DoActionAsync();
     }
 
     [Fact]

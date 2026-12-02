@@ -13,6 +13,7 @@ using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants.Methods;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ManagementTool.Tests;
@@ -115,6 +116,36 @@ public sealed class DumpMethodCommandTests : IDisposable
         A.CallTo(() => _bot.DownloadDumpToFileAsync("child", "legacy-job", "backup.tar.gz", A<Action<long>>._))
             .MustHaveHappenedOnceExactly();
         Assert.Contains(logger.Entries, e => e.Message.Contains("is not the tenant of the context", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dump_ThroughTheJobApi_PrintsEachWarningOfTheFinishedJob()
+    {
+        A.CallTo(() => _bot.GetImportJobStatus("legacy-job")).Returns(new JobDto
+        {
+            Status = "Succeeded", Outcome = "SucceededWithWarnings", Reason = "First. Second.",
+            Warnings = ["First.", "Second."]
+        });
+        var logger = new RecordingLogger<DumpTenant>();
+
+        await Dump(logger, "-tid", "child", "-f", "backup.tar.gz").Execute();
+
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.EndsWith("First.", warnings[0], StringComparison.Ordinal);
+        Assert.EndsWith("Second.", warnings[1], StringComparison.Ordinal);
+        A.CallTo(() => _bot.DownloadDumpToFileAsync("child", "legacy-job", "backup.tar.gz", A<Action<long>>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Dump_ThroughTheJobApi_WithoutWarnings_PrintsNoWarning()
+    {
+        var logger = new RecordingLogger<DumpTenant>();
+
+        await Dump(logger, "-tid", "child", "-f", "backup.tar.gz").Execute();
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
     }
 
     [Fact]

@@ -67,6 +67,11 @@ internal abstract class JobOctoCommand(
                 LastCompletedJob = jobDto;
                 Logger.LogInformation("Job id \'{Id}\' has completed at \'{LocalTime}\'", id,
                     jobDto.StateChangedAt?.ToLocalTime());
+                foreach (var warning in JobWarnings.Of(jobDto))
+                {
+                    Logger.LogWarning("Job \'{Id}\' warning: {Warning}", id, warning);
+                }
+
                 break;
             }
 

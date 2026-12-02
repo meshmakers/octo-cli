@@ -4,17 +4,23 @@ using Microsoft.Extensions.Logging;
 namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 
 /// <summary>
-///     Turns the result of a finished restore job into the end of the command (AB#6969): a restore whose archives failed or
-///     whose rollups could not be checked must not be reported as a plain "restored", and the command exits non-zero.
+///     Turns the result of a finished restore job into the end of the command: a restore whose archives failed or whose
+///     rollups could not be checked must not be reported as a plain "restored", and the command exits non-zero. A restore
+///     whose only warnings say what an administrator still has to do (the job wait printed each of them) ends with a
+///     summary line and exit code 0.
 /// </summary>
 internal static class RestoreOutcome
 {
-    public static void ThrowIfWarnings(ILogger logger, string tenantId, string databaseName, JobDto job)
+    /// <summary>
+    ///     Throws when the tenant is not fully restored. Returns <c>true</c> when the restore finished with warnings only
+    ///     and the summary line was logged instead of the plain "restored"; <c>false</c> for a plain success.
+    /// </summary>
+    public static bool ThrowIfNotFullyRestored(ILogger logger, string tenantId, string databaseName, JobDto job)
     {
         if (!job.HasWarnings)
         {
             LogInformational(logger, job);
-            return;
+            return false;
         }
 
         var failed = job.FailedArchives ?? [];
@@ -39,12 +45,21 @@ internal static class RestoreOutcome
             }
         }
 
+        var blocking = notChecked.Where(r => r.IsBlocking).ToList();
+        var warnings = JobWarnings.Of(job);
+        if (failed.Count == 0 && blocking.Count == 0 && warnings.Count > 0)
+        {
+            logger.LogWarning(
+                "Tenant '{TenantId}' (database '{DatabaseName}') restored with {Count} warning(s); do what the warning(s) above say",
+                tenantId, databaseName, warnings.Count);
+            return true;
+        }
+
         var message = failed.Count > 0
             ? $"Tenant '{tenantId}' (database '{databaseName}') restored with {failed.Count} failed archive(s): " +
               string.Join(", ", failed.Select(a => a.ArchiveRtId))
             : $"Tenant '{tenantId}' (database '{databaseName}') restored with warnings";
 
-        var blocking = notChecked.Where(r => r.IsBlocking).ToList();
         if (blocking.Count > 0)
         {
             message += $"; {blocking.Count} rollup(s) not checked: " +
