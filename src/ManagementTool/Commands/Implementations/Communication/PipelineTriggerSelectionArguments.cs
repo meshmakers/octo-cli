@@ -7,7 +7,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 ///     AB#9387: reads the selection options of <c>DeployTriggers</c> and <c>UndeployTriggers</c>: <c>-tids</c> (comma-separated
 ///     trigger RtIds), <c>-pid</c> (the triggers of one pipeline) or <c>-dfid</c> (the triggers of one data flow), at most one
 ///     of them. Without any of them the command acts on every trigger of the tenant, as before. The server validates the
-///     selection (System.Communication 4.22.0 <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c>, parameters
+///     selection (System.Communication 4.24.0 <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c>, parameters
 ///     <c>triggerRtIds</c>, <c>pipelineRtId</c>, <c>dataFlowRtId</c>: unknown, foreign or non-trigger ids, more than one kind).
 /// </summary>
 /// <remarks>
@@ -16,7 +16,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 ///         name at least one (<c>-tids ","</c> or a blank value is refused). Both end the command before any call with a
 ///         <see cref="ServiceClientException" />: the method documents declare the ids as <c>OctoObjectId</c>, so the asset
 ///         repository would refuse such a variable in GraphQL validation, and the command would then wrongly name an older
-///         server (System.Communication 4.22.0) as the cause. With valid ids that message only appears when the server really
+///         server (System.Communication 4.24.0) as the cause. With valid ids that message only appears when the server really
 ///         lacks the selection parameters.
 ///     </para>
 ///     <para>

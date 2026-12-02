@@ -50,7 +50,7 @@ internal sealed class CommunicationMethodCall(
     ///     AB#9387: the <c>System.Communication</c> version whose <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c> take a
     ///     trigger selection (<c>triggerRtIds</c>, <c>pipelineRtId</c>, <c>dataFlowRtId</c>).
     /// </summary>
-    internal const string TriggerSelectionSystemCommunicationVersion = "4.22.0";
+    internal const string TriggerSelectionSystemCommunicationVersion = "4.24.0";
 
     /// <summary>The platform error code of a call whose target entity does not exist (or is of another type).</summary>
     internal const string TargetNotFoundCode = "METHOD_TARGET_NOT_FOUND";

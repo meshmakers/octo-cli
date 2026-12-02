@@ -307,12 +307,12 @@ public class CommunicationWave3MethodCommandTests
         var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
             Create(Cases[name].Command, ["-pid", PipelineRtId]).Execute());
 
-        Assert.Contains("System.Communication 4.22.0 or newer", ex.Message);
+        Assert.Contains("System.Communication 4.24.0 or newer", ex.Message);
         AssertNoRestWrite();
     }
 
     // AB#5701 review: a malformed selection is refused locally. Sent as is, the asset repository would refuse the
-    // OctoObjectId variable in GraphQL validation and the command would wrongly blame an older server (4.22.0 message).
+    // OctoObjectId variable in GraphQL validation and the command would wrongly blame an older server (4.24.0 message).
     [Theory]
     [InlineData("DeployTriggers", "-tids", PipelineRtId + ",65f0c0ffee0000000000010", "TriggerRtId '65f0c0ffee0000000000010'")]
     [InlineData("UndeployTriggers", "-tids", "not-an-id", "TriggerRtId 'not-an-id'")]
@@ -327,7 +327,7 @@ public class CommunicationWave3MethodCommandTests
             Create(Cases[name].Command, [option, value]).Execute());
 
         Assert.Equal($"{expected} is not a valid id.", ex.Message);
-        Assert.DoesNotContain("4.22.0", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("4.24.0", ex.Message, StringComparison.Ordinal);
         Assert.Empty(_requests);
         Assert.Empty(_queries);
         AssertNoRestWrite();

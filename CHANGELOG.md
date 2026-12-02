@@ -8,10 +8,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 - AB#9387: `DeployTriggers` and `UndeployTriggers` take an optional selection: `-tids` (comma-separated trigger runtime
   ids), `-pid` (the triggers of one pipeline) or `-dfid` (the triggers of one data flow), at most one. Only the selected
-  triggers change; every other trigger of the tenant keeps its schedule. A selection needs System.Communication 4.22.0
+  triggers change; every other trigger of the tenant keeps its schedule. A selection needs System.Communication 4.24.0
   (`PipelineTrigger.DeployAll-1` / `UndeployAll-1` parameters `triggerRtIds`, `pipelineRtId`, `dataFlowRtId`); without an
-  option the commands send the document of 4.19 to 4.21 (`PipelineTriggerTenantWideMethodClient`), so they keep working
-  against those servers. GraphQlDtos imports `System.Communication-[4.22,5.0)`. Every selection id must be a runtime id
+  option the commands send the document of 4.19 to 4.23 (`PipelineTriggerTenantWideMethodClient`), so they keep working
+  against those servers. GraphQlDtos imports `System.Communication-[4.24,5.0)`. Every selection id must be a runtime id
   and `-tids` must name at least one; otherwise the command ends before any call (`<Name> '<value>' is not a valid id.`,
   `TriggerRtIds is empty: ...`) instead of naming an older server as the cause.
 - **AB#9926 — operators preview, set and read the roles a client hands to its mirrors.** `SetClientMirrorRoles -id <client>

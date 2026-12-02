@@ -64,8 +64,8 @@ internal class DeployTriggersCommand : ServiceClientOctoCommand<ICommunicationSe
             _pipelineRtIdArg, _dataFlowRtIdArg);
         Logger.LogInformation("Selection: {Selection}", selection);
 
-        // AB#9387: without a selection the document of System.Communication 4.19 to 4.21 (no input), so the command keeps
-        // working against those servers; a selection needs 4.22.0.
+        // AB#9387: without a selection the document of System.Communication 4.19 to 4.23 (no input), so the command keeps
+        // working against those servers; a selection needs 4.24.0.
         if (selection.IsAll)
         {
             await _methods.RunAsync(RtPipelineTriggerMethodClient.DeployAllMethodId,
