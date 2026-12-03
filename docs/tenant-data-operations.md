@@ -42,7 +42,7 @@ logs `Tenant 'x' (database 'y') restored with N warning(s); do what the warning(
 warnings` and exits **0** (`RestoreOutcome.ThrowIfNotFullyRestored` returns `true`), when the bot sent `JobDto.Warnings`. From a bot that
 puts the text into `Reason` only, the warning is printed, but the restore ends as before (generic `restored with warnings`, exit -5): such a
 bot reports a failed rollup reconcile without a not-checked entry, so the CLI cannot tell it apart. A failed archive or a blocking not-checked rollup (also the bot's entry with cause
-`ReconcileFailed` for a rollup reconcile that failed) still ends with the `ToolException` above and exit -5, also when warnings were printed. Tests: `RestoreOutcomeTests` (`*Warning*`, exit
+`ReconcileFailed` for a rollup reconcile that failed) still ends with the `ToolException` above and exit -5, also when warnings were printed. The `ReconcileFailed` entry names no rollup; it is printed as `Rollup reconcile FAILED [ReconcileFailed]: <failed step>` and listed in the exception as `rollup reconcile failed: <failed step>`. Tests: `RestoreOutcomeTests` (`*Warning*`, exit
 codes through the real `Runner`), `DumpMethodCommandTests` (`Dump_ThroughTheJobApi_*`); `RestoreOutcomeContractTests` feeds the wire JSON captured in the bot tests (failed archive, clean, informational) through the real `BotServicesClient` into the command.
 
 ## Archive commands run the System.StreamData methods

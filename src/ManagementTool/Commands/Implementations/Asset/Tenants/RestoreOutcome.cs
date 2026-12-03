@@ -34,7 +34,12 @@ internal static class RestoreOutcome
 
         foreach (var rollup in notChecked)
         {
-            if (rollup.IsBlocking)
+            if (IsReconcileFailed(rollup))
+            {
+                logger.LogError("Rollup reconcile FAILED [{Cause}]: {Reason}", rollup.Cause,
+                    rollup.Reason ?? "no reason given");
+            }
+            else if (rollup.IsBlocking)
             {
                 logger.LogError("Rollup '{RollupRtId}' NOT CHECKED [{Cause}]: {Reason}", rollup.RollupRtId, rollup.Cause,
                     rollup.Reason ?? "no reason given");
@@ -64,11 +69,16 @@ internal static class RestoreOutcome
         if (blocking.Count > 0)
         {
             message += $"; {blocking.Count} rollup(s) not checked: " +
-                       string.Join(", ", blocking.Select(r => $"{r.RollupRtId} [{r.Cause}]"));
+                       string.Join(", ", blocking.Select(r => IsReconcileFailed(r)
+                           ? $"rollup reconcile failed: {r.Reason ?? "no reason given"}"
+                           : $"{r.RollupRtId} [{r.Cause}]"));
         }
 
         throw new ToolException(message + ". The tenant is not fully restored.");
     }
+
+    private static bool IsReconcileFailed(JobNotCheckedRollupDto rollup) =>
+        string.Equals(rollup.Cause, "ReconcileFailed", StringComparison.Ordinal);
 
     private static void LogInformational(ILogger logger, JobDto job)
     {

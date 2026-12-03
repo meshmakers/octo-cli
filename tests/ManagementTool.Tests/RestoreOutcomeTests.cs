@@ -194,6 +194,29 @@ public sealed class RestoreOutcomeTests : IDisposable
     }
 
     [Fact]
+    public async Task Restore_Wait_ReconcileFailed_NamesTheReconcileAndItsFailedStep_NotAnEmptyRollup()
+    {
+        var job = new JobDto
+        {
+            Status = "Succeeded",
+            Outcome = "SucceededWithWarnings",
+            FailedArchives = [],
+            NotCheckedRollups = [new JobNotCheckedRollupDto(string.Empty, "ReconcileFailed", "DeleteOrphans failed")]
+        };
+        var (command, logger) = NewRestore(job);
+
+        var exception = await Assert.ThrowsAsync<ToolException>(() => command.Execute());
+
+        var error = Assert.Single(logger.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains("Rollup reconcile FAILED", error.Message);
+        Assert.Contains("DeleteOrphans failed", error.Message);
+        Assert.DoesNotContain("''", error.Message);
+        Assert.Contains("rollup reconcile failed: DeleteOrphans failed", exception.Message);
+        Assert.DoesNotContain(":  [", exception.Message);
+        Assert.DoesNotContain(" [ReconcileFailed]", exception.Message);
+    }
+
+    [Fact]
     public async Task Restore_Wait_NoWarnings_IsRestoredPrintsNoWarning_AndExitsZero()
     {
         var job = new JobDto { Status = "Succeeded", Outcome = "Succeeded", Warnings = [] };
