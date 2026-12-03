@@ -176,6 +176,24 @@ public sealed class RestoreOutcomeTests : IDisposable
     }
 
     [Fact]
+    public async Task Restore_Wait_ReconcileFailedAndWarning_ExitsNonZero()
+    {
+        var job = new JobDto
+        {
+            Status = "Succeeded",
+            Outcome = "SucceededWithWarnings",
+            Warnings = [NotificationWarning],
+            FailedArchives = [],
+            NotCheckedRollups = [new JobNotCheckedRollupDto(string.Empty, "ReconcileFailed", "repair failed")]
+        };
+        var (command, logger) = NewRestore(job);
+
+        Assert.Equal(-5, await RunThroughTheRunner(command));
+        Assert.Contains(logger.Entries,
+            e => e.Level == LogLevel.Error && e.Message.Contains("[ReconcileFailed]") && e.Message.Contains("repair failed"));
+    }
+
+    [Fact]
     public async Task Restore_Wait_NoWarnings_IsRestoredPrintsNoWarning_AndExitsZero()
     {
         var job = new JobDto { Status = "Succeeded", Outcome = "Succeeded", Warnings = [] };
