@@ -74,6 +74,9 @@ internal class RestoreTenant : JobWithWaitOctoCommand
                 "The backup is uploaded in parts of 50 MiB (change with --part-size-mib), so a backup of several GB passes the body limit of the ingress; an interrupted upload resumes from the server's offset.",
                 "When the upload is refused, the command reports the HTTP status, the part number and the offset of the failed part, and no restore job is started.",
                 "The target tenant's archive schemas must match those in the backup; mismatched archives are skipped and reported.",
+                "With --wait the command prints each warning of the finished job, each naming what is still to do (for example " +
+                "\"run ClearCache for the tenant\" when the services were not told about the restored tenant). A restore with such " +
+                "warnings only exits with 0; failed archives or rollups that could not be checked exit non-zero.",
                 "A restore into a database that belongs to another OctoMesh instance on the same MongoDB server is refused with the uniform " +
                 "\"Database name '...' is not available.\"; the owner is in the server log only (AB#8672). " +
                 "Detach the tenant in the owning instance first or choose another database name; --override-foreign-ownership overwrites a database whose recorded owner no longer registers it and is logged by the service. " +
@@ -132,9 +135,10 @@ internal class RestoreTenant : JobWithWaitOctoCommand
 
         // The job succeeded, but archives may have failed or rollups may be unchecked: that is not a plain "restored"
         // (AB#6969). Without -w nothing is known yet, so the line below is only printed after the wait.
-        if (LastCompletedJob is { } job)
+        if (LastCompletedJob is { } job &&
+            RestoreOutcome.ThrowIfNotFullyRestored(Logger, tenantId, databaseName, job))
         {
-            RestoreOutcome.ThrowIfWarnings(Logger, tenantId, databaseName, job);
+            return;
         }
 
         Logger.LogInformation(
