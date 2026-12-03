@@ -447,31 +447,15 @@ public sealed class ClientRolesChildTenantCommandTests : IClassFixture<ClientRol
     /// </summary>
     public sealed class IdentityStub : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public IdentityStub()
         {
-            var firstPort = 47000 + Random.Shared.Next(0, 2000);
-            for (var port = firstPort;; port++)
-            {
-                try
-                {
-                    BaseUri = $"http://127.0.0.1:{port}/";
-                    _listener.Prefixes.Clear();
-                    _listener.Prefixes.Add(BaseUri);
-                    _listener.Start();
-                    break;
-                }
-                catch (HttpListenerException) when (port < firstPort + 100)
-                {
-                    // port taken, try the next one (bounded)
-                }
-            }
-
+            (_listener, BaseUri) = LoopbackHttpListener.Start(47000);
             _ = Task.Run(Serve);
         }
 
-        public string BaseUri { get; private set; } = "";
+        public string BaseUri { get; }
         public ConcurrentDictionary<string, TenantState> Tenants { get; } = new();
         public ConcurrentQueue<RecordedRequest> Requests { get; private set; } = new();
 

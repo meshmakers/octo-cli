@@ -138,31 +138,15 @@ public sealed class GetClientRolesCommandTests : IClassFixture<GetClientRolesCom
     /// <summary>Loopback stand-in for the identity service's role reads (one listener per class: slow to start on macOS).</summary>
     public sealed class IdentityStub : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public IdentityStub()
         {
-            var firstPort = 45000 + Random.Shared.Next(0, 2000);
-            for (var port = firstPort;; port++)
-            {
-                try
-                {
-                    BaseUri = $"http://127.0.0.1:{port}/";
-                    _listener.Prefixes.Clear();
-                    _listener.Prefixes.Add(BaseUri);
-                    _listener.Start();
-                    break;
-                }
-                catch (HttpListenerException) when (port < firstPort + 100)
-                {
-                    // port taken, try the next one (bounded)
-                }
-            }
-
+            (_listener, BaseUri) = LoopbackHttpListener.Start(45000);
             _ = Task.Run(Serve);
         }
 
-        public string BaseUri { get; private set; } = "";
+        public string BaseUri { get; }
         public ConcurrentDictionary<string, TenantState> Tenants { get; } = new();
         public ConcurrentQueue<string> Requests { get; private set; } = new();
 

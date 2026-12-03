@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using FakeItEasy;
@@ -234,19 +233,13 @@ public sealed class ClientSecretCanaryTests : IDisposable
     /// <summary>Identity (<c>GET {tenant}/v1/clients/{id}</c>) and asset repository GraphQL on one local port.</summary>
     private sealed class FakeService : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly List<RecordedRequest> _requests = [];
         private readonly Lock _sync = new();
 
         public FakeService()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            BaseUrl = $"http://127.0.0.1:{port}/";
-            _listener.Prefixes.Add(BaseUrl);
-            _listener.Start();
+            (_listener, BaseUrl) = LoopbackHttpListener.Start(39000);
             _ = Task.Run(ServeAsync);
         }
 

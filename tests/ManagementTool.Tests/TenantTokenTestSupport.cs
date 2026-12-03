@@ -76,17 +76,11 @@ internal sealed class StubContextManager(ContextEntry? entry, string? name = "ch
 /// <summary>An in-process HTTP endpoint that records method, path, query and the Authorization header.</summary>
 public sealed class WireService : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
 
     public WireService()
     {
-        using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
-            System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
-        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        BaseUrl = $"http://127.0.0.1:{((IPEndPoint)socket.LocalEndPoint!).Port}/";
-        socket.Close();
-        _listener.Prefixes.Add(BaseUrl);
-        _listener.Start();
+        (_listener, BaseUrl) = LoopbackHttpListener.Start(41000);
         _ = Task.Run(ServeAsync);
     }
 
