@@ -39,7 +39,9 @@ each warning of the finished job as a warning line `Job '<id>' warning: <text>` 
 from a bot that does not send that list, `JobDto.Reason` of a job whose outcome is `SucceededWithWarnings`. A restore whose only warnings
 are such texts (for example "run ClearCache for the tenant" after a failed tenant notification) is not a failure: after the warnings it
 logs `Tenant 'x' (database 'y') restored with N warning(s); do what the warning(s) above say` instead of the generic `restored with
-warnings` and exits **0** (`RestoreOutcome.ThrowIfNotFullyRestored` returns `true`). A failed archive or a blocking not-checked rollup (also the bot's entry with cause
+warnings` and exits **0** (`RestoreOutcome.ThrowIfNotFullyRestored` returns `true`), when the bot sent `JobDto.Warnings`. From a bot that
+puts the text into `Reason` only, the warning is printed, but the restore ends as before (generic `restored with warnings`, exit -5): such a
+bot reports a failed rollup reconcile without a not-checked entry, so the CLI cannot tell it apart. A failed archive or a blocking not-checked rollup (also the bot's entry with cause
 `ReconcileFailed` for a rollup reconcile that failed) still ends with the `ToolException` above and exit -5, also when warnings were printed. Tests: `RestoreOutcomeTests` (`*Warning*`, exit
 codes through the real `Runner`), `DumpMethodCommandTests` (`Dump_ThroughTheJobApi_*`); `RestoreOutcomeContractTests` feeds the wire JSON captured in the bot tests (failed archive, clean, informational) through the real `BotServicesClient` into the command.
 

@@ -125,17 +125,17 @@ public sealed class RestoreOutcomeTests : IDisposable
     }
 
     [Fact]
-    public async Task Restore_Wait_OlderBotWithTheWarningOnlyInReason_PrintsTheReason_AndExitsZero()
+    public async Task Restore_Wait_OlderBotWithTheWarningOnlyInReason_PrintsTheReason_AndExitsNonZeroAsBefore()
     {
         var job = new JobDto { Status = "Succeeded", Outcome = "SucceededWithWarnings", Reason = NotificationWarning };
         var (command, logger) = NewRestore(job);
 
         var exitCode = await RunThroughTheRunner(command);
 
-        Assert.Equal(0, exitCode);
+        Assert.Equal(-5, exitCode);
         Assert.Contains(logger.Entries,
             e => e.Level == LogLevel.Warning && e.Message.EndsWith(NotificationWarning, StringComparison.Ordinal));
-        Assert.Contains(logger.Entries, e => e.Message.Contains("restored with 1 warning(s)"));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("restored with 1 warning(s)"));
     }
 
     [Fact]

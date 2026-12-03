@@ -7,7 +7,8 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset
 ///     Turns the result of a finished restore job into the end of the command: a restore whose archives failed or whose
 ///     rollups could not be checked must not be reported as a plain "restored", and the command exits non-zero. A restore
 ///     whose only warnings say what an administrator still has to do (the job wait printed each of them) ends with a
-///     summary line and exit code 0.
+///     summary line and exit code 0, but only when the bot sent <see cref="JobDto.Warnings" />: from a bot that puts the
+///     text into <see cref="JobDto.Reason" /> only, a failed rollup reconcile cannot be told apart, so it ends as before.
 /// </summary>
 internal static class RestoreOutcome
 {
@@ -47,7 +48,7 @@ internal static class RestoreOutcome
 
         var blocking = notChecked.Where(r => r.IsBlocking).ToList();
         var warnings = JobWarnings.Of(job);
-        if (failed.Count == 0 && blocking.Count == 0 && warnings.Count > 0)
+        if (failed.Count == 0 && blocking.Count == 0 && job.Warnings is not null && warnings.Count > 0)
         {
             logger.LogWarning(
                 "Tenant '{TenantId}' (database '{DatabaseName}') restored with {Count} warning(s); do what the warning(s) above say",
