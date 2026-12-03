@@ -46,6 +46,12 @@ internal sealed class CommunicationMethodCall(
     /// <summary>The <c>System.Communication</c> version that carries every method these commands call.</summary>
     internal const string RequiredSystemCommunicationVersion = "4.19.0";
 
+    /// <summary>
+    ///     AB#9387: the <c>System.Communication</c> version whose <c>PipelineTrigger.DeployAll-1</c> / <c>UndeployAll-1</c> take a
+    ///     trigger selection (<c>triggerRtIds</c>, <c>pipelineRtId</c>, <c>dataFlowRtId</c>).
+    /// </summary>
+    internal const string TriggerSelectionSystemCommunicationVersion = "4.24.0";
+
     /// <summary>The platform error code of a call whose target entity does not exist (or is of another type).</summary>
     internal const string TargetNotFoundCode = "METHOD_TARGET_NOT_FOUND";
 
@@ -62,7 +68,7 @@ internal sealed class CommunicationMethodCall(
     /// <param name="call">The call of the generated method client.</param>
     /// <param name="declaredErrorOutcome">See <see cref="RunAsync{TValue}" />.</param>
     public async Task RunAsync(string methodId, Func<Task<CkMethodResult>> call,
-        Func<CkMethodError, bool>? declaredErrorOutcome = null)
+        Func<CkMethodError, bool>? declaredErrorOutcome = null, string? requiredVersion = null)
     {
         await RunAsync<object>(methodId, async () =>
         {
@@ -70,7 +76,7 @@ internal sealed class CommunicationMethodCall(
             return result.IsSuccess
                 ? CkMethodResult<object>.Success(result.InvocationId, null)
                 : CkMethodResult<object>.Failure(result.Error!);
-        }, declaredErrorOutcome);
+        }, declaredErrorOutcome, requiredVersion);
     }
 
     /// <summary>Runs <paramref name="call" /> and returns the value of the method result.</summary>
@@ -82,9 +88,9 @@ internal sealed class CommunicationMethodCall(
     ///     error, the command then ends as before (exit 0).
     /// </param>
     public async Task<TValue?> RunAsync<TValue>(string methodId, Func<Task<CkMethodResult<TValue>>> call,
-        Func<CkMethodError, bool>? declaredErrorOutcome = null)
+        Func<CkMethodError, bool>? declaredErrorOutcome = null, string? requiredVersion = null)
     {
-        var result = await InvokeAsync(methodId, call);
+        var result = await InvokeAsync(methodId, call, requiredVersion);
         if (!result.IsSuccess && declaredErrorOutcome?.Invoke(result.Error!) == true)
         {
             return default;
@@ -114,7 +120,7 @@ internal sealed class CommunicationMethodCall(
     ///     version message.
     /// </summary>
     public async Task<CkMethodResult<TValue>> InvokeAsync<TValue>(string methodId,
-        Func<Task<CkMethodResult<TValue>>> call)
+        Func<Task<CkMethodResult<TValue>>> call, string? requiredVersion = null)
     {
         await authenticationService.EnsureAuthenticated(tenantClient.AccessToken);
 
@@ -127,7 +133,7 @@ internal sealed class CommunicationMethodCall(
             logger.LogDebug("The CK method {MethodId} is not available: {Reason}", methodId,
                 CkMethodFallback.Describe(e));
             throw new ServiceClientException(MethodUnavailableMessage(methodId, tenantClient.ServiceUri?.ToString(),
-                string.Equals(e.Code, HandlerNotAvailableCode, StringComparison.Ordinal)));
+                string.Equals(e.Code, HandlerNotAvailableCode, StringComparison.Ordinal), requiredVersion));
         }
     }
 
@@ -150,10 +156,12 @@ internal sealed class CommunicationMethodCall(
     ///     The cause was <c>METHOD_HANDLER_NOT_AVAILABLE</c>: the model declares the method but no handler is live, which
     ///     also happens while the communication controller restarts.
     /// </param>
-    internal static string MethodUnavailableMessage(string methodId, string? serviceUri, bool noHandler = false) =>
+    /// <param name="requiredVersion">The version the call needs, when it is newer than the wave 3 methods (AB#9387).</param>
+    internal static string MethodUnavailableMessage(string methodId, string? serviceUri, bool noHandler = false,
+        string? requiredVersion = null) =>
         $"The service at '{serviceUri}' does not offer the CK method {methodId}. It needs communication controller " +
-        $"services with System.Communication {RequiredSystemCommunicationVersion} or newer (the communication wave 3 " +
-        "methods)" +
+        $"services with System.Communication {requiredVersion ?? RequiredSystemCommunicationVersion} or newer " +
+        (requiredVersion == null ? "(the communication wave 3 methods)" : "(this call's parameters)") +
         (noHandler ? ", or no handler of the method is running right now (communication controller restarting?). " : ". ") +
         "Nothing was changed. octo-cli does not fall back to the REST endpoint.";
 

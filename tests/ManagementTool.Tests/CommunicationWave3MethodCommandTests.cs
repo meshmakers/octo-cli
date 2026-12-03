@@ -250,6 +250,121 @@ public class CommunicationWave3MethodCommandTests
         Assert.Equal(expected, ParseWorkloadKind(ckTypeId)?.ToString());
     }
 
+    // ── AB#9387: trigger selection ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("DeployTriggers", PipelineTriggerTenantWideMethodClient.DeployAllDocument)]
+    [InlineData("UndeployTriggers", PipelineTriggerTenantWideMethodClient.UndeployAllDocument)]
+    public async Task TriggerCommand_WithoutSelection_SendsTheDocumentOfSystemCommunication419_WithoutInput(string name,
+        string document)
+    {
+        await Create(Cases[name].Command, []).Execute();
+
+        var request = Assert.Single(_requests);
+        Assert.Equal(document, request.Query);
+        Assert.DoesNotContain("$input", request.Query, StringComparison.Ordinal);
+        Assert.DoesNotContain("input", Variables(request), StringComparison.Ordinal);
+        AssertNoRestWrite();
+    }
+
+    [Theory]
+    [InlineData("DeployTriggers", "-tids", "\"triggerRtIds\":[\"" + PipelineRtId + "\",\"" + SecondPipelineRtId + "\"]")]
+    [InlineData("DeployTriggers", "-pid", "\"pipelineRtId\":\"" + PipelineRtId + "\"")]
+    [InlineData("DeployTriggers", "-dfid", "\"dataFlowRtId\":\"" + DataFlowRtId + "\"")]
+    [InlineData("UndeployTriggers", "-tids", "\"triggerRtIds\":[\"" + PipelineRtId + "\",\"" + SecondPipelineRtId + "\"]")]
+    [InlineData("UndeployTriggers", "-pid", "\"pipelineRtId\":\"" + PipelineRtId + "\"")]
+    [InlineData("UndeployTriggers", "-dfid", "\"dataFlowRtId\":\"" + DataFlowRtId + "\"")]
+    public async Task TriggerCommand_WithASelection_SendsOnlyThatSelection(string name, string option, string expected)
+    {
+        var value = option switch
+        {
+            "-tids" => PipelineRtId + ", " + SecondPipelineRtId,
+            "-pid" => PipelineRtId,
+            _ => DataFlowRtId
+        };
+
+        await Create(Cases[name].Command, [option, value]).Execute();
+
+        var request = Assert.Single(_requests);
+        var variables = Variables(request);
+        Assert.Contains("$input: SystemCommunicationPipelineTrigger", request.Query, StringComparison.Ordinal);
+        Assert.Contains(expected, variables, StringComparison.Ordinal);
+        foreach (var other in new[] { "triggerRtIds", "pipelineRtId", "dataFlowRtId" }.Where(o => !expected.Contains(o)))
+        {
+            Assert.DoesNotContain(other, variables, StringComparison.Ordinal);
+        }
+
+        AssertNoRestWrite();
+    }
+
+    [Theory]
+    [InlineData("DeployTriggers")]
+    [InlineData("UndeployTriggers")]
+    public async Task TriggerCommand_WithASelection_OnAServerBefore421_NamesTheNeededVersion(string name)
+    {
+        MethodFakes.AnswerMethodCallsWithValidationErrors(_tenant, _requests, "SystemCommunicationMethodInput", "method");
+
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, ["-pid", PipelineRtId]).Execute());
+
+        Assert.Contains("System.Communication 4.24.0 or newer", ex.Message);
+        AssertNoRestWrite();
+    }
+
+    // AB#5701 review: a malformed selection is refused locally. Sent as is, the asset repository would refuse the
+    // OctoObjectId variable in GraphQL validation and the command would wrongly blame an older server (4.24.0 message).
+    [Theory]
+    [InlineData("DeployTriggers", "-tids", PipelineRtId + ",65f0c0ffee0000000000010", "TriggerRtId '65f0c0ffee0000000000010'")]
+    [InlineData("UndeployTriggers", "-tids", "not-an-id", "TriggerRtId 'not-an-id'")]
+    [InlineData("DeployTriggers", "-pid", "65f0c0ffee0000000000010", "PipelineRtId '65f0c0ffee0000000000010'")]
+    [InlineData("UndeployTriggers", "-pid", "xyz", "PipelineRtId 'xyz'")]
+    [InlineData("DeployTriggers", "-dfid", "123", "DataFlowRtId '123'")]
+    [InlineData("UndeployTriggers", "-dfid", "65f0c0ffee000000000001zz", "DataFlowRtId '65f0c0ffee000000000001zz'")]
+    public async Task TriggerCommand_AnInvalidSelectionId_FailsBeforeAnyCall_InsteadOfTheVersionMessage(string name,
+        string option, string value, string expected)
+    {
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, [option, value]).Execute());
+
+        Assert.Equal($"{expected} is not a valid id.", ex.Message);
+        Assert.DoesNotContain("4.24.0", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(_requests);
+        Assert.Empty(_queries);
+        AssertNoRestWrite();
+    }
+
+    [Theory]
+    [InlineData("DeployTriggers", ",")]
+    [InlineData("UndeployTriggers", ",")]
+    [InlineData("DeployTriggers", " , ,")]
+    [InlineData("UndeployTriggers", " ")]
+    public async Task TriggerCommand_AnEmptyTriggerList_IsRefusedBeforeAnyCall_AndNeverMeansAllTriggers(string name,
+        string value)
+    {
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, ["-tids", value]).Execute());
+
+        Assert.StartsWith("TriggerRtIds is empty: give at least one trigger runtime id with -tids", ex.Message);
+        Assert.Empty(_requests);
+        Assert.Empty(_queries);
+        AssertNoRestWrite();
+    }
+
+    [Theory]
+    [InlineData("DeployTriggers", "PIPELINE_TRIGGERS_DEPLOY_FAILED")]
+    [InlineData("UndeployTriggers", "PIPELINE_TRIGGERS_UNDEPLOY_FAILED")]
+    public async Task TriggerCommand_ARefusedSelection_FailsWithCodeMessageAndReason(string name, string code)
+    {
+        MethodFakes.AnswerMethodCalls(_tenant, _requests, code, "Pipeline 65f0c0ffee00000000000102 has no triggers.",
+            new Dictionary<string, object?> { ["reason"] = "selection-empty" });
+
+        var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Create(Cases[name].Command, ["-pid", PipelineRtId]).Execute());
+
+        Assert.Equal($"{code}: Pipeline 65f0c0ffee00000000000102 has no triggers. (reason=selection-empty)", ex.Message);
+        AssertNoRestWrite();
+    }
+
     [Fact]
     public async Task UnknownWorkload_FailsBeforeAnyWrite()
     {
