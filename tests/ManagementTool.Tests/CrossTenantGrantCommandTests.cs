@@ -24,7 +24,7 @@ public sealed class CrossTenantGrantCommandTests : IDisposable
 {
     private const string Identifier = "alice@meshmakers.io";
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly string _baseUri;
     private readonly List<(string Method, string Path, string Body, string? IfMatch)> _requests = [];
     private readonly List<GraphQL.GraphQLRequest> _methodCalls = [];
@@ -34,30 +34,31 @@ public sealed class CrossTenantGrantCommandTests : IDisposable
 
     public CrossTenantGrantCommandTests()
     {
-        var started = false;
-        var uri = "";
-        var firstPort = 49000 + Random.Shared.Next(0, 2000);
-        for (var port = firstPort; !started; port++)
-        {
-            try
-            {
-                uri = $"http://127.0.0.1:{port}/";
-                _listener.Prefixes.Clear();
-                _listener.Prefixes.Add(uri);
-                _listener.Start();
-                started = true;
-            }
-            catch (HttpListenerException) when (port < firstPort + 100)
-            {
-                // port taken, try the next one
-            }
-        }
-
-        _baseUri = uri;
+        (_listener, _baseUri) = StartListener();
         _ = Task.Run(Serve);
     }
 
     public void Dispose() => _listener.Close();
+
+    private static (HttpListener Listener, string BaseUri) StartListener()
+    {
+        const int attempts = 20;
+        for (var attempt = 1; ; attempt++)
+        {
+            var uri = $"http://127.0.0.1:{49000 + Random.Shared.Next(0, 2000)}/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(uri);
+            try
+            {
+                listener.Start();
+                return (listener, uri);
+            }
+            catch (HttpListenerException) when (attempt < attempts)
+            {
+                listener.Close();
+            }
+        }
+    }
 
     private async Task Serve()
     {
