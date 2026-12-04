@@ -28,32 +28,13 @@ public sealed class ForbiddenRoleMessageTests : IDisposable
     private const string RoleMessage =
         "Access denied: the endpoint requires the role 'SecretManagement' (the caller holds: TenantManagement).";
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly string _baseUri;
     private string? _responseBody;
 
     public ForbiddenRoleMessageTests()
     {
-        var started = false;
-        var uri = "";
-        var firstPort = 43000 + Random.Shared.Next(0, 2000);
-        for (var port = firstPort; !started; port++)
-        {
-            try
-            {
-                uri = $"http://127.0.0.1:{port}/";
-                _listener.Prefixes.Clear();
-                _listener.Prefixes.Add(uri);
-                _listener.Start();
-                started = true;
-            }
-            catch (HttpListenerException) when (port < firstPort + 100)
-            {
-                // port taken, try the next one (bounded: any other startup failure surfaces after 100 attempts)
-            }
-        }
-
-        _baseUri = uri;
+        (_listener, _baseUri) = LoopbackHttpListener.Start(43000);
         _ = Task.Run(Serve);
     }
 

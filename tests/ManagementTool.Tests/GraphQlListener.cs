@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 
 namespace ManagementTool.Tests;
@@ -7,7 +6,7 @@ namespace ManagementTool.Tests;
 /// <summary>A local GraphQL endpoint answering with queued bodies in order (then <c>{}</c>) and recording requests.</summary>
 internal sealed class GraphQlListener : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly Queue<string> _queued = new();
     private readonly List<string> _bodies = [];
     private readonly List<string> _paths = [];
@@ -15,13 +14,7 @@ internal sealed class GraphQlListener : IDisposable
 
     public GraphQlListener()
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        BaseUrl = $"http://127.0.0.1:{port}/";
-        _listener.Prefixes.Add(BaseUrl);
-        _listener.Start();
+        (_listener, BaseUrl) = LoopbackHttpListener.Start(41000);
         _ = Task.Run(ServeAsync);
     }
 

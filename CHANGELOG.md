@@ -78,6 +78,12 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
+- **AB#10497 — HTTP stub tests start reliably in a full test run.** The loopback HTTP stubs of `ManagementTool.Tests`
+  (`GraphQlListener`, `WireService`, the identity stubs of `ClientRolesChildTenantCommandTests` and
+  `GetClientRolesCommandTests`, the fake services of the secret and password canary tests, `CreateTenantBlueprintCommandTests`
+  and `ForbiddenRoleMessageTests`) start through `LoopbackHttpListener`: a new listener for every port attempt (a failed
+  `Start()` disposes the listener, so a retry on the old one threw `ObjectDisposedException`), a random port per attempt and
+  at most 20 attempts, instead of binding once to a port another test could take. Tests only, no `src` change.
 - **AB#9286 — waited jobs print their warnings; a restore with warnings only exits 0.** Every `-w` job command prints each
   warning of the finished job (`JobDto.Warnings`; from an older bot `Reason` of a `SucceededWithWarnings` job), for example
   "run ClearCache for the tenant" after a restore whose tenant notification failed. Such a restore now ends with

@@ -27,7 +27,7 @@ public sealed class CreateTenantBlueprintCommandTests : IDisposable
 {
     private const string FailureMessage = "Blueprint application failed: Blueprint 'Unknown-9.9.9' not found";
 
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly string _baseUri;
     private readonly List<string> _requests = [];
     private int _statusCode = 204;
@@ -35,26 +35,7 @@ public sealed class CreateTenantBlueprintCommandTests : IDisposable
 
     public CreateTenantBlueprintCommandTests()
     {
-        var started = false;
-        var uri = "";
-        var firstPort = 45000 + Random.Shared.Next(0, 2000);
-        for (var port = firstPort; !started; port++)
-        {
-            try
-            {
-                uri = $"http://127.0.0.1:{port}/";
-                _listener.Prefixes.Clear();
-                _listener.Prefixes.Add(uri);
-                _listener.Start();
-                started = true;
-            }
-            catch (HttpListenerException) when (port < firstPort + 100)
-            {
-                // port taken, try the next one (bounded: any other startup failure surfaces after 100 attempts)
-            }
-        }
-
-        _baseUri = uri;
+        (_listener, _baseUri) = LoopbackHttpListener.Start(45000);
         _ = Task.Run(Serve);
     }
 
