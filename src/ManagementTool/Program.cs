@@ -322,6 +322,7 @@ internal static class Program
         services.AddTransient<ICommand, GraphQlCommand>();
         services.AddTransient<ICommand, SetKnowledgePageStatusCommand>();
         services.AddSingleton<IMcpToolClient, McpToolClient>(_ => new McpToolClient());
+        services.AddSingleton<IAgentHostClient, AgentHostClient>(_ => new AgentHostClient());
         services.AddTransient<ICommand, ListKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, AdoptKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, CreateAgentCommand>();
@@ -495,6 +496,8 @@ internal static class Program
         services.AddTransient<ICommand, SetAiSpendCapCommand>();
         services.AddTransient<ICommand, GetAiSpendCommand>();
         services.AddTransient<ICommand, RevokeAiCredentialsCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.CreateAgentHostCodeCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RevokeAgentHostCommand>();
 
         // Communication - Adapters
         services.AddTransient<ICommand, GetAdaptersCommand>();

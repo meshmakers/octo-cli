@@ -76,7 +76,7 @@ real `~/.octo-cli` (`ContextManager(string baseDirectory)`).
 ## Rules
 
 These rules bind new and changed code. Known exceptions in existing code: `ConfigCommand` reads the active context,
-`Create*ApiSecret*` show a generated secret once on purpose, `MigrateIfNeeded` writes `contexts.json` directly, and some
+`Create*ApiSecret*` and `CreateAgentHostCode` show a generated secret or one-time code once on purpose, `MigrateIfNeeded` writes `contexts.json` directly, and some
 older destructive commands do not ask for confirmation.
 
 - **No credentials in output.** New code must not print a token, password or client secret in a log line, an exception

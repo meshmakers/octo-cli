@@ -87,3 +87,10 @@ wins:
   and resolves `Constants.*` only inside interpolations, so the help texts are written inline, not built by a helper.
 - Tests: `SecretInputTests` (order, trimming, conflicts, prompt, redirected input), `SecretArgumentCommandTests` (every command
   above: stdin, environment, prompt, deprecated argument with warning and without the value in any log line).
+
+## One-time codes: CreateAgentHostCode
+
+`CreateAgentHostCode -w <workstation>` prints the one-time enrolment code of an agent host on purpose: it is the only line on
+standard output, printed once, so it can be piped straight into the enrolment on the machine (which reads it from standard
+input); no log line and no error text names it. The code is valid at most 15 minutes and enrols once; the AI service
+stores only its hash. `RevokeAgentHost` prints no credential.
