@@ -90,9 +90,14 @@ internal class UpdateApiSecretClient : ServiceClientOctoCommand<IIdentityService
         {
             secretDto = await ServiceClient.GetApiSecretForClient(clientId, secretValue);
         }
-        catch (Exception e) when (e is ServiceClientException or ToolException)
+        catch (ServiceClientResultException e)
         {
             // A server or proxy that echoes the request body must not put the handle or clear text into the output.
+            var body = e.ResponseContent == null ? null : IdentityMethodCall.Scrub(e.ResponseContent, secretValue);
+            throw new ServiceClientResultException(body, e.HttpStatusCode) { ResponseContent = body };
+        }
+        catch (ServiceClientException e)
+        {
             throw new ServiceClientException(IdentityMethodCall.Scrub(e.Message, secretValue));
         }
         if (secretDto == null)

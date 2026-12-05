@@ -32,6 +32,7 @@ public sealed class CredentialsInRequestBodyTests : IDisposable
     private readonly IConfirmationService _confirm = A.Fake<IConfirmationService>();
     private readonly List<GraphQLRequest> _methodCalls = [];
     private readonly ITenantClient _tenant;
+    private volatile bool _echoLookupBodyWith400;
 
     public CredentialsInRequestBodyTests()
     {
@@ -89,6 +90,18 @@ public sealed class CredentialsInRequestBodyTests : IDisposable
             lock (_requests)
             {
                 _requests.Add((context.Request.HttpMethod, context.Request.Url?.PathAndQuery ?? string.Empty, body));
+            }
+
+            if (_echoLookupBodyWith400 &&
+                context.Request.Url?.AbsolutePath.EndsWith("/lookup", StringComparison.Ordinal) == true)
+            {
+                var echo = Encoding.UTF8.GetBytes("{\"echo\":" + body + "}");
+                context.Response.StatusCode = 400;
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = echo.Length;
+                await context.Response.OutputStream.WriteAsync(echo);
+                context.Response.Close();
+                continue;
             }
 
             // A lookup answers with the secret, a client read with the client's runtime id; every other call with an
@@ -277,6 +290,38 @@ public sealed class CredentialsInRequestBodyTests : IDisposable
         var call = Assert.Single(_methodCalls);
         Assert.Equal(handle,
             JsonSerializer.SerializeToElement(call.Variables).GetProperty("input").GetProperty("secretValue").GetString());
+    }
+
+    [Fact]
+    public async Task LookupError_EchoingTheReference_IsScrubbed()
+    {
+        var handle = "osh1." + Guid.NewGuid().ToString("N");
+        _echoLookupBodyWith400 = true;
+        var command = new UpdateApiSecretClient(new RecordingLogger<UpdateApiSecretClient>(), _options, CreateClient(),
+            _tenant, A.Fake<IAuthenticationService>());
+        command.CommandArgumentValue.ParseLayer(["-cid", "c1", "--handle", handle, "-d", "new"]);
+
+        var error = await Assert.ThrowsAsync<Meshmakers.Octo.Sdk.ServiceClient.ServiceClientResultException>(() => command.Execute());
+
+        Assert.DoesNotContain(handle, error.Message);
+        Assert.DoesNotContain(handle, error.ResponseContent ?? string.Empty);
+        Assert.Empty(_methodCalls);
+    }
+
+    [Fact]
+    public async Task DeprecatedClearTextArgument_LogsAWarning_WithoutTheValue()
+    {
+        var logger = new RecordingLogger<DeleteApiSecretClient>();
+        var command = new DeleteApiSecretClient(logger, _options, CreateClient(), _tenant,
+            A.Fake<IAuthenticationService>(), _confirm);
+        command.CommandArgumentValue.ParseLayer(["-cid", "c1", "-s", _storedHash, "-y"]);
+
+        await command.Execute();
+
+        Assert.Contains(logger.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning &&
+                                            e.Message.Contains("deprecated", StringComparison.Ordinal) &&
+                                            e.Message.Contains("--handle", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(_storedHash, StringComparison.Ordinal));
     }
 
     private void AssertValueOnlyInTheMethodVariables(string field)

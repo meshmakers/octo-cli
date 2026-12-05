@@ -35,12 +35,12 @@ the clear text of the secret as a deprecated fallback (it lands in the shell his
 warning naming `--handle`); exactly one of the two (otherwise the command stops before any call). A lookup error is scrubbed of
 the given value before it is shown. The handle
 goes to the `lookup` body as `handle` and into `secretValue` of the method call. Tests: `CredentialsInRequestBodyTests`
-(`*_ByHandle_*`, `DeleteApiSecret_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall`).
+(`*_ByHandle_*`, `ApiSecretWrite_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall`, `LookupError_EchoingTheReference_IsScrubbed`, `DeprecatedClearTextArgument_LogsAWarning_WithoutTheValue`).
 
 `DeleteApiSecretClient` / `DeleteApiSecretApiResource` / `UpdateApiSecretClient` / `UpdateApiSecretApiResource` go through the SDK
 `IIdentityServicesClient`, which sent the stored secret hash (earlier state; now the handle as `{ handle }`) in
 `POST apiSecrets/{client|apiResource}/{id}/delete` and `.../lookup` only in the JSON body - never in the URL, where request logs, traces and proxy access logs
-capture it. No command code changed; the behaviour comes with the SDK package. Tests: `CredentialsInRequestBodyTests` (real
+capture it. At that time no command code changed; the behaviour came with the SDK package. Tests: `CredentialsInRequestBodyTests` (real
 command + real SDK client against a local listener: method, URL without the value, body). The test found that the SDK's
 `UpdateApiSecret*` sent `POST` (the create endpoint) instead of `PUT`, so `UpdateApiSecretClient` / `UpdateApiSecretApiResource`
 created an additional secret; fixed in the SDK.
