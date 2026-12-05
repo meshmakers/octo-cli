@@ -112,6 +112,7 @@ public sealed class AgentHostCommandsTests
     {
         _handler.Answer = (HttpStatusCode.OK, "{\"workstationId\":\"wks-1\",\"enrolmentState\":\"Revoked\"}");
         await Revoke("-w", "wks-1", "-y");
+        A.CallTo(() => _confirm.Confirm(A<string>._)).MustNotHaveHappened();
         var request = Assert.Single(_handler.Requests);
         Assert.Equal("https://ai.example.test/meshmakers-aidev/v1/agentHosts/wks-1/revoke", request.Uri.ToString());
         Assert.Contains(_printed, line => line.Contains("revoked") && line.Contains("Revoked"));
@@ -125,8 +126,25 @@ public sealed class AgentHostCommandsTests
     public async Task RevokeAgentHost_WithoutConfirmation_SendsNothing()
     {
         A.CallTo(() => _confirm.Confirm(A<string>._)).Returns(false);
-        await Assert.ThrowsAnyAsync<Exception>(() => Revoke("-w", "wks-1"));
+        await Assert.ThrowsAsync<ToolException>(() => Revoke("-w", "wks-1"));
         Assert.Empty(_handler.Requests);
+    }
+
+    [Fact]
+    public async Task CreateAgentHostCode_WithATokenOfAnotherTenant_SendsNothing_WithoutATokenExchange()
+    {
+        var otherTenantToken = Jwt(new { sub = "u1", tenant_id = "another-tenant" });
+
+        await Assert.ThrowsAsync<ToolException>(() => CreateCode(Options(), Auth(otherTenantToken), "-w", "wks-1"));
+
+        Assert.Empty(_handler.Requests);
+    }
+
+    private static string Jwt(object payload)
+    {
+        static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return $"{B64("{\"alg\":\"none\"}")}.{B64(System.Text.Json.JsonSerializer.Serialize(payload))}.sig";
     }
 
     private sealed class StubHandler : HttpMessageHandler

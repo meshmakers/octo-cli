@@ -90,7 +90,7 @@ wins:
 
 ## One-time codes: CreateAgentHostCode
 
-`CreateAgentHostCode -w <workstation>` prints the one-time enrolment code of an agent host on purpose: it is the only line on
-standard output, printed once, so it can be piped straight into the enrolment on the machine (which reads it from standard
-input); no log line and no error text names it. The code is valid at most 15 minutes and enrols once; the AI service
+`CreateAgentHostCode -w <workstation>` prints the one-time enrolment code of an agent host on purpose: once, as a line of its own on
+standard output (the banner and the log lines go to standard output too), so the output can be piped straight into the
+enrolment on the machine, which takes the one line that is a code; no log line and no error text names it. The code is valid at most 15 minutes and enrols once; the AI service
 stores only its hash. `RevokeAgentHost` prints no credential.

@@ -1,6 +1,8 @@
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Common.Shared.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Knowledge;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Meshmakers.Octo.Sdk.ServiceClient.AiServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,7 +11,8 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.Ag
 
 /// <summary>
 ///     Creates a one-time enrolment code for a workstation of the signed-in owner (AI service agent host channel). The
-///     code is printed exactly once on standard output, as the only line, and never logged; the machine enrols with it
+///     code is printed exactly once on standard output, as a line of its own (the banner and the log lines go to
+///     standard output too), and never logged; the machine enrols with it
 ///     (octo-claude-pm <c>agent_host.py enrol</c>, which reads it from standard input).
 /// </summary>
 internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServicesClient>
@@ -18,19 +21,21 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
     private readonly IOptions<OctoToolAuthenticationOptions> _authenticationOptions;
     private readonly IConsoleService _consoleService;
     private readonly IArgument _kindArg;
+    private readonly ITenantTokenProvider? _tenantTokenProvider;
     private readonly IArgument _workstationArg;
 
     public CreateAgentHostCodeCommand(ILogger<CreateAgentHostCodeCommand> logger, IOptions<OctoToolOptions> options,
         IAiServicesClient aiServicesClient, IAuthenticationService authenticationService,
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAgentHostClient agentHostClient,
-        IConsoleService consoleService)
+        IConsoleService consoleService, ITenantTokenProvider? tenantTokenProvider = null)
         : base(logger, Constants.AiServicesGroup, "CreateAgentHostCode",
-            "Creates a one-time enrolment code (valid 15 minutes, single use) for a workstation you own; prints only the code. Your own sign-in only; the AI service checks that you are the workstation's configured owner.",
+            "Creates a one-time enrolment code (valid 15 minutes, single use) for a workstation you own and prints it once, as its own line (the banner and log lines share standard output). Your own sign-in only; the AI service checks that you are the workstation's configured owner.",
             options, aiServicesClient, authenticationService)
     {
         _authenticationOptions = authenticationOptions;
         _agentHostClient = agentHostClient;
         _consoleService = consoleService;
+        _tenantTokenProvider = tenantTokenProvider;
         _workstationArg = CommandArgumentValue.AddArgument("w", "workstation",
             ["Workstation id of the team list, e.g. wks-1"], true, 1);
         _kindArg = CommandArgumentValue.AddArgument("k", "kind", ["Mac (default) or Pc"], false, 1);
@@ -45,13 +50,14 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
             ],
             Notes:
             [
-                "The code is the only output line; pipe it into the enrolment (agent_host.py enrol reads stdin) instead of copying it.",
+                "The code is printed once as a line of its own; pipe the output into the enrolment (agent_host.py enrol takes the one line that is a code) instead of copying it.",
                 "Calls <AiServiceUrl of the context>/<tenant>/v1/agentHosts/enrolmentCodes with your token."
             ]);
 
     public override async Task Execute()
     {
-        var (url, tenant, token) = AgentHostCommandSupport.Target(Options.Value, _authenticationOptions.Value);
+        var (url, tenant, token) = await AgentHostCommandSupport.TargetAsync(Options.Value,
+            _authenticationOptions.Value, _tenantTokenProvider);
         var workstation = CommandArgumentValue.GetArgumentScalarValue<string>(_workstationArg);
         var kind = CommandArgumentValue.IsArgumentUsed(_kindArg)
             ? CommandArgumentValue.GetArgumentScalarValue<string>(_kindArg)
@@ -70,9 +76,12 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
 /// <summary>Context checks shared by the agent host commands.</summary>
 internal static class AgentHostCommandSupport
 {
-    /// <summary>AI service URL, tenant and the user's token of the context, or a <see cref="ToolException" />.</summary>
-    public static (string Url, string Tenant, string Token) Target(OctoToolOptions options,
-        OctoToolAuthenticationOptions authentication)
+    /// <summary>
+    ///     AI service URL, tenant and a token of the signed-in user issued for that tenant (the context token, or one
+    ///     exchanged for the tenant - never a token of another tenant), or a <see cref="ToolException" />.
+    /// </summary>
+    public static async Task<(string Url, string Tenant, string Token)> TargetAsync(OctoToolOptions options,
+        OctoToolAuthenticationOptions authentication, ITenantTokenProvider? tenantTokenProvider)
     {
         if (string.IsNullOrWhiteSpace(options.AiServiceUrl))
         {
@@ -84,11 +93,8 @@ internal static class AgentHostCommandSupport
             throw new ToolException("TenantId is missing.");
         }
 
-        if (string.IsNullOrWhiteSpace(authentication.AccessToken))
-        {
-            throw new ToolException("Not signed in: run LogIn first.");
-        }
-
-        return (options.AiServiceUrl, options.TenantId, authentication.AccessToken);
+        var token = await KnowledgePlatformUpdatesMcp.TokenForTenantAsync(authentication.AccessToken, options.TenantId,
+            tenantTokenProvider);
+        return (options.AiServiceUrl, options.TenantId, token);
     }
 }

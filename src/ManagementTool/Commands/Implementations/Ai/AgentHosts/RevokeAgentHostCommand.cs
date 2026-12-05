@@ -2,6 +2,7 @@ using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Common.Shared.Services;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.AiServices;
+using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -18,13 +19,15 @@ internal class RevokeAgentHostCommand : ServiceClientOctoCommand<IAiServicesClie
     private readonly IOptions<OctoToolAuthenticationOptions> _authenticationOptions;
     private readonly IConfirmationService _confirmationService;
     private readonly IConsoleService _consoleService;
+    private readonly ITenantTokenProvider? _tenantTokenProvider;
     private readonly IArgument _workstationArg;
     private readonly IArgument _yesArg;
 
     public RevokeAgentHostCommand(ILogger<RevokeAgentHostCommand> logger, IOptions<OctoToolOptions> options,
         IAiServicesClient aiServicesClient, IAuthenticationService authenticationService,
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAgentHostClient agentHostClient,
-        IConfirmationService confirmationService, IConsoleService consoleService)
+        IConfirmationService confirmationService, IConsoleService consoleService,
+        ITenantTokenProvider? tenantTokenProvider = null)
         : base(logger, Constants.AiServicesGroup, "RevokeAgentHost",
             "Revokes an agent host: its next heartbeat is refused and its client is disabled. A revoked host stays revoked. Owner or tenant administrator.",
             options, aiServicesClient, authenticationService)
@@ -33,6 +36,7 @@ internal class RevokeAgentHostCommand : ServiceClientOctoCommand<IAiServicesClie
         _agentHostClient = agentHostClient;
         _confirmationService = confirmationService;
         _consoleService = consoleService;
+        _tenantTokenProvider = tenantTokenProvider;
         _workstationArg = CommandArgumentValue.AddArgument("w", "workstation", ["Workstation id, e.g. wks-1"], true, 1);
         _yesArg = CommandArgumentValue.AddArgument("y", "yes", ["Skip confirmation prompt"], false, 0);
     }
@@ -52,7 +56,8 @@ internal class RevokeAgentHostCommand : ServiceClientOctoCommand<IAiServicesClie
 
     public override async Task Execute()
     {
-        var (url, tenant, token) = AgentHostCommandSupport.Target(Options.Value, _authenticationOptions.Value);
+        var (url, tenant, token) = await AgentHostCommandSupport.TargetAsync(Options.Value,
+            _authenticationOptions.Value, _tenantTokenProvider);
         var workstation = CommandArgumentValue.GetArgumentScalarValue<string>(_workstationArg);
         if (!CommandArgumentValue.IsArgumentUsed(_yesArg) &&
             !_confirmationService.Confirm($"revoke agent host '{workstation}' in tenant '{tenant}'? It stays revoked"))

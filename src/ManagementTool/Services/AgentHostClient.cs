@@ -79,7 +79,8 @@ internal sealed class AgentHostClient : IAgentHostClient, IDisposable
         {
             response = await _httpClient.SendAsync(request, cancellationToken);
         }
-        catch (HttpRequestException e)
+        catch (Exception e) when (e is HttpRequestException ||
+                                   (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             throw new ToolException($"The AI service is not reachable at {endpoint.GetLeftPart(UriPartial.Authority)} ({e.GetType().Name}).");
         }
