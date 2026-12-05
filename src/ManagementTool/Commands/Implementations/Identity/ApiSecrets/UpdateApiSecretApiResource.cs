@@ -15,6 +15,7 @@ internal class UpdateApiSecretApiResource : ServiceClientOctoCommand<IIdentitySe
     private readonly IArgument _expirationArg;
     private readonly IArgument _nameArg;
     private readonly IArgument _secretValueArg;
+    private readonly IArgument _handleArg;
 
     public UpdateApiSecretApiResource(ILogger<UpdateApiSecretApiResource> logger, IOptions<OctoToolOptions> options,
         IIdentityServicesClient identityServicesClient, ITenantClient tenantClient,
@@ -27,9 +28,10 @@ internal class UpdateApiSecretApiResource : ServiceClientOctoCommand<IIdentitySe
         _nameArg = CommandArgumentValue.AddArgument("n", "name", ["Name of API resource"],
             true,
             1);
-        _secretValueArg = CommandArgumentValue.AddArgument("s", "secretValue", ["Value sha256 encoded of the secret"],
-            true,
-            1);
+        _secretValueArg = CommandArgumentValue.AddArgument("s", "secretValue",
+            ["Clear text of the secret (fallback when no handle is at hand)"], false, 1);
+        _handleArg = CommandArgumentValue.AddArgument("hd", "handle",
+            ["Handle of the secret as GetApiSecretsApiResource lists it (valid for one hour)"], false, 1);
         _expirationArg =
             CommandArgumentValue.AddArgument("e", "expirationDate", ["Expiration date of secret"], false, 1);
         _descriptionArg =
@@ -42,7 +44,7 @@ internal class UpdateApiSecretApiResource : ServiceClientOctoCommand<IIdentitySe
             [
                 new CodeSample(arguments: [
                     new CodeSampleArgument(_nameArg, "myAPI"),
-                    new CodeSampleArgument(_secretValueArg, "sha256-value"),
+                    new CodeSampleArgument(_handleArg, "osh1.CfDJ8..."),
                     new CodeSampleArgument(_expirationArg, "2026-12-31"),
                 ],
                     description: "Basic usage"),
@@ -50,14 +52,22 @@ internal class UpdateApiSecretApiResource : ServiceClientOctoCommand<IIdentitySe
             Notes:
             [
                 "Writing API secrets needs the tenant role `SecretManagement`. `TenantManagement` or `UserManagement` still pass while the identity cluster runs with `SecretManagementRoleEnforcement=Warn` or `RoleEnforcement=Warn`; they are refused only when `SecretManagementRoleEnforcement=Enforce` and `RoleEnforcement` is not `Warn`. A refused call prints `METHOD_FORBIDDEN` with the reason the identity service sends (e.g. `requiredRole=SecretManagement`) and exits with a non-zero code.",
-                "-s is the stored hash as GetApiSecretsApiResource lists it. It is sent in the request body, never in the request URL. Requires an identity service of the later 3.5.x update or newer (an older one answers 405).",
+                "--handle is the handle GetApiSecretsApiResource lists for the secret; list again when it is older than one hour. -s takes the clear text of the secret instead. Both are sent in the request body, never in the request URL. The secret list no longer shows the stored hash.",
             ]
         );
 
     public override async Task Execute()
     {
         var name = CommandArgumentValue.GetArgumentScalarValue<string>(_nameArg);
-        var secretValue = CommandArgumentValue.GetArgumentScalarValue<string>(_secretValueArg);
+        var handleUsed = CommandArgumentValue.IsArgumentUsed(_handleArg);
+        if (handleUsed == CommandArgumentValue.IsArgumentUsed(_secretValueArg))
+        {
+            throw ToolException.SecretReferenceRequired();
+        }
+
+        var secretValue = handleUsed
+            ? CommandArgumentValue.GetArgumentScalarValue<string>(_handleArg)
+            : CommandArgumentValue.GetArgumentScalarValue<string>(_secretValueArg);
         // The secret value is never logged (AB#6692); only a placeholder identifies it in the output.
         var maskedSecret = SecretMasker.Mask(secretValue);
 
@@ -88,7 +98,7 @@ internal class UpdateApiSecretApiResource : ServiceClientOctoCommand<IIdentitySe
 
         await _methods.RunAsync(RtApiResourceMethodClient.UpdateSecretMethodId,
             async () => await new RtApiResourceMethodClient(_methods.TenantClient).UpdateSecretAsync(await _methods.ResolveApiResourceRtIdAsync(name),
-                secretDto.ValueEncrypted, secretDto.Description, secretDto.ExpirationDate),
+                secretValue, secretDto.Description, secretDto.ExpirationDate),
             secret: secretValue);
 
         Logger.LogInformation(

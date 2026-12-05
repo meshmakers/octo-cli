@@ -29,6 +29,12 @@ to reach the console and the log file unchanged.
 
 ## Credentials in the request body: Delete/UpdateApiSecret*
 
+The identity service lists secrets with an opaque `handle` (valid one hour) and no longer returns the stored hash. The update
+and delete commands take `--handle` (`-hd`) with the handle `GetApiSecretsClient` / `GetApiSecretsApiResource` print, or `-s` with
+the clear text of the secret as a fallback; exactly one of the two (otherwise the command stops before any call). The handle
+goes to the `lookup` body as `handle` and into `secretValue` of the method call. Tests: `CredentialsInRequestBodyTests`
+(`*_ByHandle_*`, `DeleteApiSecret_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall`).
+
 `DeleteApiSecretClient` / `DeleteApiSecretApiResource` / `UpdateApiSecretClient` / `UpdateApiSecretApiResource` go through the SDK
 `IIdentityServicesClient`, which now sends the stored secret hash (`POST apiSecrets/{client|apiResource}/{id}/delete` and
 `.../lookup`, body `{ valueEncrypted }`) only in the JSON body - never in the URL, where request logs, traces and proxy access logs

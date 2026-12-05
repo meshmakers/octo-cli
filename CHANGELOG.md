@@ -4,6 +4,12 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+### Security
+
+- `UpdateApiSecretClient`, `UpdateApiSecretApiResource`, `DeleteApiSecretClient` and `DeleteApiSecretApiResource` take
+  `--handle` (`-hd`): the handle `GetApiSecretsClient` / `GetApiSecretsApiResource` print. The identity service no longer
+  lists the stored hash of a secret. `-s` now takes the clear text of the secret as a fallback; give exactly one of the two.
+
 ### Added
 
 - AB#9387: `DeployTriggers` and `UndeployTriggers` take an optional selection: `-tids` (comma-separated trigger runtime

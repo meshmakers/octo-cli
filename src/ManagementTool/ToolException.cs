@@ -153,6 +153,12 @@ public class ToolException : Exception
             "data flow redeploy(s) failed. See the report above.");
     }
 
+    public static Exception SecretReferenceRequired()
+    {
+        return new ToolException(
+            "Name the secret with exactly one of --handle (the handle the secret list shows) or -s (its clear text).");
+    }
+
     public static Exception OperationCancelledByUser()
     {
         return new ToolException("Operation cancelled by user.");

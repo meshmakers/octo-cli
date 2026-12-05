@@ -164,6 +164,83 @@ public sealed class CredentialsInRequestBodyTests : IDisposable
         Assert.Contains("new", MethodFakes.VariablesOf(_methodCalls[0]));
     }
 
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task UpdateApiSecret_ByHandle_LooksUpByHandle_AndPassesTheHandleToTheMethod(string kind)
+    {
+        var handle = "osh1." + Guid.NewGuid().ToString("N");
+        if (kind == "client")
+        {
+            var command = new UpdateApiSecretClient(new RecordingLogger<UpdateApiSecretClient>(), _options, CreateClient(),
+                _tenant, A.Fake<IAuthenticationService>());
+            command.CommandArgumentValue.ParseLayer(["-cid", "c1", "--handle", handle, "-d", "new"]);
+            await command.Execute();
+        }
+        else
+        {
+            var command = new UpdateApiSecretApiResource(new RecordingLogger<UpdateApiSecretApiResource>(), _options,
+                CreateClient(), _tenant, A.Fake<IAuthenticationService>());
+            command.CommandArgumentValue.ParseLayer(["-n", "c1", "--handle", handle, "-d", "new"]);
+            await command.Execute();
+        }
+
+        var lookup = Assert.Single(_requests, r => r.Method == "POST");
+        Assert.DoesNotContain(handle, Uri.UnescapeDataString(lookup.PathAndQuery));
+        using (var body = JsonDocument.Parse(lookup.Body))
+        {
+            Assert.Equal(handle, body.RootElement.GetProperty("handle").GetString());
+        }
+
+        var call = Assert.Single(_methodCalls);
+        Assert.Equal(handle,
+            JsonSerializer.SerializeToElement(call.Variables).GetProperty("input").GetProperty("secretValue").GetString());
+    }
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("apiResource")]
+    public async Task DeleteApiSecret_ByHandle_PassesTheHandleToTheMethod(string kind)
+    {
+        var handle = "osh1." + Guid.NewGuid().ToString("N");
+        if (kind == "client")
+        {
+            var command = new DeleteApiSecretClient(new RecordingLogger<DeleteApiSecretClient>(), _options, CreateClient(),
+                _tenant, A.Fake<IAuthenticationService>(), _confirm);
+            command.CommandArgumentValue.ParseLayer(["-cid", "c1", "--handle", handle, "-y"]);
+            await command.Execute();
+        }
+        else
+        {
+            var command = new DeleteApiSecretApiResource(new RecordingLogger<DeleteApiSecretApiResource>(), _options,
+                CreateClient(), _tenant, A.Fake<IAuthenticationService>(), _confirm);
+            command.CommandArgumentValue.ParseLayer(["-n", "c1", "--handle", handle, "-y"]);
+            await command.Execute();
+        }
+
+        var call = Assert.Single(_methodCalls);
+        Assert.Contains("removeSecret", call.Query, StringComparison.Ordinal);
+        Assert.Equal(handle,
+            JsonSerializer.SerializeToElement(call.Variables).GetProperty("input").GetProperty("secretValue").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeleteApiSecret_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall(bool both)
+    {
+        var command = new DeleteApiSecretClient(new RecordingLogger<DeleteApiSecretClient>(), _options, CreateClient(),
+            _tenant, A.Fake<IAuthenticationService>(), _confirm);
+        command.CommandArgumentValue.ParseLayer(both
+            ? ["-cid", "c1", "--handle", "osh1.x", "-s", _storedHash, "-y"]
+            : ["-cid", "c1", "-y"]);
+
+        await Assert.ThrowsAsync<ToolException>(() => command.Execute());
+
+        Assert.Empty(_methodCalls);
+        Assert.Empty(_requests);
+    }
+
     private void AssertValueOnlyInTheMethodVariables(string field)
     {
         var call = Assert.Single(_methodCalls);
