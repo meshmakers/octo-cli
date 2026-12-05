@@ -1,4 +1,6 @@
 using Meshmakers.Common.CommandLineParser;
+using Meshmakers.Octo.Sdk.ServiceClient;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.IdentityServices;
 using Microsoft.Extensions.Logging;
@@ -29,7 +31,7 @@ internal class UpdateApiSecretClient : ServiceClientOctoCommand<IIdentityService
             true,
             1);
         _secretValueArg = CommandArgumentValue.AddArgument("s", "secretValue",
-            ["Clear text of the secret (fallback when no handle is at hand)"], false, 1);
+            ["Deprecated: the clear text of the secret (ends up in the shell history; use --handle)"], false, 1);
         _handleArg = CommandArgumentValue.AddArgument("hd", "handle",
             ["Handle of the secret as GetApiSecretsClient lists it (valid for one hour)"], false, 1);
         _expirationArg =
@@ -52,7 +54,7 @@ internal class UpdateApiSecretClient : ServiceClientOctoCommand<IIdentityService
             Notes:
             [
                 "Writing API secrets needs the tenant role `SecretManagement`. `TenantManagement` or `UserManagement` still pass while the identity cluster runs with `SecretManagementRoleEnforcement=Warn` or `RoleEnforcement=Warn`; they are refused only when `SecretManagementRoleEnforcement=Enforce` and `RoleEnforcement` is not `Warn`. A refused call prints `METHOD_FORBIDDEN` with the reason the identity service sends (e.g. `requiredRole=SecretManagement`) and exits with a non-zero code.",
-                "--handle is the handle GetApiSecretsClient lists for the secret; list again when it is older than one hour. -s takes the clear text of the secret instead. Both are sent in the request body, never in the request URL. The secret list no longer shows the stored hash.",
+                "--handle is the handle GetApiSecretsClient lists for the secret; list again when it is older than one hour. -s (deprecated, it puts the clear text into the shell history and the process list) takes the clear text instead. The value is sent in the request body or the method call, never in a URL. The secret list no longer shows the stored hash.",
             ]
         );
 
@@ -63,6 +65,13 @@ internal class UpdateApiSecretClient : ServiceClientOctoCommand<IIdentityService
         if (handleUsed == CommandArgumentValue.IsArgumentUsed(_secretValueArg))
         {
             throw ToolException.SecretReferenceRequired();
+        }
+
+        if (!handleUsed)
+        {
+            Logger.LogWarning(
+                "-s (--secretValue) is deprecated: the secret ends up in the shell history and the process list. "
+                + "Use --handle with the handle the secret list shows.");
         }
 
         var secretValue = handleUsed
@@ -76,7 +85,16 @@ internal class UpdateApiSecretClient : ServiceClientOctoCommand<IIdentityService
             maskedSecret, clientId,
             ServiceClient.ServiceUri);
 
-        var secretDto = await ServiceClient.GetApiSecretForClient(clientId, secretValue);
+        ApiSecretDto? secretDto;
+        try
+        {
+            secretDto = await ServiceClient.GetApiSecretForClient(clientId, secretValue);
+        }
+        catch (Exception e) when (e is ServiceClientException or ToolException)
+        {
+            // A server or proxy that echoes the request body must not put the handle or clear text into the output.
+            throw new ServiceClientException(IdentityMethodCall.Scrub(e.Message, secretValue));
+        }
         if (secretDto == null)
         {
             Logger.LogError(

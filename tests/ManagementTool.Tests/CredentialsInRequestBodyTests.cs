@@ -5,6 +5,7 @@ using FakeItEasy;
 using GraphQL;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Identity.ApiSecrets;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.IdentityServices;
@@ -225,20 +226,57 @@ public sealed class CredentialsInRequestBodyTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DeleteApiSecret_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall(bool both)
+    [InlineData("DeleteClient", false)]
+    [InlineData("DeleteClient", true)]
+    [InlineData("DeleteApiResource", false)]
+    [InlineData("DeleteApiResource", true)]
+    [InlineData("UpdateClient", false)]
+    [InlineData("UpdateClient", true)]
+    [InlineData("UpdateApiResource", false)]
+    [InlineData("UpdateApiResource", true)]
+    public async Task ApiSecretWrite_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall(string command, bool both)
     {
-        var command = new DeleteApiSecretClient(new RecordingLogger<DeleteApiSecretClient>(), _options, CreateClient(),
-            _tenant, A.Fake<IAuthenticationService>(), _confirm);
-        command.CommandArgumentValue.ParseLayer(both
-            ? ["-cid", "c1", "--handle", "osh1.x", "-s", _storedHash, "-y"]
-            : ["-cid", "c1", "-y"]);
+        var owner = command.EndsWith("Client", StringComparison.Ordinal) ? new[] { "-cid", "c1" } : new[] { "-n", "c1" };
+        var references = both ? new[] { "-hd", "osh1.x", "-s", _storedHash } : [];
+        var extra = command.StartsWith("Delete", StringComparison.Ordinal) ? new[] { "-y" } : ["-d", "new"];
+        string[] args = [.. owner, .. references, .. extra];
+        Func<Task> execute = command switch
+        {
+            "DeleteClient" => Run(new DeleteApiSecretClient(new RecordingLogger<DeleteApiSecretClient>(), _options,
+                CreateClient(), _tenant, A.Fake<IAuthenticationService>(), _confirm)),
+            "DeleteApiResource" => Run(new DeleteApiSecretApiResource(new RecordingLogger<DeleteApiSecretApiResource>(),
+                _options, CreateClient(), _tenant, A.Fake<IAuthenticationService>(), _confirm)),
+            "UpdateClient" => Run(new UpdateApiSecretClient(new RecordingLogger<UpdateApiSecretClient>(), _options,
+                CreateClient(), _tenant, A.Fake<IAuthenticationService>())),
+            _ => Run(new UpdateApiSecretApiResource(new RecordingLogger<UpdateApiSecretApiResource>(), _options,
+                CreateClient(), _tenant, A.Fake<IAuthenticationService>()))
+        };
 
-        await Assert.ThrowsAsync<ToolException>(() => command.Execute());
+        await Assert.ThrowsAsync<ToolException>(execute);
 
         Assert.Empty(_methodCalls);
         Assert.Empty(_requests);
+
+        Func<Task> Run(ServiceClientOctoCommand<IIdentityServicesClient> c)
+        {
+            c.CommandArgumentValue.ParseLayer(args);
+            return () => c.Execute();
+        }
+    }
+
+    [Fact]
+    public async Task UpdateApiSecret_ByShortHandleFlag_Works()
+    {
+        var handle = "osh1." + Guid.NewGuid().ToString("N");
+        var command = new UpdateApiSecretClient(new RecordingLogger<UpdateApiSecretClient>(), _options, CreateClient(),
+            _tenant, A.Fake<IAuthenticationService>());
+        command.CommandArgumentValue.ParseLayer(["-cid", "c1", "-hd", handle, "-d", "new"]);
+
+        await command.Execute();
+
+        var call = Assert.Single(_methodCalls);
+        Assert.Equal(handle,
+            JsonSerializer.SerializeToElement(call.Variables).GetProperty("input").GetProperty("secretValue").GetString());
     }
 
     private void AssertValueOnlyInTheMethodVariables(string field)

@@ -31,13 +31,15 @@ to reach the console and the log file unchanged.
 
 The identity service lists secrets with an opaque `handle` (valid one hour) and no longer returns the stored hash. The update
 and delete commands take `--handle` (`-hd`) with the handle `GetApiSecretsClient` / `GetApiSecretsApiResource` print, or `-s` with
-the clear text of the secret as a fallback; exactly one of the two (otherwise the command stops before any call). The handle
+the clear text of the secret as a deprecated fallback (it lands in the shell history and the process list, so the command logs a
+warning naming `--handle`); exactly one of the two (otherwise the command stops before any call). A lookup error is scrubbed of
+the given value before it is shown. The handle
 goes to the `lookup` body as `handle` and into `secretValue` of the method call. Tests: `CredentialsInRequestBodyTests`
 (`*_ByHandle_*`, `DeleteApiSecret_WithNeitherOrBothReferences_IsRefused_BeforeAnyCall`).
 
 `DeleteApiSecretClient` / `DeleteApiSecretApiResource` / `UpdateApiSecretClient` / `UpdateApiSecretApiResource` go through the SDK
-`IIdentityServicesClient`, which now sends the stored secret hash (`POST apiSecrets/{client|apiResource}/{id}/delete` and
-`.../lookup`, body `{ valueEncrypted }`) only in the JSON body - never in the URL, where request logs, traces and proxy access logs
+`IIdentityServicesClient`, which sent the stored secret hash (earlier state; now the handle as `{ handle }`) in
+`POST apiSecrets/{client|apiResource}/{id}/delete` and `.../lookup` only in the JSON body - never in the URL, where request logs, traces and proxy access logs
 capture it. No command code changed; the behaviour comes with the SDK package. Tests: `CredentialsInRequestBodyTests` (real
 command + real SDK client against a local listener: method, URL without the value, body). The test found that the SDK's
 `UpdateApiSecret*` sent `POST` (the create endpoint) instead of `PUT`, so `UpdateApiSecretClient` / `UpdateApiSecretApiResource`
@@ -88,7 +90,9 @@ wins:
   help samples, which become commands only in the generated reference).
 - `ResetPassword` asks for confirmation **before** it reads the password; with `--password-stdin` standard input is a pipe, so
   `ConfirmationService` cannot ask and `-y` is needed.
-- Not changed: `Update/DeleteApiSecret*` `-s` take the stored secret **hash** as an identifier (not the secret; logged masked); `Create*ApiSecret*` generate the secret. `ContextManager`/`contexts.json` tokens are not arguments.
+- `Update/DeleteApiSecret*` name the secret by `--handle` (the handle the secret list shows; logged masked). Their `-s` is the
+  deprecated clear-text fallback (warning logged, value masked); before the identity service issued handles it took the stored
+  hash. `Create*ApiSecret*` generate the secret. `ContextManager`/`contexts.json` tokens are not arguments.
 - Generator constraint: `CommandReferenceGenerator` reads argument help only from collection literals (`["…", $"…{Constants.X}"]`)
   and resolves `Constants.*` only inside interpolations, so the help texts are written inline, not built by a helper.
 - Tests: `SecretInputTests` (order, trimming, conflicts, prompt, redirected input), `SecretArgumentCommandTests` (every command

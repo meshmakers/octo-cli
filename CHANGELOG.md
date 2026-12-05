@@ -8,7 +8,8 @@ All notable changes to octo-cli are listed here. Newest first.
 
 - `UpdateApiSecretClient`, `UpdateApiSecretApiResource`, `DeleteApiSecretClient` and `DeleteApiSecretApiResource` take
   `--handle` (`-hd`): the handle `GetApiSecretsClient` / `GetApiSecretsApiResource` print. The identity service no longer
-  lists the stored hash of a secret. `-s` now takes the clear text of the secret as a fallback; give exactly one of the two.
+  lists the stored hash of a secret. `-s` takes the clear text of the secret as a deprecated fallback (it lands in the shell
+  history; a warning names `--handle`); give exactly one of the two.
 
 ### Added
 
