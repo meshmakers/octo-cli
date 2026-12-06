@@ -107,7 +107,7 @@ internal class ExportArchiveData : JobOctoCommand
         Logger.LogInformation(
             "Export of archive '{ArchiveRtId}' of tenant '{TenantId}' at '{ServiceClientServiceUri}' created. Downloading...",
             archiveRtId, tenantId, ServiceClient.ServiceUri);
-        await ServiceClient.DownloadDumpToFileAsync(tenantId, response.JobId, filePath,
+        await DownloadWithCurrentTokenAsync(tenantId, response.JobId, filePath,
             bytesDownloaded =>
             {
                 Logger.LogInformation("Downloaded {Bytes:N0} bytes", bytesDownloaded);

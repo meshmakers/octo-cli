@@ -129,6 +129,14 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Fixed
 
+- **AB#10612 — `Dump` downloads with a current token; `DownloadDump` fetches the file of a finished dump.** A dump that
+  ran longer than the access token lifetime succeeded on the server and then failed in the download with 401: the wait
+  refreshed only the tenant client's token, the download sent the bot client's token from the start of the command. Every
+  job download (`Dump`, `ExportArchiveData`, the runtime model exports) now refreshes the bot client's token right before
+  the request and, on a 401, refreshes once more and retries once. New read-only command `DownloadDump -id <operationId>
+  -f <file>` downloads the file of a dump operation that already succeeded (it refuses an unfinished, failed or non-dump
+  operation and downloads nothing then). Docs: `docs/tenant-data-operations.md`.
+
 - **AB#9266 — The help of the API secret commands and `AddClientCredentialsClient` names both role settings.** It said
   `TenantManagement` or `UserManagement` were only enough while `SecretManagementRoleEnforcement=Warn`; the identity service
   also lets them through while `RoleEnforcement=Warn` and refuses them only when `SecretManagementRoleEnforcement=Enforce` and

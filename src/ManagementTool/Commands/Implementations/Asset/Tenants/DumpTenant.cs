@@ -87,7 +87,7 @@ internal class DumpTenant : JobOctoCommand
 
         Logger.LogInformation(
             "Dump of tenant \'{TenantId}\' at \'{ServiceClientServiceUri}\' created. Downloading...", tenantId, ServiceClient.ServiceUri);
-        await ServiceClient.DownloadDumpToFileAsync(tenantId, jobId, filePath,
+        await DownloadWithCurrentTokenAsync(tenantId, jobId, filePath,
             bytesDownloaded =>
             {
                 Logger.LogInformation("Downloaded {Bytes:N0} bytes", bytesDownloaded);

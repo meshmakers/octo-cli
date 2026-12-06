@@ -306,6 +306,138 @@ public sealed class DumpMethodCommandTests : IDisposable
         Assert.All(_consoleLines.Skip(1), l => Assert.Contains("System.Bot/TenantRepository.Dump-1  SUCCEEDED", l, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Dump_RefreshesTheBotClientToken_AfterTheWait_RightBeforeTheDownload()
+    {
+        // The wait refreshes only the tenant client's token; the download uses the bot client's token, which would
+        // otherwise still be the one the command started with (a dump longer than the token lifetime got 401).
+        var events = RecordTokenAndDownloadEvents();
+        _service.RespondInOrder(Recorded("dump-accepted"), Recorded("operation-running"), Recorded("operation-succeeded"));
+
+        await Dump(new RecordingLogger<DumpTenant>(), "-tid", "customer", "-f", "backup.tar.gz").Execute();
+
+        Assert.Equal(["refresh-bot", "download"], events.TakeLast(2));
+        Assert.DoesNotContain("refresh-bot", events.Take(events.Count - 2));
+    }
+
+    [Fact]
+    public async Task Dump_DownloadRefusedWith401_RefreshesTheTokenAndRetriesOnce()
+    {
+        var events = RecordTokenAndDownloadEvents(unauthorizedDownloads: 1);
+        _service.RespondInOrder(Recorded("dump-accepted"), Recorded("operation-succeeded"));
+        var logger = new RecordingLogger<DumpTenant>();
+
+        await Dump(logger, "-tid", "customer", "-f", "backup.tar.gz").Execute();
+
+        Assert.Equal(["refresh-bot", "download-401", "refresh-bot", "download"], events.TakeLast(4));
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning &&
+                                             e.Message.Contains("401 Unauthorized", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dump_DownloadRefusedWith401Twice_IsThrown_AfterOneRetry()
+    {
+        var events = RecordTokenAndDownloadEvents(unauthorizedDownloads: 2);
+        _service.RespondInOrder(Recorded("dump-accepted"), Recorded("operation-succeeded"));
+
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            Dump(new RecordingLogger<DumpTenant>(), "-tid", "customer", "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, e.StatusCode);
+        Assert.Equal(2, events.Count(x => x == "download-401"));
+    }
+
+    [Fact]
+    public async Task Dump_DownloadFailsWithAnotherStatus_IsThrown_WithoutRetry()
+    {
+        var downloads = 0;
+        A.CallTo(() => _bot.DownloadDumpToFileAsync(A<string>._, A<string>._, A<string>._, A<Action<long>>._,
+                A<CancellationToken>._))
+            .Invokes(() => downloads++)
+            .Throws(new HttpRequestException("Forbidden", null, HttpStatusCode.Forbidden));
+        _service.RespondInOrder(Recorded("dump-accepted"), Recorded("operation-succeeded"));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            Dump(new RecordingLogger<DumpTenant>(), "-tid", "customer", "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal(1, downloads);
+    }
+
+    [Fact]
+    public async Task DownloadDump_FinishedOperation_ReadsTheOperation_AndDownloadsItsJob_WithAFreshToken()
+    {
+        var events = RecordTokenAndDownloadEvents();
+        _service.RespondInOrder(Recorded("operation-succeeded"));
+        var logger = new RecordingLogger<DownloadDump>();
+
+        await Download(logger, "-id", OperationId, "-f", "backup.octobak.zip").Execute();
+
+        A.CallTo(() => _bot.DownloadDumpToFileAsync("customer", JobId, "backup.octobak.zip", A<Action<long>>._,
+            A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        Assert.Equal(["refresh-bot", "download"], events.TakeLast(2));
+        // read only: one operation read, no dump started, no job API call
+        var body = Assert.Single(_service.Bodies);
+        Assert.Empty(await AssetRepositoryGraphQlSchema.ValidateAgainstSystemBotAsync(Query(body), Variables(body)));
+        Assert.Contains(OperationId, Variables(body), StringComparison.Ordinal);
+        A.CallTo(() => _bot.StartDumpRepositoryAsync(A<string>._, A<bool>._)).MustNotHaveHappened();
+        Assert.Contains(logger.Entries, e => e.Message ==
+                                             $"Dump operation '{OperationId}' succeeded with job id '{JobId}'. Downloading...");
+    }
+
+    [Fact]
+    public async Task DownloadDump_UnfinishedOperation_FailsClearly_AndDownloadsNothing()
+    {
+        _service.RespondInOrder(Recorded("operation-running"));
+
+        var e = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Download(new RecordingLogger<DownloadDump>(), "-id", OperationId, "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal(
+            $"Dump operation '{OperationId}' has not finished yet (state RUNNING); wait with 'GetOperation -id {OperationId} -w' and run DownloadDump again. Nothing was downloaded.",
+            e.Message);
+        AssertNothingDownloaded();
+    }
+
+    [Fact]
+    public async Task DownloadDump_FailedOperation_ReportsTheError_AndDownloadsNothing()
+    {
+        _service.RespondInOrder(Failed("DUMP_FAILED", ("jobId", JobId)));
+
+        var e = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Download(new RecordingLogger<DownloadDump>(), "-id", OperationId, "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal($"Dump operation '{OperationId}' failed: DUMP_FAILED (jobId={JobId}); there is no file to download.",
+            e.Message);
+        AssertNothingDownloaded();
+    }
+
+    [Fact]
+    public async Task DownloadDump_OperationOfAnotherMethod_IsRefused_AndDownloadsNothing()
+    {
+        _service.RespondInOrder(Recorded("operation-succeeded")
+            .Replace("System.Bot/TenantRepository.Dump-1", "System.StreamData/Archive.Recompute-1", StringComparison.Ordinal));
+
+        var e = await Assert.ThrowsAsync<ServiceClientException>(() =>
+            Download(new RecordingLogger<DownloadDump>(), "-id", OperationId, "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal(
+            $"Operation '{OperationId}' is not a dump (method System.StreamData/Archive.Recompute-1); nothing was downloaded.",
+            e.Message);
+        AssertNothingDownloaded();
+    }
+
+    [Fact]
+    public async Task DownloadDump_UnknownOperation_IsTheOperationNotFound()
+    {
+        _service.RespondInOrder(Recorded("operation-not-found"));
+
+        var e = await Assert.ThrowsAsync<CkOperationQueryException>(() =>
+            Download(new RecordingLogger<DownloadDump>(), "-id", "unknown", "-f", "backup.tar.gz").Execute());
+
+        Assert.Equal("OPERATION_NOT_FOUND", e.Code);
+        AssertNothingDownloaded();
+    }
+
     [Theory]
     [InlineData("Running", CkOperationState.Running)]
     [InlineData("FAILED", CkOperationState.Failed)]
@@ -326,6 +458,46 @@ public sealed class DumpMethodCommandTests : IDisposable
         command.CommandArgumentValue.ParseLayer(args);
         return command;
     }
+
+    private DownloadDump Download(RecordingLogger<DownloadDump> logger, params string[] args)
+    {
+        var command = new DownloadDump(logger, Options(), _bot, _auth, TenantClient());
+        command.CommandArgumentValue.ParseLayer(args);
+        return command;
+    }
+
+    /// <summary>
+    ///     Records, in order, every refresh of the bot client's token ("refresh-bot") and every download ("download", or
+    ///     "download-401" for the first <paramref name="unauthorizedDownloads" /> downloads, which fail with 401).
+    /// </summary>
+    private List<string> RecordTokenAndDownloadEvents(int unauthorizedDownloads = 0)
+    {
+        var events = new List<string>();
+        var botToken = A.Fake<IBotServiceClientAccessToken>();
+        A.CallTo(() => _bot.AccessToken).Returns(botToken);
+        A.CallTo(() => _auth.EnsureAuthenticated(botToken)).Invokes(() => events.Add("refresh-bot"));
+        var refused = 0;
+        A.CallTo(() => _bot.DownloadDumpToFileAsync(A<string>._, A<string>._, A<string>._, A<Action<long>>._,
+                A<CancellationToken>._))
+            .ReturnsLazily(() =>
+            {
+                if (refused < unauthorizedDownloads)
+                {
+                    refused++;
+                    events.Add("download-401");
+                    return Task.FromException(
+                        new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized));
+                }
+
+                events.Add("download");
+                return Task.CompletedTask;
+            });
+        return events;
+    }
+
+    private void AssertNothingDownloaded() =>
+        A.CallTo(() => _bot.DownloadDumpToFileAsync(A<string>._, A<string>._, A<string>._, A<Action<long>>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
 
     private GetOperation Get(params string[] args) => Get(new RecordingLogger<GetOperation>(), args);
 

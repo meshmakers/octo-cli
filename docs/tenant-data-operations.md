@@ -138,7 +138,19 @@ SDK's `CkOperationsClient` (`octo-sdk/docs/method-clients.md`, "Asynchronous met
 - **Flow**: authenticate the tenant client (it has its own token), call `DumpAsync` (handle), log
   `Dump operation '<id>' accepted`, `WaitForOperationAsync` with `OperationProgressLogger` (one line per change: state,
   stage, percent, `jobId`), refresh the token before every read (`BeforeReadAsync`), download the result's `JobId` with
-  `IBotServicesClient.DownloadDumpToFileAsync` as before. The wait honours `retryAfterSeconds` (1-30 s), no `Thread.Sleep`.
+  `JobOctoCommand.DownloadWithCurrentTokenAsync`. The wait honours `retryAfterSeconds` (1-30 s), no `Thread.Sleep`.
+- **Download with a current token** (`JobOctoCommand.DownloadWithCurrentTokenAsync`, used by `Dump`, `DownloadDump`,
+  `ExportArchiveData` and the runtime model exports): the wait refreshes only the tenant client's token, while the
+  download (`IBotServicesClient.DownloadDumpToFileAsync`) sends the bot client's token. So the bot client's token is
+  refreshed right before the download request; a `401 Unauthorized` refreshes it once more and retries the download once
+  (a warning says so); a second 401 or any other status is thrown. Without this a dump longer than the token lifetime
+  succeeded on the server and failed in the download.
+- **`DownloadDump -id <operationId> -f <file>`** (`Asset/Tenants/DownloadDump.cs`, group Bot Services) downloads the
+  file of a dump that already finished, without starting a new one; read only. It reads the operation
+  (`CkOperationsClient.GetOperationAsync`) in the tenant of the context and downloads the job of its result only when
+  the method is `System.Bot/TenantRepository.Dump-1` and the state is `SUCCEEDED` with a `jobId`; otherwise it ends with a
+  `ServiceClientException` (not a dump, not finished yet with the hint `GetOperation -id <id> -w`, failed with the error,
+  no job id) and downloads nothing. An unknown or expired id is `OPERATION_NOT_FOUND` (exit -3).
 - **Fallback to the job API** (`CkMethodFallback`, shared with the user role commands): only when the call
   was certainly not executed — every GraphQL error carries `extensions.number` (document rejected by validation: asset
   repository without the Dump support or tenant without System.Bot 3.7.0) or the code is `METHOD_HANDLER_NOT_AVAILABLE`; and always for `-tid` other than the context's
@@ -153,7 +165,7 @@ SDK's `CkOperationsClient` (`octo-sdk/docs/method-clients.md`, "Asynchronous met
   `OperationText`. Both are in `MachineReadableOutput.CommandNames`: standard output carries only the answer, logs (incl.
   the `-w` progress) go to standard error. `-w` waits until final (exit -3 when FAILED). `Runner` maps `CkOperationQueryException`
   (`OPERATION_NOT_FOUND`, `OPERATION_QUERY_REFUSED`) to one error line, exit -3.
-- Tests: `DumpMethodCommandTests` (real SDK `TenantClient` against a local listener with answers recorded on a shared test environment;
+- Tests: `DumpMethodCommandTests` (also the token refresh before the download, the 401 retry and `DownloadDump`; real SDK `TenantClient` against a local listener with answers recorded on a shared test environment;
   every sent document validated against `Fixtures/asset-repo-schema.test-2-system-bot-3.7.json.gz` with
   `AssetRepositoryGraphQlSchema.ValidateAgainstSystemBotAsync`).
 
