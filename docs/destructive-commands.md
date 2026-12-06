@@ -44,6 +44,7 @@ deleting rows: a verb that makes an existing credential stop working belongs in 
 | `SwitchServiceAccountsToImpersonation` (`--apply` without `-y`) | `switch the pipeline service accounts of tenant '{tenantId}' to impersonation? Stored client secrets are cleared and the old secrets are invalidated` |
 | `RotateAdapterServiceAccountSecret` | `rotate the pipeline service account secret of adapter '{adapterRtId}' in tenant '{tenantId}'? The current secret stops working immediately, and the adapter's pipelines / data flows must be redeployed afterwards` |
 | `RevokeAiCredentials` | `revoke AI credential lease for tenant '{tenantId}'? New sessions will fail until a fresh subscription is registered` |
+| `RevokeAgentHost` | `revoke agent host '{workstation}' in tenant '{tenantId}'? It stays revoked` |
 
 **`{parent scope}`** expands to `parent tenant '<tenant>' at '<scheme://host:port>'` via
 `ServiceClientOctoCommand.ParentScopeDescription`. Commands that act on a **child** tenant name it,

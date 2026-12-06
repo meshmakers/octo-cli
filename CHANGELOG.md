@@ -6,6 +6,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Added
 
+- `CreateAgentHostCode -w <workstation> [-k Mac|Pc]` creates a one-time enrolment code for an agent host of the
+  signed-in owner (AI service, `POST <tenant>/v1/agentHosts/enrolmentCodes` with the context's own token) and prints
+  only the code, once; `RevokeAgentHost -w <workstation> [-y]` revokes a host (its next heartbeat is refused, its
+  client is disabled; a revoked host stays revoked). The AI service decides who may do either.
 - AB#9387: `DeployTriggers` and `UndeployTriggers` take an optional selection: `-tids` (comma-separated trigger runtime
   ids), `-pid` (the triggers of one pipeline) or `-dfid` (the triggers of one data flow), at most one. Only the selected
   triggers change; every other trigger of the tenant keeps its schedule. A selection needs System.Communication 4.24.0
