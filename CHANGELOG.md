@@ -4,6 +4,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+### Fixed
+
+- AB#9630: the `Restore` help states that a restore keeps the tenant's position in the tenant tree (a child stays under
+  its parent; a new tenant id goes under the system tenant). The behaviour comes from the engine fix in asset/bot services.
+
 ### Added
 
 - `CreateAgentHostCode -w <workstation> [-k Mac|Pc]` creates a one-time enrolment code for an agent host of the
