@@ -142,7 +142,8 @@ SDK's `CkOperationsClient` (`octo-sdk/docs/method-clients.md`, "Asynchronous met
 - **Download with a current token** (`JobOctoCommand.DownloadWithCurrentTokenAsync`, used by `Dump`, `DownloadDump`,
   `ExportArchiveData` and the runtime model exports): the wait refreshes only the tenant client's token, while the
   download (`IBotServicesClient.DownloadDumpToFileAsync`) sends the bot client's token. So the bot client's token is
-  refreshed right before the download request; a `401 Unauthorized` refreshes it once more and retries the download once
+  refreshed right before the download request; a `401 Unauthorized` applies the current token once more (`EnsureAuthenticated`
+  refreshes it only when it is expiring) and retries the download once
   (a warning says so); a second 401 or any other status is thrown. Without this a dump longer than the token lifetime
   succeeded on the server and failed in the download.
 - **`DownloadDump -id <operationId> -f <file>`** (`Asset/Tenants/DownloadDump.cs`, group Bot Services) downloads the

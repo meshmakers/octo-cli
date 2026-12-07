@@ -133,7 +133,7 @@ All notable changes to octo-cli are listed here. Newest first.
   ran longer than the access token lifetime succeeded on the server and then failed in the download with 401: the wait
   refreshed only the tenant client's token, the download sent the bot client's token from the start of the command. Every
   job download (`Dump`, `ExportArchiveData`, the runtime model exports) now refreshes the bot client's token right before
-  the request and, on a 401, refreshes once more and retries once. New read-only command `DownloadDump -id <operationId>
+  the request and, on a 401, applies the current token once more and retries once. New read-only command `DownloadDump -id <operationId>
   -f <file>` downloads the file of a dump operation that already succeeded (it refuses an unfinished, failed or non-dump
   operation and downloads nothing then). Docs: `docs/tenant-data-operations.md`. Tests: the HTTP stubs of
   `ManagementTool.Tests` (`LoopbackHttpListener`) start on a loopback port the operating system reports free instead of

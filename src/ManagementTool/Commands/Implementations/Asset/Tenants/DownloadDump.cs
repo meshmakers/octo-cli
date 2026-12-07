@@ -49,7 +49,7 @@ internal class DownloadDump : JobOctoCommand
                 "Use it when Dump finished on the server but its download did not complete (for example a broken connection), or to fetch the file again.",
                 "The tenant is the tenant of the context. The caller who started the dump and tenant administrators can read its operation.",
                 "The command reads the operation first: it ends with an error when the operation is not a dump, has not finished yet (wait with GetOperation -w) or failed, and downloads nothing then.",
-                "The operation and its file are kept for a retention period after the dump ended (7 days by default); an expired id is reported as OPERATION_NOT_FOUND.",
+                "The operation is kept for a retention period after the dump ended (7 days by default; an expired id is reported as OPERATION_NOT_FOUND), its file only for the artifact retention of the bot service (24 hours by default): after that the download is refused although the operation still reads as succeeded.",
                 "The file is written to a temporary file next to the target first and replaces the target only when it is complete.",
             ]);
 
