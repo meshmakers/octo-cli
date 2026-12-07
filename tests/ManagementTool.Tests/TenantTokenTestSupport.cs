@@ -80,7 +80,7 @@ public sealed class WireService : IDisposable
 
     public WireService()
     {
-        (_listener, BaseUrl) = LoopbackHttpListener.Start(41000);
+        (_listener, BaseUrl) = LoopbackHttpListener.Start();
         _ = Task.Run(ServeAsync);
     }
 

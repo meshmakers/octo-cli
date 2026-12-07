@@ -426,6 +426,7 @@ internal static class Program
         services.AddTransient<ICommand, RecomputeDisplayNames>();
         services.AddTransient<ICommand, UpdateSystemCkModelTenant>();
         services.AddTransient<ICommand, DumpTenant>();
+        services.AddTransient<ICommand, DownloadDump>();
         services.AddTransient<ICommand, GetOperation>();
         services.AddTransient<ICommand, ListOperations>();
         services.AddTransient<ICommand, RestoreTenant>();

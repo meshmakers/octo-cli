@@ -35,7 +35,7 @@ public sealed class CreateTenantBlueprintCommandTests : IDisposable
 
     public CreateTenantBlueprintCommandTests()
     {
-        (_listener, _baseUri) = LoopbackHttpListener.Start(45000);
+        (_listener, _baseUri) = LoopbackHttpListener.Start();
         _ = Task.Run(Serve);
     }
 

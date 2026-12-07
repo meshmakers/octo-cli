@@ -142,7 +142,7 @@ public sealed class GetClientRolesCommandTests : IClassFixture<GetClientRolesCom
 
         public IdentityStub()
         {
-            (_listener, BaseUri) = LoopbackHttpListener.Start(45000);
+            (_listener, BaseUri) = LoopbackHttpListener.Start();
             _ = Task.Run(Serve);
         }
 
