@@ -24,7 +24,7 @@ internal class DownloadDump : JobOctoCommand
     public DownloadDump(ILogger<DownloadDump> logger, IOptions<OctoToolOptions> options,
         IBotServicesClient botServicesClient, IAuthenticationService authenticationService, ITenantClient tenantClient)
         : base(logger, Constants.BotServicesGroup, "DownloadDump",
-            "Downloads the file of a finished dump operation (printed by Dump) without starting a new dump. Read only.",
+            "Downloads the file of a finished dump operation (printed by Dump) of the tenant of the context without starting a new dump. Read only.",
             options, botServicesClient, authenticationService)
     {
         _tenantClient = tenantClient;
@@ -48,7 +48,8 @@ internal class DownloadDump : JobOctoCommand
             [
                 "Use it when Dump finished on the server but its download did not complete (for example a broken connection), or to fetch the file again.",
                 "The tenant is the tenant of the context. The caller who started the dump and tenant administrators can read its operation.",
-                "The command reads the operation first: it ends with an error when the operation is not a dump, has not finished yet (wait with GetOperation -w) or failed, and downloads nothing then.",
+                "A dump of another tenant (Dump -tid <other tenant>) runs through the job API and has no operation id, so DownloadDump cannot fetch its file.",
+                "The command reads the operation first: it ends with an error when the operation is not a dump, has not finished yet (wait with GetOperation -w), is in a state this octo-cli does not know, or failed, and downloads nothing then.",
                 "The operation is kept for a retention period after the dump ended (7 days by default; an expired id is reported as OPERATION_NOT_FOUND), its file only for the artifact retention of the bot service (24 hours by default): after that the download is refused although the operation still reads as succeeded.",
                 "The file is written to a temporary file next to the target first and replaces the target only when it is complete.",
             ]);
@@ -94,10 +95,17 @@ internal class DownloadDump : JobOctoCommand
                     $"Dump operation '{operation.OperationId}' failed: " +
                     (operation.Error != null ? OperationText.Error(operation.Error) : "no error reported") +
                     "; there is no file to download.");
-            default:
+            case CkOperationState.Accepted:
+            case CkOperationState.Running:
                 throw new ServiceClientException(
                     $"Dump operation '{operation.OperationId}' has not finished yet (state {operation.StateName}); " +
                     $"wait with 'GetOperation -id {operation.OperationId} -w' and run DownloadDump again. Nothing was downloaded.");
+            default:
+                // Unknown (a state this client does not know, e.g. of a newer service) or an unmapped value: neither
+                // running nor final, so waiting is no advice; the operation can be inspected with GetOperation.
+                throw new ServiceClientException(
+                    $"Dump operation '{operation.OperationId}' is in a state this octo-cli does not know " +
+                    $"(state {operation.StateName}); inspect it with 'GetOperation -id {operation.OperationId}'. Nothing was downloaded.");
         }
 
         var jobId = new CkOperationHandle<RepositoryDumpResult?>(operation.OperationId).ReadResult(operation)?.JobId;

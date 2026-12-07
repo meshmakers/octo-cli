@@ -50,8 +50,10 @@ internal abstract class JobOctoCommand(
     /// <summary>
     ///     Downloads the produced file of a job with a current token of the bot client. The wait before the download can
     ///     outlive the token the command started with (a dump through the CK method refreshes only the tenant client's
-    ///     token), so the bot client's token is refreshed right before the request; a 401 applies the current token once more
-    ///     (refreshed when it is expiring) and the download is retried once. A second 401 is thrown.
+    ///     token), so the current token of the bot client is applied right before the request
+    ///     (<see cref="IAuthenticationService.EnsureAuthenticated" /> refreshes it only when it is about to expire); a 401
+    ///     applies the current token once more and the download is retried once. A token the server revoked before it
+    ///     expired is not refreshed, so the retry fails again: a second 401 is thrown.
     /// </summary>
     protected async Task DownloadWithCurrentTokenAsync(string tenantId, string jobId, string filePath,
         Action<long> progressCallback)
@@ -64,7 +66,7 @@ internal abstract class JobOctoCommand(
         catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
         {
             Logger.LogWarning(
-                "The download of job \'{JobId}\' was refused with 401 Unauthorized; refreshing the token and retrying once",
+                "The download of job \'{JobId}\' was refused with 401 Unauthorized; applying the current token and retrying once",
                 jobId);
             await AuthenticationService.EnsureAuthenticated(ServiceClient.AccessToken);
             await ServiceClient.DownloadDumpToFileAsync(tenantId, jobId, filePath, progressCallback);
