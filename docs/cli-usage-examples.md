@@ -320,20 +320,16 @@ octo-cli -c AddAzureEntryIdIdentityProvider -n "Azure" -e true -t <tenantId> -ci
 octo-cli -c EnableAi
 octo-cli -c DisableAi
 
-# AI credential bastion flow — register an Anthropic subscription token on a tenant.
-#   Two-machine pattern: a tenant admin mints a one-time code via Refinery Studio
-#   ("Issue ticket" panel on the AI Console). The code is handed out-of-band to the
-#   operator on the bastion machine, who has just completed `claude /login`. The
-#   operator then redeems the code together with the freshly minted Anthropic
-#   tokens — anonymously, no OctoMesh user session required. The code is the auth
-#   artefact; it can be redeemed exactly once and expires after a few minutes.
-#   The tokens come from the environment (the -at / -rt arguments are deprecated).
-read -rs OCTO_CLI_AI_ACCESS_TOKEN && read -rs OCTO_CLI_AI_REFRESH_TOKEN && export OCTO_CLI_AI_ACCESS_TOKEN OCTO_CLI_AI_REFRESH_TOKEN
-octo-cli -c RedeemAiTicket \
-  -tid meshtest \
-  -tc TWUL9NMV7LU8 \
-  -aex 2027-01-01T00:00:00Z \
-  -rex 2027-12-31T00:00:00Z
+# AI credential lease - register a Claude subscription for the context's tenant (AB#10676).
+#   Log in first, then one command. It opens a SEPARATE Claude Code login in the browser
+#   (own CLAUDE_CONFIG_DIR below ~/.octo-cli, never your own Claude Code login, whose refresh
+#   token Anthropic rotates on every refresh), reads it in full shape from the macOS Keychain
+#   or .credentials.json (Linux, Windows), registers it via POST <tenant>/v1/credentials/register
+#   and deletes the local copy. It prints only lease status, generation, expiries and the
+#   subscription type - never a token. Verified with Claude Code 2.1.326.
+octo-cli --context <context> -c LogIn -i
+octo-cli --context <context> -c RegisterAiCredentials
+octo-cli --context <context> -c RegisterAiCredentials -cp /path/to/claude   # Claude Code not on the PATH
 
 # Inspect or revoke the active tenant's lease — both require an authenticated
 # tenant-scoped session (current context's TenantId + AiServiceUrl must be set).

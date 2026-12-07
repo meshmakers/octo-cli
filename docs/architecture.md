@@ -84,7 +84,6 @@ Environment variables are prefixed with `OCTO_`:
 | `OCTO_CLI_NEW_PASSWORD` | Password a command sets (`ResetPassword`, `CreateUser`, `Setup`). |
 | `OCTO_CLI_NEW_CLIENT_SECRET` | Secret of a client a command creates (`AddClientCredentialsClient`, `AddDeviceCodeClient`). Deliberately not `OCTO_CLI_CLIENT_SECRET`, which is the secret octo-cli itself logs in with. |
 | `OCTO_CLI_IDP_CLIENT_SECRET` | Client secret of an identity provider (`AddOAuthIdentityProvider`, `AddAzureEntryIdIdentityProvider`, `UpdateIdentityProvider`). |
-| `OCTO_CLI_AI_ACCESS_TOKEN` / `OCTO_CLI_AI_REFRESH_TOKEN` | Anthropic tokens for `RedeemAiTicket`. |
 | `OCTO_CLI_CHILD_CLIENT_SECRET` | Optional. Secret of the client's **mirror** in a child tenant, used by `Delete --disable-features` for the child token. Without it `OCTO_CLI_CLIENT_SECRET` is tried in the child, which only works while the child accepts the inherited parent secret. |
 
 ## Command Categories
@@ -96,7 +95,7 @@ Environment variables are prefixed with `OCTO_`:
 | Bots | Dump, DownloadDump, Restore, ExportArchiveData, ImportArchiveData, RunFixupScripts | Bot Services |
 | Communication | enable/disable, adapters (incl. RotateAdapterServiceAccountSecret), SwitchServiceAccountsToImpersonation, pipelines (incl. MovePipelines for bulk reassignment to a different adapter), triggers, pools, adapter pool queue (GetAdapterPoolQueue, CancelQueuedExecution), dataFlows, workloads (GetWorkloadsByChart, UpdateWorkloadChartVersion, UpdateWorkloadResources, DeployWorkload, UndeployWorkload) | Communication Controller |
 | Reporting | enable/disable | Report Services |
-| AI Services | EnableAi, DisableAi, RedeemAiTicket (anonymous — bastion-side), GetAiCredentialsStatus, RevokeAiCredentials; CreateAgentHostCode, RevokeAgentHost (agent host channel, with your token); CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents (through the MCP agent tools) | AI Services |
+| AI Services | EnableAi, DisableAi, RegisterAiCredentials (separate Claude Code login, full-shape register, AB#10676), GetAiCredentialsStatus, RevokeAiCredentials; CreateAgentHostCode, RevokeAgentHost (agent host channel, with your token); CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents (through the MCP agent tools) | AI Services |
 | DevOps | certificates | Local operations |
 | General | login, loginClientCredentials, authStatus, config | Local operations |
 | Context | addContext, removeContext, useContext, listContexts | Local operations |

@@ -11,7 +11,6 @@ using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Identity.
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Identity.IdentityProviders;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Identity.Users;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
-using Meshmakers.Octo.Sdk.ServiceClient.AiServices;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Meshmakers.Octo.Sdk.ServiceClient.IdentityServices;
@@ -420,71 +419,5 @@ public sealed class SecretArgumentCommandTests
         Assert.Single(console.Prompts);
         A.CallTo(() => authenticator.RequestClientCredentialsTokenAsync(A<ApiScopes>._, A<DefaultScopes>._,
             A<IEnumerable<string>?>._, "ci", _secret)).MustHaveHappenedOnceExactly();
-    }
-
-    // ------------------------------------------------------------------ RedeemAiTicket
-
-    private (RedeemAiTicketCommand Command, IAiServicesClient Client) Redeem(FakeSecretConsole console,
-        RecordingLogger<RedeemAiTicketCommand> logger)
-    {
-        var client = A.Fake<IAiServicesClient>();
-        A.CallTo(() => client.RedeemTicketAsync(A<string>._, A<string>._, A<string>._, A<string>._, A<DateTime>._,
-                A<DateTime>._))
-            .Returns(new CredentialsStatusDto());
-        var command = new RedeemAiTicketCommand(logger, _options, client, A.Fake<IAuthenticationService>(), console);
-        return (command, client);
-    }
-
-    [Fact]
-    public async Task RedeemAiTicket_TokensFromTheEnvironment()
-    {
-        var console = new FakeSecretConsole();
-        console.Environment[Constants.EnvVarAiAccessToken] = _secret + "-a";
-        console.Environment[Constants.EnvVarAiRefreshToken] = _secret + "-r";
-        var logger = new RecordingLogger<RedeemAiTicketCommand>();
-        var (command, client) = Redeem(console, logger);
-        command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-tc", "CODE", "-aex", "2027-01-01T00:00:00Z",
-            "-rex", "2027-12-31T00:00:00Z"]);
-
-        await command.Execute();
-
-        A.CallTo(() => client.RedeemTicketAsync("acme", "CODE", _secret + "-a", _secret + "-r", A<DateTime>._,
-            A<DateTime>._)).MustHaveHappenedOnceExactly();
-        AssertNoSecretIn(logger, _secret);
-        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
-    }
-
-    [Fact]
-    public async Task RedeemAiTicket_DeprecatedArguments_StillWork_WithAWarningEach()
-    {
-        var logger = new RecordingLogger<RedeemAiTicketCommand>();
-        var (command, client) = Redeem(new FakeSecretConsole(), logger);
-        command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-tc", "CODE", "-at", _secret + "-a", "-rt",
-            _secret + "-r", "-aex", "2027-01-01T00:00:00Z", "-rex", "2027-12-31T00:00:00Z"]);
-
-        await command.Execute();
-
-        A.CallTo(() => client.RedeemTicketAsync("acme", "CODE", _secret + "-a", _secret + "-r", A<DateTime>._,
-            A<DateTime>._)).MustHaveHappenedOnceExactly();
-        AssertDeprecationWarning(logger, "-at");
-        AssertDeprecationWarning(logger, "-rt");
-        AssertNoSecretIn(logger, _secret);
-    }
-
-    [Fact]
-    public async Task RedeemAiTicket_OnlyOneTokenInTheEnvironment_IsRefused()
-    {
-        var console = new FakeSecretConsole();
-        console.Environment[Constants.EnvVarAiAccessToken] = _secret;
-        var (command, client) = Redeem(console, new RecordingLogger<RedeemAiTicketCommand>());
-        command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-tc", "CODE", "-aex", "2027-01-01T00:00:00Z",
-            "-rex", "2027-12-31T00:00:00Z"]);
-
-        var ex = await Assert.ThrowsAsync<ToolException>(command.Execute);
-
-        Assert.Contains(Constants.EnvVarAiRefreshToken, ex.Message);
-        Assert.DoesNotContain(_secret, ex.Message);
-        A.CallTo(client).Where(c => c.Method.Name == nameof(IAiServicesClient.RedeemTicketAsync))
-            .MustNotHaveHappened();
     }
 }

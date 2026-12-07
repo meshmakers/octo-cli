@@ -6,6 +6,19 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Added
 
+- AB#10676: `RegisterAiCredentials [-cp <claude path>]` registers a Claude subscription as the AI credential lease of the
+  context's tenant in one command after `LogIn -i`. It runs `claude auth login --claudeai` with its own temporary
+  `CLAUDE_CONFIG_DIR` (below `~/.octo-cli`), so the lease never shares your own Claude Code login (Anthropic rotates the
+  refresh token on every refresh), reads the new login in full shape (tokens, expiry, scopes, subscription type,
+  rate-limit tier, trusted-device token) from the macOS Keychain item Claude Code keys to that directory, or from
+  `.credentials.json` there on Linux and Windows, posts it to `POST <tenant>/v1/credentials/register` with the context's
+  token and deletes the Keychain item and the directory (never `claude auth logout`, which would revoke the lease's
+  login). Output: lease status, generation, expiries, subscription type. No token is printed, logged, put on a command
+  line or into a child process' environment. Clear errors for: not logged in to Claude Code, Claude Code not found, no
+  stored login (names the expected Keychain item, verified against Claude Code 2.1.326), not logged in to OctoMesh (401),
+  no permission (403), AI service unreachable. The refresh-token expiry is set to now + 30 days, the AI service's own
+  default; with token refresh on, the first server refresh replaces it.
+
 - `CreateAgentHostCode -w <workstation> [-k Mac|Pc]` creates a one-time enrolment code for an agent host of the
   signed-in owner (AI service, `POST <tenant>/v1/agentHosts/enrolmentCodes` with the context's own token) and prints
   only the code, once; `RevokeAgentHost -w <workstation> [-y]` revokes a host (its next heartbeat is refused, its
@@ -79,6 +92,11 @@ All notable changes to octo-cli are listed here. Newest first.
   source or a missing reason is refused before any request. `GetAiSpend` shows key source, cap and the spend (spent,
   reserved, calls, reset) of the current and previous UTC month: of the context's own tenant, or with `-t` of another
   tenant through the cap administration.
+
+### Removed
+
+- AB#10676: `RedeemAiTicket` and the environment variables `OCTO_CLI_AI_ACCESS_TOKEN` / `OCTO_CLI_AI_REFRESH_TOKEN`. The
+  AI service no longer has credential tickets; use `RegisterAiCredentials`.
 
 ### Changed
 
