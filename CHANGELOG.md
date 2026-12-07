@@ -137,6 +137,19 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Fixed
 
+- **AB#10612 — `Dump` downloads with a current token; `DownloadDump` fetches the file of a finished dump.** A dump that
+  ran longer than the access token lifetime succeeded on the server and then failed in the download with 401: the wait
+  refreshed only the tenant client's token, the download sent the bot client's token from the start of the command. Every
+  job download (`Dump`, `ExportArchiveData`, the runtime model exports) now applies the bot client's current token right
+  before the request, refreshed only when it is about to expire, and on a 401 applies the current token once more and
+  retries once; a token the server revoked before it expired is not refreshed, so that retry fails again with 401. New
+  read-only command `DownloadDump -id <operationId> -f <file>` downloads the file of a dump operation that already
+  succeeded (it refuses an unfinished, failed, unknown-state or non-dump operation and downloads nothing then). A dump of
+  another tenant (`Dump -tid <other>`) runs through the job API and has no operation id, so `DownloadDump` cannot fetch it. Docs: `docs/tenant-data-operations.md`. Tests: the HTTP stubs of
+  `ManagementTool.Tests` (`LoopbackHttpListener`) start on a loopback port the operating system reports free instead of
+  a fixed port range per test class; on a workstation where another process held the whole range 37000-38999 the two
+  `LoopbackHttpListenerTests` failed on `main` as well.
+
 - **AB#9266 — The help of the API secret commands and `AddClientCredentialsClient` names both role settings.** It said
   `TenantManagement` or `UserManagement` were only enough while `SecretManagementRoleEnforcement=Warn`; the identity service
   also lets them through while `RoleEnforcement=Warn` and refuses them only when `SecretManagementRoleEnforcement=Enforce` and

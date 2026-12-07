@@ -14,7 +14,7 @@ internal sealed class GraphQlListener : IDisposable
 
     public GraphQlListener()
     {
-        (_listener, BaseUrl) = LoopbackHttpListener.Start(41000);
+        (_listener, BaseUrl) = LoopbackHttpListener.Start();
         _ = Task.Run(ServeAsync);
     }
 

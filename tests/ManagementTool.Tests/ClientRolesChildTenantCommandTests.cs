@@ -451,7 +451,7 @@ public sealed class ClientRolesChildTenantCommandTests : IClassFixture<ClientRol
 
         public IdentityStub()
         {
-            (_listener, BaseUri) = LoopbackHttpListener.Start(47000);
+            (_listener, BaseUri) = LoopbackHttpListener.Start();
             _ = Task.Run(Serve);
         }
 

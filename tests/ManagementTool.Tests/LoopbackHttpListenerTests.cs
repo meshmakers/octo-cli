@@ -3,30 +3,29 @@ using System.Net;
 namespace ManagementTool.Tests;
 
 /// <summary>
-///     The HTTP stubs of the tests start on a free loopback port even when the port they draw first is taken: every port
-///     attempt uses a new listener and a taken port is retried.
+///     The HTTP stubs of the tests start on a loopback port the operating system reports free, not on a fixed range that
+///     another local process can hold as a whole; every port attempt uses a new listener.
 /// </summary>
 public sealed class LoopbackHttpListenerTests
 {
-    private const int FirstPort = 37000;
-
     [Fact]
-    public void Start_PortAlreadyTakenByAnotherListener_StartsOnAnotherPort()
+    public void Start_ManyListenersAtOnce_EachListensOnItsOwnLoopbackPort()
     {
         var started = new List<(HttpListener Listener, string BaseUri)>();
         try
         {
             for (var i = 0; i < 150; i++)
             {
-                started.Add(LoopbackHttpListener.Start(FirstPort));
+                started.Add(LoopbackHttpListener.Start());
             }
 
             Assert.All(started, s => Assert.True(s.Listener.IsListening));
             Assert.Equal(started.Count, started.Select(s => s.BaseUri).Distinct().Count());
             Assert.All(started, s =>
             {
-                var port = new Uri(s.BaseUri).Port;
-                Assert.InRange(port, FirstPort, FirstPort + 1999);
+                var uri = new Uri(s.BaseUri);
+                Assert.Equal("127.0.0.1", uri.Host);
+                Assert.InRange(uri.Port, 1, 65535);
             });
         }
         finally
@@ -41,7 +40,7 @@ public sealed class LoopbackHttpListenerTests
     [Fact]
     public async Task Start_ReturnsAListenerThatServesTheReturnedBaseUri()
     {
-        var (listener, baseUri) = LoopbackHttpListener.Start(FirstPort);
+        var (listener, baseUri) = LoopbackHttpListener.Start();
         try
         {
             var contextTask = listener.GetContextAsync();
