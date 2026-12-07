@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
@@ -14,12 +15,16 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset
 ///     <para>
 ///         Standard output carries the answer and nothing else (the log goes to standard error, see
 ///         <see cref="MachineReadableOutput" />). GraphQL errors end the command with exit code -5 and the error body
-///         on standard error.
+///         on standard error; the error line names the code and message of the first errors, e.g. the refusal of an
+///         unbounded query by the runtime query guard (<c>ASSET1007</c>, AB#8906).
 ///     </para>
 /// </summary>
 internal class GraphQlCommand : ServiceClientOctoCommand<IAssetServicesClient>
 {
     public const string CommandName = "GraphQl";
+
+    private const int MaxDescribedErrors = 3;
+    private const string NoMessage = "no error message";
 
     private readonly IArgument _fileArg;
     private readonly IArgument _operationNameArg;
@@ -111,11 +116,71 @@ internal class GraphQlCommand : ServiceClientOctoCommand<IAssetServicesClient>
         {
             _streams.WriteError(response.Content);
             throw new ToolException(
-                $"The GraphQL request to tenant '{tenantId}' returned errors (HTTP {(int)response.StatusCode}); " +
-                "the response body is on standard error.");
+                $"The GraphQL request to tenant '{tenantId}' returned errors (HTTP {(int)response.StatusCode}): " +
+                $"{DescribeErrors(response.Content)}; the response body is on standard error.");
         }
 
         _streams.WriteOutput(response.Content);
+    }
+
+    /// <summary>
+    ///     The code and message of the first GraphQL errors of <paramref name="content" />, e.g. the refusal of the runtime
+    ///     query guard (<c>ASSET1007</c>, whose message names the CK type and the limit of <c>first</c>; AB#8906), so the
+    ///     error line says why the request failed without reading the body. At most <see cref="MaxDescribedErrors" />
+    ///     errors; the rest are counted.
+    /// </summary>
+    internal static string DescribeErrors(string content)
+    {
+        var parts = new List<string>();
+        var total = 0;
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("errors", out var errors) &&
+                errors.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var error in errors.EnumerateArray())
+                {
+                    total++;
+                    if (parts.Count < MaxDescribedErrors)
+                    {
+                        parts.Add(DescribeError(error));
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // HasErrors found an errors array, so the body is JSON; a body that is not stays undescribed.
+        }
+
+        if (parts.Count == 0)
+        {
+            return NoMessage;
+        }
+
+        var text = string.Join(" | ", parts);
+        return total > parts.Count ? $"{text} (and {total - parts.Count} more)" : text;
+    }
+
+    private static string DescribeError(JsonElement error)
+    {
+        if (error.ValueKind != JsonValueKind.Object)
+        {
+            return NoMessage;
+        }
+
+        var message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
+            ? m.GetString()
+            : null;
+        var code = error.TryGetProperty("extensions", out var extensions) &&
+                   extensions.ValueKind == JsonValueKind.Object &&
+                   extensions.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String
+            ? c.GetString()
+            : null;
+        message = string.IsNullOrWhiteSpace(message) ? NoMessage : message.Trim();
+        return string.IsNullOrWhiteSpace(code) ? message : $"{code}: {message}";
     }
 
     private async Task<string> ReadQueryAsync()

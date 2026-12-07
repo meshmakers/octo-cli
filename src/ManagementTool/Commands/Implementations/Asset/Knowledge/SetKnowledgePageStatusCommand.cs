@@ -41,7 +41,7 @@ internal class SetKnowledgePageStatusCommand : ServiceClientOctoCommand<IAssetSe
     internal const string ReadQuery = """
         query knowledgePage($slug: SimpleScalar!) {
           runtime {
-            systemAiKnowledgePage(fieldFilter: [{attributePath: "rtWellKnownName", operator: EQUALS, comparisonValue: $slug}]) {
+            systemAiKnowledgePage(first: 1, fieldFilter: [{attributePath: "rtWellKnownName", operator: EQUALS, comparisonValue: $slug}]) {
               items {
                 rtId rtWellKnownName title kind summary verificationStatus currentVersion
                 sections { heading sectionContent sortOrder }

@@ -180,7 +180,7 @@ public sealed class GraphQlCommandTests : IDisposable
         Assert.Equal([body], _streams.Error);
         Assert.Empty(_streams.Output);
         Assert.Contains("ctxtenant", ex.Message);
-        Assert.DoesNotContain("boom", ex.Message);
+        Assert.Contains("boom", ex.Message); // AB#8906: the error line names the message
     }
 
     [Fact]
