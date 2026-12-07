@@ -66,7 +66,7 @@ internal class RestoreTenant : JobWithWaitOctoCommand
             ],
             Notes:
             [
-                "A restore keeps the tenant's position in the tenant tree (bot services with the AB#9630 engine): restoring over an existing child tenant leaves it under " +
+                "A restore keeps the tenant's position in the tenant tree (bot services with an engine that keeps the parent): restoring over an existing child tenant leaves it under " +
                 "its parent, whichever context runs the command. A restore into a tenant id that does not exist yet attaches it under the " +
                 "system tenant. When the platform registry names a parent that is no longer registered, the restore is refused before " +
                 "anything is dropped and the error names that parent.",
