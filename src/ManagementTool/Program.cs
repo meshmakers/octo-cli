@@ -183,6 +183,7 @@ internal static class Program
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IClaudeProcessRunner, ClaudeProcessRunner>();
         services.AddSingleton<IClaudePlatform, ClaudePlatform>();
+        services.AddSingleton<IInterruptSignal, ConsoleInterruptSignal>();
         services.AddSingleton<IClaudeLeaseLogin, ClaudeLeaseLogin>();
         services.AddSingleton<SecretInput>();
         services.AddSingleton<IConsoleService, ConsoleService>();

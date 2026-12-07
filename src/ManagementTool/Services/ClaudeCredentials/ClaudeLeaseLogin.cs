@@ -25,6 +25,7 @@ internal interface IClaudeLeaseLogin
 internal sealed class ClaudeLeaseLogin(
     IClaudeProcessRunner processRunner,
     IClaudePlatform platform,
+    IInterruptSignal interruptSignal,
     ILogger<ClaudeLeaseLogin> logger) : IClaudeLeaseLogin
 {
     /// <summary>
@@ -40,6 +41,22 @@ internal sealed class ClaudeLeaseLogin(
         CancellationToken cancellationToken = default)
     {
         var store = CreateStore();
+
+        // Ctrl+C cancels the login instead of ending the process, so the finally below always removes the lease login
+        // (AB#10676). The registration lives until after the clean-up: a second Ctrl+C cannot cut it short either.
+        using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var interruptRegistration = interruptSignal.Register(() =>
+        {
+            try
+            {
+                interrupted.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // already finished
+            }
+        });
+
         var configDirectory = CreateConfigDirectory();
         try
         {
@@ -57,7 +74,12 @@ internal sealed class ClaudeLeaseLogin(
             try
             {
                 exitCode = await processRunner.RunInteractiveAsync(claudeCommand, ["auth", "login", "--claudeai"],
-                    environment, cancellationToken);
+                    environment, interrupted.Token);
+            }
+            catch (OperationCanceledException) when (interrupted.IsCancellationRequested)
+            {
+                throw new ToolException(
+                    "The Claude Code login was cancelled: not logged in to Claude Code, nothing was registered.");
             }
             catch (Win32Exception)
             {
@@ -72,7 +94,16 @@ internal sealed class ClaudeLeaseLogin(
                     $"The Claude Code login did not complete (exit code {exitCode}): not logged in to Claude Code, nothing was registered.");
             }
 
-            var json = await store.ReadAsync(configDirectory, cancellationToken);
+            string? json;
+            try
+            {
+                json = await store.ReadAsync(configDirectory, interrupted.Token);
+            }
+            catch (OperationCanceledException) when (interrupted.IsCancellationRequested)
+            {
+                throw new ToolException("Cancelled while reading the Claude Code login; nothing was registered.");
+            }
+
             if (string.IsNullOrWhiteSpace(json))
             {
                 throw new ToolException(
@@ -116,15 +147,27 @@ internal sealed class ClaudeLeaseLogin(
         return path;
     }
 
+    /// <summary>
+    ///     Removes the stored copy of the lease login and the directory on every path (AB#10676): a failing Keychain delete,
+    ///     whatever it throws, never keeps the directory (and a <c>.credentials.json</c> fallback in it) from being deleted.
+    ///     Runs without the caller's cancellation, so an interrupt cannot skip it.
+    /// </summary>
     private async Task CleanUpAsync(IClaudeCredentialStore store, string configDirectory)
     {
         try
         {
-            await store.DeleteAsync(configDirectory);
+            await store.DeleteAsync(configDirectory, CancellationToken.None);
         }
         catch (ToolException ex)
         {
             logger.LogWarning("{Message}", ex.Message);
+        }
+        catch (Exception ex)
+        {
+            // The type only: an unexpected exception's text is not ours and could, in theory, quote process output.
+            logger.LogWarning(
+                "Could not delete the stored copy of the lease's Claude login ({Reason}). Check Keychain Access for an item named 'Claude Code-credentials-…' and delete it.",
+                ex.GetType().Name);
         }
 
         try

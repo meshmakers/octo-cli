@@ -327,6 +327,7 @@ octo-cli -c DisableAi
 #   or .credentials.json (Linux, Windows), registers it via POST <tenant>/v1/credentials/register
 #   and deletes the local copy. It prints only lease status, generation, expiries and the
 #   subscription type - never a token. Verified with Claude Code 2.1.326.
+#   Ctrl+C during the browser login cancels it; the local copy is removed on that path too.
 octo-cli --context <context> -c LogIn -i
 octo-cli --context <context> -c RegisterAiCredentials
 octo-cli --context <context> -c RegisterAiCredentials -cp /path/to/claude   # Claude Code not on the PATH

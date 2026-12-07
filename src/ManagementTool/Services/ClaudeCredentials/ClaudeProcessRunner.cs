@@ -28,7 +28,7 @@ internal sealed class ClaudeProcessRunner : IClaudeProcessRunner
 
         using var process = Process.Start(startInfo)
                             ?? throw new ToolException($"Could not start '{fileName}'.");
-        await process.WaitForExitAsync(cancellationToken);
+        await WaitOrKillAsync(process, cancellationToken);
         return process.ExitCode;
     }
 
@@ -52,9 +52,39 @@ internal sealed class ClaudeProcessRunner : IClaudeProcessRunner
         process.StandardInput.Close();
         var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        await WaitOrKillAsync(process, cancellationToken);
         var stdout = await stdoutTask;
         _ = await stderrTask; // discarded: never written anywhere
         return new CapturedProcessResult(process.ExitCode, stdout);
+    }
+
+    /// <summary>
+    ///     Waits for the process; on cancellation (the user's Ctrl+C, AB#10676) it ends the child and its children first,
+    ///     so nothing writes a login after the caller has cleaned up, then rethrows.
+    /// </summary>
+    private static async Task WaitOrKillAsync(Process process, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // already gone
+            }
+
+            throw;
+        }
     }
 }

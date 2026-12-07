@@ -76,7 +76,13 @@ public sealed class RegisterAiCredentialsTests : IDisposable
         public Dictionary<string, string> Keychain { get; } = [];
         public string? ConfigDirectory { get; private set; }
 
-        public Task<int> RunInteractiveAsync(string fileName, IReadOnlyList<string> arguments,
+        /// <summary>Raised after the login was stored; the login then waits until it is cancelled (the user's Ctrl+C).</summary>
+        public Action? InterruptAfterStoring { get; set; }
+
+        /// <summary>Thrown by the Keychain delete instead of a result (an unexpected failure of the security tool).</summary>
+        public Exception? DeleteThrows { get; set; }
+
+        public async Task<int> RunInteractiveAsync(string fileName, IReadOnlyList<string> arguments,
             IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken = default)
         {
             Interactive.Add(new InteractiveCall(fileName, arguments, environment));
@@ -94,11 +100,18 @@ public sealed class RegisterAiCredentialsTests : IDisposable
                 }
                 else
                 {
-                    File.WriteAllText(Path.Combine(ConfigDirectory!, ".credentials.json"), StoredJson);
+                    await File.WriteAllTextAsync(Path.Combine(ConfigDirectory!, ".credentials.json"), StoredJson,
+                        CancellationToken.None);
                 }
             }
 
-            return Task.FromResult(LoginExitCode);
+            if (InterruptAfterStoring != null)
+            {
+                InterruptAfterStoring();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return LoginExitCode;
         }
 
         public Task<CapturedProcessResult> RunCapturedAsync(string fileName, IReadOnlyList<string> arguments,
@@ -121,6 +134,11 @@ public sealed class RegisterAiCredentialsTests : IDisposable
                         ? new CapturedProcessResult(0, value + "\n")
                         : new CapturedProcessResult(44, ""));
                 case "delete-generic-password":
+                    if (DeleteThrows != null)
+                    {
+                        throw DeleteThrows;
+                    }
+
                     return Task.FromResult(new CapturedProcessResult(Keychain.Remove(key) ? 0 : 44, ""));
                 default:
                     throw new InvalidOperationException("unexpected security call");
@@ -144,8 +162,31 @@ public sealed class RegisterAiCredentialsTests : IDisposable
         public override DateTimeOffset GetUtcNow() => now;
     }
 
+    /// <summary>Stands in for Ctrl+C: <see cref="Raise" /> calls what the login registered, as the console handler would.</summary>
+    private sealed class FakeInterrupt : IInterruptSignal
+    {
+        private Action? _onInterrupt;
+
+        public bool Registered => _onInterrupt != null;
+
+        public IDisposable Register(Action onInterrupt)
+        {
+            _onInterrupt = onInterrupt;
+            return new Unregister(this);
+        }
+
+        public void Raise() => _onInterrupt?.Invoke();
+
+        private sealed class Unregister(FakeInterrupt owner) : IDisposable
+        {
+            public void Dispose() => owner._onInterrupt = null;
+        }
+    }
+
+    private readonly FakeInterrupt _interrupt = new();
+
     private ClaudeLeaseLogin NewLogin(FakeRunner runner, ClaudeOperatingSystem os) =>
-        new(runner, new FakePlatform(os, _home), _loginLog);
+        new(runner, new FakePlatform(os, _home), _interrupt, _loginLog);
 
     private RegisterAiCredentialsCommand NewCommand(IClaudeLeaseLogin login, string? tenant = "meshmakers-aidev") =>
         new(_commandLog, Options.Create(new OctoToolOptions { TenantId = tenant }), _client,
@@ -317,6 +358,83 @@ public sealed class RegisterAiCredentialsTests : IDisposable
             () => NewLogin(runner, ClaudeOperatingSystem.MacOs).LoginAsync("claude", TestContext.Current.CancellationToken));
 
         Assert.Contains("exit code 51", ex.Message);
+        AssertNoSecretAnywhere(runner, ex);
+        Assert.Empty(runner.Keychain);
+        Assert.False(Directory.Exists(runner.ConfigDirectory));
+    }
+
+    [Theory]
+    [InlineData(ClaudeOperatingSystem.MacOs)]
+    [InlineData(ClaudeOperatingSystem.Linux)]
+    [InlineData(ClaudeOperatingSystem.Windows)]
+    public async Task Login_Interrupted_AfterTheLoginWasStored_RemovesItAndRegistersNothing(ClaudeOperatingSystem os)
+    {
+        var runner = new FakeRunner(os) { InterruptAfterStoring = _interrupt.Raise };
+
+        var ex = await Assert.ThrowsAsync<ToolException>(
+            () => NewLogin(runner, os).LoginAsync("claude", TestContext.Current.CancellationToken));
+
+        Assert.Contains("cancelled", ex.Message);
+        Assert.Contains("nothing was registered", ex.Message);
+        Assert.Empty(runner.Keychain);
+        Assert.False(Directory.Exists(runner.ConfigDirectory));
+        Assert.False(_interrupt.Registered); // the handler is gone once the copy is removed
+        AssertNoSecretAnywhere(runner, ex);
+    }
+
+    [Fact]
+    public async Task Login_InterruptHandler_IsRegisteredOnlyWhileTheLoginIsHeld()
+    {
+        var runner = new FakeRunner(ClaudeOperatingSystem.Linux);
+        var seenDuringLogin = false;
+        runner.StoredJson = FullJson;
+        var login = NewLogin(runner, ClaudeOperatingSystem.Linux);
+        runner.InterruptAfterStoring = () =>
+        {
+            seenDuringLogin = _interrupt.Registered;
+            _interrupt.Raise();
+        };
+
+        await Assert.ThrowsAsync<ToolException>(() => login.LoginAsync("claude", TestContext.Current.CancellationToken));
+
+        Assert.True(seenDuringLogin);
+        Assert.False(_interrupt.Registered);
+    }
+
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(Win32Exception))]
+    [InlineData(typeof(ToolException))]
+    public async Task Login_MacOs_KeychainDeleteThrows_StillDeletesTheDirectory(Type exceptionType)
+    {
+        // The login fell back to .credentials.json inside the directory; the Keychain delete then fails unexpectedly.
+        var runner = new FakeRunner(ClaudeOperatingSystem.MacOs)
+        {
+            MacStoresInFileFallback = true,
+            DeleteThrows = (Exception)Activator.CreateInstance(exceptionType, "security failed")!
+        };
+
+        var credential = await NewLogin(runner, ClaudeOperatingSystem.MacOs)
+            .LoginAsync("claude", TestContext.Current.CancellationToken);
+
+        Assert.Equal(Access, credential.AccessToken);
+        Assert.False(Directory.Exists(runner.ConfigDirectory));
+        Assert.Contains(_loginLog.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning);
+        AssertNoSecretAnywhere(runner);
+    }
+
+    [Theory]
+    [InlineData(ClaudeOperatingSystem.MacOs)]
+    [InlineData(ClaudeOperatingSystem.Linux)]
+    public async Task Login_UnreadableLogin_IsRemovedToo(ClaudeOperatingSystem os)
+    {
+        var runner = new FakeRunner(os) { StoredJson = "{\"claudeAiOauth\":{\"accessToken\":\"" + Access + "\"}}" };
+
+        var ex = await Assert.ThrowsAsync<ToolException>(
+            () => NewLogin(runner, os).LoginAsync("claude", TestContext.Current.CancellationToken));
+
+        Assert.Empty(runner.Keychain);
+        Assert.False(Directory.Exists(runner.ConfigDirectory));
         AssertNoSecretAnywhere(runner, ex);
     }
 

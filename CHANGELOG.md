@@ -13,7 +13,9 @@ All notable changes to octo-cli are listed here. Newest first.
   rate-limit tier, trusted-device token) from the macOS Keychain item Claude Code keys to that directory, or from
   `.credentials.json` there on Linux and Windows, posts it to `POST <tenant>/v1/credentials/register` with the context's
   token and deletes the Keychain item and the directory (never `claude auth logout`, which would revoke the lease's
-  login). Output: lease status, generation, expiries, subscription type. No token is printed, logged, put on a command
+  login). The clean-up runs on every path: Ctrl+C during the login cancels it (the child is ended, then the Keychain
+  item and the directory are removed), and a failing Keychain delete never keeps the directory from being deleted.
+  Output: lease status, generation, expiries, subscription type. No token is printed, logged, put on a command
   line or into a child process' environment. Clear errors for: not logged in to Claude Code, Claude Code not found, no
   stored login (names the expected Keychain item, verified against Claude Code 2.1.326), not logged in to OctoMesh (401),
   no permission (403), AI service unreachable. The refresh-token expiry is set to now + 30 days, the AI service's own
