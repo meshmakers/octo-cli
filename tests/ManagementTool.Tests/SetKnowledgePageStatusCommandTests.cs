@@ -276,6 +276,23 @@ public sealed class SetKnowledgePageStatusCommandTests
     }
 
     [Fact]
+    public async Task DuplicateSlug_IsRefusedAndNothingIsWritten()
+    {
+        // AB#8906: the read asks for first: 2, so two pages with the same slug still reach the duplicate check.
+        A.CallTo(() => _client.SendGraphQlAsync(A<string>._, A<string>._, A<string?>._, A<string?>._,
+                A<CancellationToken>._))
+            .Returns(new GraphQlRawResponse(
+                """{"data":{"runtime":{"systemAiKnowledgePage":{"items":[{"rtWellKnownName":"twin"},{"rtWellKnownName":"twin"}]}}}}""",
+                HttpStatusCode.OK));
+
+        var ex = await Assert.ThrowsAsync<ToolException>(() => Run(UserToken, "-s", "twin", "-st", "Verified"));
+
+        Assert.Contains("2 knowledge pages with the slug 'twin'", ex.Message);
+        A.CallTo(() => _client.SendGraphQlAsync(A<string>._, A<string>.That.StartsWith("mutation"), A<string?>._,
+            A<string?>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
     public async Task GraphQlErrorOnWrite_IsReportedAsNothingWritten()
     {
         GivenPage(writeError: """{"errors":[{"message":"Forbidden for KnowledgePage"}],"data":null}""");

@@ -136,7 +136,8 @@ type 'SimpleScalar'"). Hand-written GraphQL documents are therefore validated in
   (`SetKnowledgePageStatusCommandTests.EverySentRequest_IsValidAgainstTheAssetRepositorySchema`).
 - **Bounded queries (AB#8906).** Every query that selects runtime entities carries `first` <= 1000 or is a key lookup
   (`rtId`/`rtIds`); the runtime query guard of the asset repository refuses anything else in `Enforce` (`ASSET1007`).
-  A lookup by a unique name asks for `first: 1`; a lookup that can return several items pages (`first` + `after`).
+  A lookup by a unique name asks for `first: 1`; `SetKnowledgePageStatus` asks for `first: 2` so a duplicate slug is
+  still refused; a lookup that can return several items pages (`first` + `after`).
   `GraphQlQueryBoundsTests` checks every query constant of `GraphQlConstants` and the knowledge command's queries.
 - **Refresh the snapshot** when a document needs a type it does not have (a newer System model, another CK model).
   Read-only, with any user context of a tenant that has the models:

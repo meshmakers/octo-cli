@@ -61,9 +61,9 @@ public sealed class GraphQlQueryBoundsTests
     }
 
     [Fact]
-    public void KnowledgePageRead_AsksForOneItem()
+    public void KnowledgePageRead_AsksForTwoItems_SoADuplicateSlugIsStillRefused()
     {
-        Assert.Equal([1], FirstValues(Parser.Parse(SetKnowledgePageStatusCommand.ReadQuery)));
+        Assert.Equal([2], FirstValues(Parser.Parse(SetKnowledgePageStatusCommand.ReadQuery)));
     }
 
     [Fact]
