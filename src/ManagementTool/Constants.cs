@@ -35,12 +35,6 @@ internal static class Constants
     /// </summary>
     public const string EnvVarIdentityProviderClientSecret = "OCTO_CLI_IDP_CLIENT_SECRET";
 
-    /// <summary>The Anthropic access token <c>RedeemAiTicket</c> hands over (AB#8044).</summary>
-    public const string EnvVarAiAccessToken = "OCTO_CLI_AI_ACCESS_TOKEN";
-
-    /// <summary>The Anthropic refresh token <c>RedeemAiTicket</c> hands over (AB#8044).</summary>
-    public const string EnvVarAiRefreshToken = "OCTO_CLI_AI_REFRESH_TOKEN";
-
     /// <summary>
     ///     Selects the context for a single invocation, like the --context argument but for a whole
     ///     subshell. The argument wins when both are given.

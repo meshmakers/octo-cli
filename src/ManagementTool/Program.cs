@@ -5,6 +5,7 @@ using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.Agents;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.ClaudeCredentials;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Blueprints;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.CkModelLibraries;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.FixupScripts;
@@ -178,6 +179,12 @@ internal static class Program
         services.AddSingleton<IConfirmationService, ConfirmationService>();
         services.AddSingleton<IStandardStreams, StandardStreams>();
         services.AddSingleton<ISecretConsole, SecretConsole>();
+        // AB#10676: RegisterAiCredentials - separate Claude Code login for the AI credential lease.
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IClaudeProcessRunner, ClaudeProcessRunner>();
+        services.AddSingleton<IClaudePlatform, ClaudePlatform>();
+        services.AddSingleton<IInterruptSignal, ConsoleInterruptSignal>();
+        services.AddSingleton<IClaudeLeaseLogin, ClaudeLeaseLogin>();
         services.AddSingleton<SecretInput>();
         services.AddSingleton<IConsoleService, ConsoleService>();
         // The parser's top layer cannot hand control back to a command layer, so --context is moved in
@@ -492,7 +499,7 @@ internal static class Program
 
         services.AddTransient<ICommand, EnableAiCommand>();
         services.AddTransient<ICommand, DisableAiCommand>();
-        services.AddTransient<ICommand, RedeemAiTicketCommand>();
+        services.AddTransient<ICommand, RegisterAiCredentialsCommand>();
         services.AddTransient<ICommand, GetAiCredentialsStatusCommand>();
         services.AddTransient<ICommand, SetAiSpendCapCommand>();
         services.AddTransient<ICommand, GetAiSpendCommand>();

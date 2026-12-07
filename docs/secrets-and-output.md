@@ -72,7 +72,6 @@ wins:
 | `AddOAuthIdentityProvider`, `AddAzureEntryIdIdentityProvider` | `-cs` | `--client-secret-stdin` | `OCTO_CLI_IDP_CLIENT_SECRET` | yes, twice |
 | `UpdateIdentityProvider` | `-cs` | `--client-secret-stdin` | `OCTO_CLI_IDP_CLIENT_SECRET` | no (without a source the stored secret is kept) |
 | `LogInClientCredentials` | `-s` | `--secret-stdin` | `OCTO_CLI_CLIENT_SECRET` (as before) | yes, once |
-| `RedeemAiTicket` | `-at`, `-rt` | - (two values) | `OCTO_CLI_AI_ACCESS_TOKEN`, `OCTO_CLI_AI_REFRESH_TOKEN` | no (all four values absent = dev fakes, as before) |
 
 - Help-text samples and these docs never show a password as an argument: `ResetPassword`, `CreateUser` and
   `Setup` show the prompt or `--password-stdin`; their notes name `-p/--password` as deprecated with the removal date to be
