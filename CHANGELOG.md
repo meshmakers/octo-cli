@@ -135,7 +135,10 @@ All notable changes to octo-cli are listed here. Newest first.
   job download (`Dump`, `ExportArchiveData`, the runtime model exports) now refreshes the bot client's token right before
   the request and, on a 401, refreshes once more and retries once. New read-only command `DownloadDump -id <operationId>
   -f <file>` downloads the file of a dump operation that already succeeded (it refuses an unfinished, failed or non-dump
-  operation and downloads nothing then). Docs: `docs/tenant-data-operations.md`.
+  operation and downloads nothing then). Docs: `docs/tenant-data-operations.md`. Tests: the HTTP stubs of
+  `ManagementTool.Tests` (`LoopbackHttpListener`) start on a loopback port the operating system reports free instead of
+  a fixed port range per test class; on a workstation where another process held the whole range 37000-38999 the two
+  `LoopbackHttpListenerTests` failed on `main` as well.
 
 - **AB#9266 — The help of the API secret commands and `AddClientCredentialsClient` names both role settings.** It said
   `TenantManagement` or `UserManagement` were only enough while `SecretManagementRoleEnforcement=Warn`; the identity service

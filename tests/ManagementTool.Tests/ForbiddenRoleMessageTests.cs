@@ -34,7 +34,7 @@ public sealed class ForbiddenRoleMessageTests : IDisposable
 
     public ForbiddenRoleMessageTests()
     {
-        (_listener, _baseUri) = LoopbackHttpListener.Start(43000);
+        (_listener, _baseUri) = LoopbackHttpListener.Start();
         _ = Task.Run(Serve);
     }
 

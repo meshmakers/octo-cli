@@ -239,7 +239,7 @@ public sealed class ClientSecretCanaryTests : IDisposable
 
         public FakeService()
         {
-            (_listener, BaseUrl) = LoopbackHttpListener.Start(39000);
+            (_listener, BaseUrl) = LoopbackHttpListener.Start();
             _ = Task.Run(ServeAsync);
         }
 
