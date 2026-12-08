@@ -44,16 +44,16 @@ internal class MoveTenant : ServiceClientOctoCommand<IAssetServicesClient>
                 new CodeSample(
                     arguments:
                     [
-                        new CodeSampleArgument(_tenantIdArg, "test-ordi"), new CodeSampleArgument(_newParentArg, "tecob"),
+                        new CodeSampleArgument(_tenantIdArg, "child-a"), new CodeSampleArgument(_newParentArg, "parent-b"),
                         new CodeSampleArgument(_dryRunArg)
                     ],
-                    description: "Dry run: show what moving test-ordi under tecob would change"),
+                    description: "Dry run: show what moving child-a under parent-b would change"),
                 new CodeSample(
                     arguments:
                     [
-                        new CodeSampleArgument(_tenantIdArg, "test-ordi"), new CodeSampleArgument(_newParentArg, "tecob")
+                        new CodeSampleArgument(_tenantIdArg, "child-a"), new CodeSampleArgument(_newParentArg, "parent-b")
                     ],
-                    description: "Move test-ordi under tecob"),
+                    description: "Move child-a under parent-b"),
             ],
             Notes:
             [

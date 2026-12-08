@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace ManagementTool.Tests;
 
 /// <summary>
-/// AB#9631: MoveTenant passes the tenant and the new parent (lower case) and the dry-run flag to the service, and prints
+/// MoveTenant passes the tenant and the new parent (lower case) and the dry-run flag to the service, and prints
 /// the registry changes, the former ancestors and every affected identity link with its effect.
 /// </summary>
 public sealed class MoveTenantTests
@@ -24,16 +24,16 @@ public sealed class MoveTenantTests
         var serviceClient = NewServiceClient(dryRun: true);
         var (console, lines) = NewRecordingConsole();
         var command = NewCommand(serviceClient, console);
-        command.CommandArgumentValue.ParseLayer(["-tid", "Test-Ordi", "-np", "TECOB", flag]);
+        command.CommandArgumentValue.ParseLayer(["-tid", "Child-A", "-np", "PARENT-B", flag]);
 
         await command.Execute();
 
-        A.CallTo(() => serviceClient.MoveTenantAsync("test-ordi", "tecob", true)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => serviceClient.MoveTenantAsync("child-a", "parent-b", true)).MustHaveHappenedOnceExactly();
         Assert.Contains(lines, l => l.StartsWith("Dry run:") && l.Contains("Nothing was written"));
         Assert.Contains(lines, l => l.Contains("registry of 'octosystem': update"));
-        Assert.Contains("  former ancestors: oldparent", lines);
-        Assert.Contains(lines, l => l.Contains("OctoTenantIdentityProvider 'ParentTenant_oldparent'") &&
-                                    l.Contains("former ancestor 'oldparent'") && l.Contains("refused"));
+        Assert.Contains("  former ancestors: parent-a", lines);
+        Assert.Contains(lines, l => l.Contains("OctoTenantIdentityProvider 'ParentTenant_parent-a'") &&
+                                    l.Contains("former ancestor 'parent-a'") && l.Contains("refused"));
     }
 
     [Fact]
@@ -42,13 +42,13 @@ public sealed class MoveTenantTests
         var serviceClient = NewServiceClient(dryRun: false);
         var (console, lines) = NewRecordingConsole();
         var command = NewCommand(serviceClient, console);
-        command.CommandArgumentValue.ParseLayer(["-tid", "test-ordi", "-np", "tecob"]);
+        command.CommandArgumentValue.ParseLayer(["-tid", "child-a", "-np", "parent-b"]);
 
         await command.Execute();
 
-        A.CallTo(() => serviceClient.MoveTenantAsync("test-ordi", "tecob", false)).MustHaveHappenedOnceExactly();
-        Assert.Contains("Moved tenant 'test-ordi' from 'oldparent' to 'tecob'.", lines);
-        Assert.Contains("  moves with it: test-ordi-child", lines);
+        A.CallTo(() => serviceClient.MoveTenantAsync("child-a", "parent-b", false)).MustHaveHappenedOnceExactly();
+        Assert.Contains("Moved tenant 'child-a' from 'parent-a' to 'parent-b'.", lines);
+        Assert.Contains("  moves with it: child-a-sub", lines);
     }
 
     [Fact]
@@ -69,18 +69,18 @@ public sealed class MoveTenantTests
     {
         DryRun = dryRun,
         Moved = !dryRun,
-        TenantId = "test-ordi",
-        OldParentTenantId = "oldparent",
-        NewParentTenantId = "tecob",
+        TenantId = "child-a",
+        OldParentTenantId = "parent-a",
+        NewParentTenantId = "parent-b",
         RegistryChanges = [new TenantMoveRegistryChangeDto { RegistryTenantId = "octosystem", Change = "update", Description = "d" }],
-        FormerAncestors = ["oldparent"],
-        MovedTenantIds = ["test-ordi", "test-ordi-child"],
+        FormerAncestors = ["parent-a"],
+        MovedTenantIds = ["child-a", "child-a-sub"],
         AffectedLinks =
         [
             new TenantMoveAffectedLinkDto
             {
-                TenantId = "test-ordi", Type = TenantMoveAffectedLinkDto.OctoTenantIdentityProviderType, Id = "aa01",
-                Name = "ParentTenant_oldparent", FormerAncestorTenantId = "oldparent",
+                TenantId = "child-a", Type = TenantMoveAffectedLinkDto.OctoTenantIdentityProviderType, Id = "aa01",
+                Name = "ParentTenant_parent-a", FormerAncestorTenantId = "parent-a",
                 Effect = "under Enforce the login is refused"
             }
         ]
