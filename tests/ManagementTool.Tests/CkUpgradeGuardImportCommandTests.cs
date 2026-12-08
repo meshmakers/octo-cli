@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 namespace ManagementTool.Tests;
 
 /// <summary>
-///     AB#6870 (tenant upgrade guard enforcement, staging-1 tenant sbeg: Registration 2.8.0 exact-pins Basic-2.4.0 /
+///     AB#6870 (tenant upgrade guard enforcement, customer tenant: Registration 2.8.0 exact-pins Basic-2.4.0 /
 ///     Basic.Energy-1.9.0): <c>ImportFromCatalog</c> stops on a blocked import unless <c>--force</c>, and sends the
 ///     force flag only then; <c>FixAll</c> skips blocked models, imports the rest and never sends the force flag.
 /// </summary>
@@ -52,11 +52,11 @@ public sealed class CkUpgradeGuardImportCommandTests
     }
 
     private static ImportFromCatalogCommand NewImport(IAssetServicesClient asset, RecordingLogger<ImportFromCatalogCommand> logger) =>
-        new(logger, Options.Create(new OctoToolOptions { TenantId = "sbeg" }), asset, BotClient(),
+        new(logger, Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), asset, BotClient(),
             A.Fake<IAuthenticationService>());
 
     private static FixAllCommand NewFixAll(IAssetServicesClient asset, RecordingLogger<FixAllCommand> logger) =>
-        new(logger, Options.Create(new OctoToolOptions { TenantId = "sbeg" }), asset, BotClient(),
+        new(logger, Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), asset, BotClient(),
             A.Fake<IAuthenticationService>(), A.Fake<IConfirmationService>());
 
     private static void Resolves(IAssetServicesClient asset, BatchDependencyResolutionResponseDto response) =>
@@ -101,7 +101,7 @@ public sealed class CkUpgradeGuardImportCommandTests
 
         await command.Execute();
 
-        A.CallTo(() => asset.ImportFromCatalogBatchAsync("sbeg",
+        A.CallTo(() => asset.ImportFromCatalogBatchAsync("tenant-a",
                 A<ImportFromCatalogBatchRequestDto>.That.Matches(r => r.ForceBreakingUpdate && r.ModelIds.Count == 1)))
             .MustHaveHappenedOnceExactly();
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("--force"));
@@ -117,7 +117,7 @@ public sealed class CkUpgradeGuardImportCommandTests
 
         await command.Execute();
 
-        A.CallTo(() => asset.ImportFromCatalogBatchAsync("sbeg",
+        A.CallTo(() => asset.ImportFromCatalogBatchAsync("tenant-a",
                 A<ImportFromCatalogBatchRequestDto>.That.Matches(r => !r.ForceBreakingUpdate)))
             .MustHaveHappenedOnceExactly();
     }
@@ -178,10 +178,10 @@ public sealed class CkUpgradeGuardImportCommandTests
 
         await command.Execute();
 
-        A.CallTo(() => asset.ResolveDependenciesBatchAsync("sbeg",
+        A.CallTo(() => asset.ResolveDependenciesBatchAsync("tenant-a",
                 A<List<ImportFromCatalogRequestDto>>.That.Matches(r => r.Count == 1 && r[0].ModelId == "Other-1.1.0")))
             .MustHaveHappenedOnceExactly();
-        A.CallTo(() => asset.ImportFromCatalogBatchAsync("sbeg",
+        A.CallTo(() => asset.ImportFromCatalogBatchAsync("tenant-a",
                 A<ImportFromCatalogBatchRequestDto>.That.Matches(r =>
                     !r.ForceBreakingUpdate && r.ModelIds.SequenceEqual(new[] { "Other-1.1.0" }))))
             .MustHaveHappenedOnceExactly();
@@ -242,7 +242,7 @@ public sealed class CkUpgradeGuardImportCommandTests
 
         await command.Execute();
 
-        A.CallTo(() => asset.ImportFromCatalogBatchAsync("sbeg",
+        A.CallTo(() => asset.ImportFromCatalogBatchAsync("tenant-a",
                 A<ImportFromCatalogBatchRequestDto>.That.Matches(r =>
                     !r.ForceBreakingUpdate && r.ModelIds.SequenceEqual(new[] { "Other-1.1.0" }))))
             .MustHaveHappenedOnceExactly();

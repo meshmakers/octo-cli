@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace ManagementTool.Tests;
 
 /// <summary>
-///     AB#6871 (tenant upgrade guard for blueprints, staging-1 tenant sbeg: Registration 2.8.0 exact-pins Basic-2.4.0):
+///     AB#6871 (tenant upgrade guard for blueprints, customer tenant: Registration 2.8.0 exact-pins Basic-2.4.0):
 ///     <c>PreviewBlueprintUpdate</c> and <c>UpdateBlueprint --dry-run</c> list the blockers and write nothing,
 ///     <c>UpdateBlueprint</c> / <c>InstallBlueprint</c> end with an error and the reason when the service refuses with
 ///     CK_UPGRADE_BLOCKED, the override reaches the service only when asked for, and old services keep working.
@@ -45,7 +45,7 @@ public sealed class BlueprintUpgradeGuardCommandTests
         A.CallTo(() => client.PreviewBlueprintUpdateAsync(A<string>._, A<BlueprintUpdateRequestDto>._)).Returns(preview);
         var logger = new RecordingLogger<PreviewBlueprintUpdate>();
         return (new PreviewBlueprintUpdate(logger, A.Fake<IConsoleService>(),
-            Options.Create(new OctoToolOptions { TenantId = "sbeg" }), client, A.Fake<IAuthenticationService>()), logger);
+            Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), client, A.Fake<IAuthenticationService>()), logger);
     }
 
     private static BlueprintUpdatePreviewDto BlockedPreview() => new()
@@ -138,7 +138,7 @@ public sealed class BlueprintUpgradeGuardCommandTests
     }
 
     private static UpdateBlueprint NewUpdate(IAssetServicesClient client, RecordingLogger<UpdateBlueprint> logger) =>
-        new(logger, Options.Create(new OctoToolOptions { TenantId = "sbeg" }), client, A.Fake<IAuthenticationService>());
+        new(logger, Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), client, A.Fake<IAuthenticationService>());
 
     [Fact]
     public async Task Update_Refused_EndsWithAnErrorAndTheReason_NothingIsClaimedAsApplied()
@@ -253,7 +253,7 @@ public sealed class BlueprintUpgradeGuardCommandTests
 
         var logger = new RecordingLogger<InstallBlueprint>();
         return (new InstallBlueprint(logger, A.Fake<IConsoleService>(),
-            Options.Create(new OctoToolOptions { TenantId = "sbeg" }), client, A.Fake<IAuthenticationService>()),
+            Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), client, A.Fake<IAuthenticationService>()),
             logger, requests);
     }
 

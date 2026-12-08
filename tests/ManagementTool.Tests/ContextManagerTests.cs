@@ -115,7 +115,7 @@ public sealed class ContextManagerTests : IDisposable
     public void GetActiveContext_ResolvesEntryRegardlessOfStoredCasing()
     {
         var writer = NewManager();
-        writer.AddOrUpdateContext("Local_Voestalpine", SampleEntry("voestalpine"));
+        writer.AddOrUpdateContext("Local_TenantA", SampleEntry("tenant-a"));
 
         var reader = NewManager();
         reader.Load();
@@ -123,7 +123,7 @@ public sealed class ContextManagerTests : IDisposable
         var active = reader.GetActiveContext();
 
         Assert.NotNull(active);
-        Assert.Equal("voestalpine", active!.OctoToolOptions.TenantId);
+        Assert.Equal("tenant-a", active!.OctoToolOptions.TenantId);
     }
 
     [Fact]
