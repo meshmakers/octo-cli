@@ -25,7 +25,9 @@ token out of `contexts.json` and call the route with curl or Python: the token i
   `-j` output can be piped, and `GetClientRoles` (AB#9699), whose role list scripts read before and after a grant. The other commands print JSON through `IConsoleService`/the logger on standard output with banner
   and log lines mixed in.
 - **Exit codes:** 0 success. GraphQL errors (non-empty `errors`, HTTP 200 or 400) print the body to standard error, nothing to
-  standard output, exit `-5`. A tenant where the operator is not provisioned, an exchange denial or a 403: the tenant-token message
+  standard output, exit `-5`. The error line names the code and message of the first errors (at most three, the rest counted),
+  e.g. `ASSET1007: The query on CK type '...' was refused ...` when the runtime query guard refuses an unbounded query in
+  `Enforce` (AB#8898, AB#8906): add `first` (at most 1000) and page with `after`. A tenant where the operator is not provisioned, an exchange denial or a 403: the tenant-token message
   (tenant, cause, step `ProvisionCurrentUser -ttid <tenant>`), exit `-4`, no request is sent for a denied exchange.
   Missing/ambiguous document or invalid variables: exit `-5`. Transport/5xx: `-3`.
 - **No token exposure:** the command logs the service URI and the tenant only; no token, header or request body is logged at any
@@ -132,6 +134,11 @@ type 'SimpleScalar'"). Hand-written GraphQL documents are therefore validated in
 - Use it for every hand-written GraphQL document: capture what the command sends from the fake and call
   `AssetRepositoryGraphQlSchema.ValidateAsync(document, variablesJson)`; expect no errors
   (`SetKnowledgePageStatusCommandTests.EverySentRequest_IsValidAgainstTheAssetRepositorySchema`).
+- **Bounded queries (AB#8906).** Every query that selects runtime entities carries `first` <= 1000 or is a key lookup
+  (`rtId`/`rtIds`); the runtime query guard of the asset repository refuses anything else in `Enforce` (`ASSET1007`).
+  A lookup by a unique name asks for `first: 1`; `SetKnowledgePageStatus` asks for `first: 2` so a duplicate slug is
+  still refused; a lookup that can return several items pages (`first` + `after`).
+  `GraphQlQueryBoundsTests` checks every query constant of `GraphQlConstants` and the knowledge command's queries.
 - **Refresh the snapshot** when a document needs a type it does not have (a newer System model, another CK model).
   Read-only, with any user context of a tenant that has the models:
   `octo-cli -c GraphQl --context <ctx> -tid <tenant> -f tests/ManagementTool.Tests/Fixtures/asset-repo-introspection.graphql > schema.json`,

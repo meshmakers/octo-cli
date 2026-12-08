@@ -175,6 +175,13 @@ All notable changes to octo-cli are listed here. Newest first.
   a fixed port range per test class; on a workstation where another process held the whole range 37000-38999 the two
   `LoopbackHttpListenerTests` failed on `main` as well.
 
+- **AB#8906 — octo-cli keeps working when the asset repository refuses unbounded queries.** The by-name lookups ask for
+  one item (`first: 1`): `CreateFixupScript` (fixup by name), `GetClientMirrorRoles` (client by client id) and the API scope/resource runtime-id lookups of the identity method
+  commands; `SetKnowledgePageStatus` asks for two pages by slug (`first: 2`), so a duplicate slug is still refused. The runtime query guard (AB#8898) refuses queries that select items without `first` once it runs in
+  `Enforce`. `GraphQl` names the code and message of the first errors (at most three) in its error line, e.g.
+  `ASSET1007: The query on CK type '...' was refused ...` with the limit; the response body stays on standard error.
+  Every query of octo-cli is checked by `GraphQlQueryBoundsTests` (`first` <= 1000 or a key lookup).
+
 - **AB#9266 — The help of the API secret commands and `AddClientCredentialsClient` names both role settings.** It said
   `TenantManagement` or `UserManagement` were only enough while `SecretManagementRoleEnforcement=Warn`; the identity service
   also lets them through while `RoleEnforcement=Warn` and refuses them only when `SecretManagementRoleEnforcement=Enforce` and

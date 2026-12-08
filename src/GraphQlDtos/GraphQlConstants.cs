@@ -1,5 +1,10 @@
 namespace GraphQlDtos;
 
+/// <remarks>
+///     Every query that selects runtime entities without a key (<c>rtId</c>/<c>rtIds</c>) carries <c>first</c> within
+///     the limit of the runtime query guard (1000, AB#8898): the by-name lookups ask for <c>first: 1</c> because the
+///     name, client id or slug is unique (AB#8906). <c>GraphQlConstantsTests</c> checks this.
+/// </remarks>
 public static class GraphQlConstants
 {
     /// <summary>
@@ -10,6 +15,7 @@ public static class GraphQlConstants
       query getClientMirrorRoleNamesByClientId($clientId: SimpleScalar!) {
         runtime {
           systemIdentityClient(
+            first: 1
             fieldFilter: [
               { attributePath: ""clientId"", operator: EQUALS, comparisonValue: $clientId }
             ]
@@ -32,6 +38,7 @@ public static class GraphQlConstants
       query getApiScopeRtIdByName($name: SimpleScalar!) {
         runtime {
           systemIdentityApiScope(
+            first: 1
             fieldFilter: [
               { attributePath: ""name"", operator: EQUALS, comparisonValue: $name }
             ]
@@ -52,6 +59,7 @@ public static class GraphQlConstants
       query getApiResourceRtIdByName($name: SimpleScalar!) {
         runtime {
           systemIdentityApiResource(
+            first: 1
             fieldFilter: [
               { attributePath: ""name"", operator: EQUALS, comparisonValue: $name }
             ]
@@ -184,6 +192,7 @@ public static class GraphQlConstants
       query getFixupScriptByName($name: SimpleScalar!) {
         runtime {
           systemBotFixup(
+            first: 1
             fieldFilter: [
               { attributePath: ""name"", operator: EQUALS, comparisonValue: $name }
             ]
