@@ -66,7 +66,7 @@ public sealed class LibraryStatusCommandTests
         return logger.Entries;
     }
 
-    private static CkModelLibraryStatusResponseDto SbegCase() => new()
+    private static CkModelLibraryStatusResponseDto BlockedCase() => new()
     {
         Items =
         [
@@ -101,9 +101,9 @@ public sealed class LibraryStatusCommandTests
     };
 
     [Fact]
-    public async Task Execute_ShowsBlockedActionReasonSummaryAndWouldBreakSection_ForTheSbegCase()
+    public async Task Execute_ShowsBlockedActionReasonSummaryAndWouldBreakSection_ForTheBlockedCase()
     {
-        var entries = await Run(SbegCase());
+        var entries = await Run(BlockedCase());
 
         Assert.Contains(entries, e => e.Message.StartsWith("5 model(s) (2 need action, 1 blocked):"));
         var basic = Assert.Single(entries, e => e.Message.StartsWith("Basic       "));
@@ -124,7 +124,7 @@ public sealed class LibraryStatusCommandTests
     [Fact]
     public async Task Execute_KeepsUpdateIncompatibleFixAndInstall_NextToBlocked()
     {
-        var entries = await Run(SbegCase());
+        var entries = await Run(BlockedCase());
 
         Assert.Contains(" Update ", Assert.Single(entries, e => e.Message.StartsWith("Additive ")).Message);
         Assert.Contains(" Fix ", Assert.Single(entries, e => e.Message.StartsWith("Broken ")).Message);
@@ -135,7 +135,7 @@ public sealed class LibraryStatusCommandTests
     [Fact]
     public async Task Execute_NeedsAction_DoesNotListABlockedRow()
     {
-        var entries = await Run(SbegCase(), "-na");
+        var entries = await Run(BlockedCase(), "-na");
 
         Assert.DoesNotContain(entries, e => e.Message.StartsWith("Basic       "));
         Assert.DoesNotContain(entries, e => e.Message == "Would break:");
@@ -145,7 +145,7 @@ public sealed class LibraryStatusCommandTests
     [Fact]
     public async Task Execute_WithoutBlockedRows_PrintsTheUnchangedSummaryAndNoSection()
     {
-        var response = SbegCase();
+        var response = BlockedCase();
         response.Items.RemoveAt(0);
         var entries = await Run(response);
 
@@ -193,7 +193,7 @@ public sealed class LibraryStatusCommandTests
     [Fact]
     public void Dto_ThatIsBlocked_RoundTripsAllNewMembersThroughJson()
     {
-        var item = SbegCase().Items[0];
+        var item = BlockedCase().Items[0];
         var json = JsonSerializer.Serialize(item, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
         Assert.Contains("\"isBlocked\":true", json);
