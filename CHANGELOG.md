@@ -4,6 +4,14 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+### Fixed
+
+- AB#9630 (help text only, no octo-cli behaviour change): the `Restore` help states that a restore keeps the tenant's
+  position in the tenant tree (a child stays under its parent; a new tenant id goes under the system tenant; an
+  unregistered parent refuses the restore before anything is dropped). **Requires bot services with
+  octo-construction-kit-engine-mongodb including AB#9630**; older bot services re-attach a restored child under the
+  system tenant.
+
 ### Added
 
 - AB#10676: `RegisterAiCredentials [-cp <claude path>]` registers a Claude subscription as the AI credential lease of the

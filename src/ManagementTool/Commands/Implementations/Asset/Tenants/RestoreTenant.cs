@@ -66,6 +66,10 @@ internal class RestoreTenant : JobWithWaitOctoCommand
             ],
             Notes:
             [
+                "A restore keeps the tenant's position in the tenant tree (bot services with an engine that keeps the parent): restoring over an existing child tenant leaves it under " +
+                "its parent, whichever context runs the command. A restore into a tenant id that does not exist yet attaches it under the " +
+                "system tenant. When the platform registry names a parent that is no longer registered, the restore is refused before " +
+                "anything is dropped and the error names that parent.",
                 "--restore-archive-data restores archives to their backed-up state; it is a no-op on a plain '*.tar.gz' backup.",
                 "Restoring into a scratch tenant (AB#7192): there is no --scratch flag on Restore. Create the tenant with Create --scratch, " +
                 "log in to it with the client's mirror (LogInClientCredentials --context <child>) and restore into it with that child token; " +
