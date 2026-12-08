@@ -20,6 +20,11 @@ All notable changes to octo-cli are listed here. Newest first.
   provider and mirrored client relying on a former ancestor with its effect. Replaces the manual MongoDB recipe for
   re-parenting. **Requires asset-repo services with AB#9631.**
 
+- AB#9631 (security): `MoveTenant` is refused (HTTP 409 `TenantMoveMirroredClientsTracked`) while a tenant that is no
+  longer an ancestor after the move still tracks client mirrors in the moved tenants; the refusal names each mirror.
+  `--dry-run` prints them as `BLOCKS THE MOVE` with the client id, the tracking tenant and the tenant; unprovision each
+  first with `UnprovisionClientFromTenant -id <clientId> -ctid <tenantId>` in a context of the tracking tenant.
+
 - AB#10676: `RegisterAiCredentials [-cp <claude path>]` registers a Claude subscription as the AI credential lease of the
   context's tenant in one command after `LogIn -i`. It runs `claude auth login --claudeai` with its own temporary
   `CLAUDE_CONFIG_DIR` (below `~/.octo-cli`), so the lease never shares your own Claude Code login (Anthropic rotates the

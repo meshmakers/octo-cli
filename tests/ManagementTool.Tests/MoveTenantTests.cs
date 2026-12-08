@@ -65,6 +65,28 @@ public sealed class MoveTenantTests
         Assert.Contains(lines, l => l.Contains("NOT CHECKED") && l.EndsWith(": t"));
     }
 
+    [Fact]
+    public void Format_DryRunWithTrackedMirrors_NamesEachAsBlocking()
+    {
+        var lines = MoveTenant.Format(new TenantMoveResultDto
+        {
+            DryRun = true, TenantId = "t", OldParentTenantId = "o", NewParentTenantId = "n", MovedTenantIds = ["t"],
+            FormerAncestors = ["o"],
+            TrackedMirrors = [new TenantMoveTrackedMirrorDto { ClientId = "o-app", TrackingTenantId = "o", TenantId = "t" }]
+        }).ToList();
+
+        Assert.Contains(lines, l => l.Contains("BLOCKS THE MOVE") && l.Contains("UnprovisionClientFromTenant"));
+        Assert.Contains("    client 'o-app' tracked by 'o' in 't'", lines);
+    }
+
+    [Fact]
+    public void Format_WithoutTrackedMirrors_PrintsNoBlockingLine()
+    {
+        var lines = MoveTenant.Format(Result(dryRun: true)).ToList();
+
+        Assert.DoesNotContain(lines, l => l.Contains("BLOCKS THE MOVE"));
+    }
+
     private static TenantMoveResultDto Result(bool dryRun) => new()
     {
         DryRun = dryRun,

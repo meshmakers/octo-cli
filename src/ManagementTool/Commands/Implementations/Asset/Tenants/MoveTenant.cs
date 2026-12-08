@@ -10,7 +10,8 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset
 
 /// <summary>
 ///     AB#9631: moves a tenant under another parent tenant, keeping all its data, and lists the identity providers and
-///     mirrored clients that rely on a tenant which is no longer an ancestor afterwards.
+///     mirrored clients that rely on a tenant which is no longer an ancestor afterwards. The service refuses the move
+///     while such a tenant still tracks client mirrors in the moved tenants; a dry run lists them.
 /// </summary>
 internal class MoveTenant : ServiceClientOctoCommand<IAssetServicesClient>
 {
@@ -32,8 +33,8 @@ internal class MoveTenant : ServiceClientOctoCommand<IAssetServicesClient>
             ["Id of the new parent tenant (the system tenant id makes the tenant top-level)"], true, 1);
         _dryRunArg = CommandArgumentValue.AddArgument("dr", "dry-run",
         [
-            "Change nothing: print the planned registry changes and the identity providers and mirrored clients the",
-            "move would affect."
+            "Change nothing: print the planned registry changes, the client mirrors that block the move and the",
+            "identity providers and mirrored clients the move would affect."
         ], false, 0);
     }
 
@@ -68,8 +69,14 @@ internal class MoveTenant : ServiceClientOctoCommand<IAssetServicesClient>
                 "descendants as the new parent, the current parent as the new parent, a tenant or parent that is not " +
                 "registered, a database owned by another OctoMesh instance, a scratch tenant of its current parent, " +
                 "and a registry row that changed during the move.",
+                "Refused (HTTP 409, TenantMoveMirroredClientsTracked) while a tenant that is an ancestor before the " +
+                "move and not after it still tracks client mirrors in the moved tenants: it would keep its access. " +
+                "The refusal and the dry run name each mirror (client id, tracking tenant, tenant). Unprovision each " +
+                "first in a context of the tracking tenant (UnprovisionClientFromTenant -id <clientId> -ctid " +
+                "<tenantId>), then move again. Mirrors of an ancestor that stays an ancestor do not block.",
                 "Identity providers ('Login via parent tenant') and mirrored clients of the moved tenants that name a " +
-                "tenant which is no longer an ancestor are listed with their effect; the move does not change them. " +
+                "tenant which is no longer an ancestor are listed with their effect; the move does not change them " +
+                "(a mirrored client that is no longer tracked stays as an ordinary client of its tenant). " +
                 "An identity provider that names the new parent works at the latest 45 seconds after the move.",
             ]
         );
@@ -124,6 +131,17 @@ internal class MoveTenant : ServiceClientOctoCommand<IAssetServicesClient>
             {
                 yield return $"    {link.Type} '{link.Name}' (id {link.Id}) in '{link.TenantId}', former ancestor " +
                              $"'{link.FormerAncestorTenantId}': {link.Effect}";
+            }
+        }
+
+        if (result.TrackedMirrors.Count > 0)
+        {
+            yield return $"  BLOCKS THE MOVE - client mirrors tracked by a former ancestor: {result.TrackedMirrors.Count} " +
+                         "(unprovision each first: UnprovisionClientFromTenant -id <clientId> -ctid <tenantId> in a " +
+                         "context of the tracking tenant)";
+            foreach (var mirror in result.TrackedMirrors)
+            {
+                yield return $"    client '{mirror.ClientId}' tracked by '{mirror.TrackingTenantId}' in '{mirror.TenantId}'";
             }
         }
 
