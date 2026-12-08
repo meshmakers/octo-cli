@@ -149,6 +149,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Fixed
 
+- **AB#10670 — `UpdateIdentityProvider` and `DeleteIdentityProvider` work for every identity provider type.** Both
+  read the provider first to pick the method of its type, and that read came back as the base type, so they ended with
+  `Unsupported identity provider type` or `Unknown identity provider type.` (seen on OctoTenant providers). The cause
+  was the identity client of octo-sdk; this release needs the octo-sdk package with that fix.
+
 - **AB#10612 — `Dump` downloads with a current token; `DownloadDump` fetches the file of a finished dump.** A dump that
   ran longer than the access token lifetime succeeded on the server and then failed in the download with 401: the wait
   refreshed only the tenant client's token, the download sent the bot client's token from the start of the command. Every
