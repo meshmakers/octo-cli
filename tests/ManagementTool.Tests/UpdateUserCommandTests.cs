@@ -24,6 +24,7 @@ public class UpdateUserCommandTests
 {
     private const string Full = "full";
     private const string Sparse = "sparse";
+    private const string LookupName = "john.doe";
 
     private readonly IIdentityServicesClient _identity = A.Fake<IIdentityServicesClient>();
     private readonly IAuthenticationService _auth = A.Fake<IAuthenticationService>();
@@ -33,8 +34,11 @@ public class UpdateUserCommandTests
 
     public UpdateUserCommandTests()
     {
+        // The lookup answers only for the expected (lowercased) -un value, so a read of another user fails the test.
         // A fresh object per call, so the expected body built from the same factory is independent of what the command sends.
-        A.CallTo(() => _identity.GetUserByNameEmailOrId(A<string>._)).ReturnsLazily((string _) =>
+        A.CallTo(() => _identity.GetUserByNameEmailOrId(A<string>._)).ReturnsLazily((string other) =>
+            Task.FromException<UserDto>(new InvalidOperationException($"Unexpected lookup '{other}'")));
+        A.CallTo(() => _identity.GetUserByNameEmailOrId(LookupName)).ReturnsLazily((string _) =>
             Task.FromResult(StoredUser(_stored)));
         A.CallTo(() => _identity.UpdateUser(A<string>._, A<UserDto>._))
             .Invokes((string userName, UserDto body) =>
@@ -163,6 +167,34 @@ public class UpdateUserCommandTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => Create("-un", "nobody", "-e", "x@example.com").Execute());
 
+        A.CallTo(() => _identity.UpdateUser(A<string>._, A<UserDto>._)).MustNotHaveHappened();
+    }
+
+    /// <summary>
+    ///     The lookup resolves -un as a name, an e-mail address or an id, but the PUT addresses the user by name. When the
+    ///     lookup returns another user (here: user B whose e-mail address equals A's name), the command must refuse,
+    ///     name both values and write nothing; otherwise B's fields would be written onto A.
+    /// </summary>
+    [Theory]
+    [InlineData("-e", "x@example.com")]
+    [InlineData("-nun", "new.name")]
+    public async Task LookupReturnsAnotherUser_IsRefusedBeforeAnyWrite(string option, string value)
+    {
+        A.CallTo(() => _identity.GetUserByNameEmailOrId(LookupName)).ReturnsLazily((string _) =>
+            Task.FromResult(new UserDto
+            {
+                UserId = "65f0c0ffee000000000000b2",
+                Name = "jane.doe",
+                FirstName = "Jane",
+                LastName = "Doe",
+                Email = "john.doe",
+                ResetPasswordOnLogin = false
+            }));
+
+        var error = await Assert.ThrowsAsync<ToolException>(() => Create("-un", "John.Doe", option, value).Execute());
+
+        Assert.Contains("'john.doe'", error.Message);
+        Assert.Contains("'jane.doe'", error.Message);
         A.CallTo(() => _identity.UpdateUser(A<string>._, A<UserDto>._)).MustNotHaveHappened();
     }
 

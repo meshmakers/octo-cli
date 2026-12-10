@@ -51,6 +51,15 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
         // the user keeps its name (as stored) and every field the command was not asked to change.
         var userDto = await ServiceClient.GetUserByNameEmailOrId(name);
 
+        // The lookup also matches an e-mail address or an id, but the PUT addresses the user by name: writing another
+        // user's fields onto the named user must never happen.
+        if (!string.Equals(userDto.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ToolException(
+                $"User name '{name}' resolved to the user '{userDto.Name}' (by e-mail address or id), not to a user " +
+                $"with that name; nothing was changed. Pass the user's name with -un.");
+        }
+
         if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
         {
             userDto.Name = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();

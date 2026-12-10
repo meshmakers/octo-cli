@@ -10,7 +10,8 @@ All notable changes to octo-cli are listed here. Newest first.
   It used to send an empty new user name, which the identity service refused with HTTP 400 `InvalidUserName`. The
   command now reads the stored user and sends it back with only `-nun` and `-e` applied, because the service's update
   replaces every field: first name, last name, e-mail address and the reset-password flag are no longer cleared when
-  their value is not given.
+  their value is not given. When `-un` resolves to a user with another name (the lookup also matches an e-mail
+  address or an id), the command refuses with an error naming both values and changes nothing.
 
 - AB#9630 (help text only, no octo-cli behaviour change): the `Restore` help states that a restore keeps the tenant's
   position in the tenant tree (a child stays under its parent; a new tenant id goes under the system tenant; an
