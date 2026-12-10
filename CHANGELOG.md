@@ -6,6 +6,9 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Fixed
 
+- AB#10731: `UpdateUser -un <user>` without `-nun` keeps the user's name and changes only the given fields (e.g. `-e`).
+  It used to send an empty new user name, which the identity service refused with HTTP 400 `InvalidUserName`.
+
 - AB#9630 (help text only, no octo-cli behaviour change): the `Restore` help states that a restore keeps the tenant's
   position in the tenant tree (a child stays under its parent; a new tenant id goes under the system tenant; an
   unregistered parent refuses the restore before anything is dropped). **Requires bot services with

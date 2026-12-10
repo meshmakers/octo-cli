@@ -23,7 +23,7 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
         _nameArg = CommandArgumentValue.AddArgument("un", "userName", ["User name"], true,
             1);
         _newNameArg = CommandArgumentValue.AddArgument("nun", "newUserName",
-            ["New user name, if the user name has to be changed"], false,
+            ["New user name, if the user name has to be changed; without it the user keeps its name"], false,
             1);
     }
 
@@ -43,7 +43,9 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
     {
         var name = CommandArgumentValue.GetArgumentScalarValue<string>(_nameArg).ToLower();
 
-        string? newUserName = null;
+        // The identity service takes the name in the body as the user's name after the update, so an
+        // empty name is refused (InvalidUserName). Without -nun the user keeps its current name.
+        var newUserName = name;
         if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
         {
             newUserName = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();
