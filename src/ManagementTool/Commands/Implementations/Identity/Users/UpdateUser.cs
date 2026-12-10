@@ -23,7 +23,7 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
         _nameArg = CommandArgumentValue.AddArgument("un", "userName", ["User name"], true,
             1);
         _newNameArg = CommandArgumentValue.AddArgument("nun", "newUserName",
-            ["New user name, if the user name has to be changed; without it the user keeps its name"], false,
+            ["New user name, if the user name has to be changed; without it the user keeps its name. Fields not given stay unchanged"], false,
             1);
     }
 
@@ -43,28 +43,23 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
     {
         var name = CommandArgumentValue.GetArgumentScalarValue<string>(_nameArg).ToLower();
 
-        // The identity service takes the name in the body as the user's name after the update, so an
-        // empty name is refused (InvalidUserName). Without -nun the user keeps its current name.
-        var newUserName = name;
-        if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
-        {
-            newUserName = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();
-        }
-
-        string? eMail = null;
-        if (CommandArgumentValue.IsArgumentUsed(_eMailArg))
-        {
-            eMail = CommandArgumentValue.GetArgumentScalarValue<string>(_eMailArg).ToLower();
-        }
-
         Logger.LogInformation("Updating user \'{Name}\' at \'{ServiceClientServiceUri}\'", name,
             ServiceClient.ServiceUri);
 
-        var userDto = new UserDto
+        // The identity service's PUT replaces every field of the user with the body (an empty name is refused,
+        // an empty e-mail or first name is stored). Send the stored user with only the given fields changed, so
+        // the user keeps its name (as stored) and every field the command was not asked to change.
+        var userDto = await ServiceClient.GetUserByNameEmailOrId(name);
+
+        if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
         {
-            Email = eMail,
-            Name = newUserName
-        };
+            userDto.Name = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();
+        }
+
+        if (CommandArgumentValue.IsArgumentUsed(_eMailArg))
+        {
+            userDto.Email = CommandArgumentValue.GetArgumentScalarValue<string>(_eMailArg).ToLower();
+        }
 
         await ServiceClient.UpdateUser(name, userDto);
 
