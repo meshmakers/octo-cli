@@ -23,7 +23,7 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
         _nameArg = CommandArgumentValue.AddArgument("un", "userName", ["User name"], true,
             1);
         _newNameArg = CommandArgumentValue.AddArgument("nun", "newUserName",
-            ["New user name, if the user name has to be changed"], false,
+            ["New user name, if the user name has to be changed; without it the user keeps its name. Fields not given stay unchanged"], false,
             1);
     }
 
@@ -43,26 +43,32 @@ internal class UpdateUser : ServiceClientOctoCommand<IIdentityServicesClient>
     {
         var name = CommandArgumentValue.GetArgumentScalarValue<string>(_nameArg).ToLower();
 
-        string? newUserName = null;
-        if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
-        {
-            newUserName = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();
-        }
-
-        string? eMail = null;
-        if (CommandArgumentValue.IsArgumentUsed(_eMailArg))
-        {
-            eMail = CommandArgumentValue.GetArgumentScalarValue<string>(_eMailArg).ToLower();
-        }
-
         Logger.LogInformation("Updating user \'{Name}\' at \'{ServiceClientServiceUri}\'", name,
             ServiceClient.ServiceUri);
 
-        var userDto = new UserDto
+        // The identity service's PUT replaces every field of the user with the body (an empty name is refused,
+        // an empty e-mail or first name is stored). Send the stored user with only the given fields changed, so
+        // the user keeps its name (as stored) and every field the command was not asked to change.
+        var userDto = await ServiceClient.GetUserByNameEmailOrId(name);
+
+        // The lookup also matches an e-mail address or an id, but the PUT addresses the user by name: writing another
+        // user's fields onto the named user must never happen.
+        if (!string.Equals(userDto.Name, name, StringComparison.OrdinalIgnoreCase))
         {
-            Email = eMail,
-            Name = newUserName
-        };
+            throw new ToolException(
+                $"User name '{name}' resolved to the user '{userDto.Name}' (by e-mail address or id), not to a user " +
+                $"with that name; nothing was changed. Pass the user's name with -un.");
+        }
+
+        if (CommandArgumentValue.IsArgumentUsed(_newNameArg))
+        {
+            userDto.Name = CommandArgumentValue.GetArgumentScalarValue<string>(_newNameArg).ToLower();
+        }
+
+        if (CommandArgumentValue.IsArgumentUsed(_eMailArg))
+        {
+            userDto.Email = CommandArgumentValue.GetArgumentScalarValue<string>(_eMailArg).ToLower();
+        }
 
         await ServiceClient.UpdateUser(name, userDto);
 
