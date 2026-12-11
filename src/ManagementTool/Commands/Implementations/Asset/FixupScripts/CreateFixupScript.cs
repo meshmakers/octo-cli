@@ -96,18 +96,15 @@ internal class CreateFixupScript : ServiceClientOctoCommand<ITenantClient>
                     Query = GraphQlConstants.UpdateFixupScript,
                     Variables = new
                     {
-                        entities = new[]
+                        entity = new MutationDto<RtFixupMutationDto>
                         {
-                            new MutationDto<RtFixupMutationDto>
+                            RtId = dto.RtId,
+                            Item = new RtFixupMutationDto
                             {
-                                RtId = dto.RtId,
-                                Item = new RtFixupMutationDto
-                                {
-                                    Enabled = CommandArgumentValue.GetArgumentScalarValue<bool>(_enabled),
-                                    Name = CommandArgumentValue.GetArgumentScalarValue<string>(_name),
-                                    Order = CommandArgumentValue.GetArgumentScalarValue<int>(_orderNumber),
-                                    Script = await File.ReadAllTextAsync(filePath)
-                                }
+                                Enabled = CommandArgumentValue.GetArgumentScalarValue<bool>(_enabled),
+                                Name = CommandArgumentValue.GetArgumentScalarValue<string>(_name),
+                                Order = CommandArgumentValue.GetArgumentScalarValue<int>(_orderNumber),
+                                Script = await File.ReadAllTextAsync(filePath)
                             }
                         }
                     }

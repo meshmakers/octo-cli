@@ -180,6 +180,12 @@ All notable changes to octo-cli are listed here. Newest first.
   `Unsupported identity provider type` or `Unknown identity provider type.` (seen on OctoTenant providers). The cause
   was the identity client of octo-sdk; this release needs the octo-sdk package with that fix.
 
+- **AB#10645 — `CreateFixupScript -r` updates an existing fixup script.** The replace path sent its item as `entities`,
+  while the update mutation declares `$entity`, so the server refused it with "Variable '$entity' is invalid. No value
+  provided for a non-null variable." and the script stayed unchanged. It now sends `entity`, like the create path, and
+  prints "Fixup script with id '...' updated". Tests: `CreateFixupScriptCommandTests` validate the update and create
+  mutations, with their variables as the SDK client serializes them, against the asset repository schema snapshot.
+
 - **AB#10612 — `Dump` downloads with a current token; `DownloadDump` fetches the file of a finished dump.** A dump that
   ran longer than the access token lifetime succeeded on the server and then failed in the download with 401: the wait
   refreshed only the tenant client's token, the download sent the bot client's token from the start of the command. Every
