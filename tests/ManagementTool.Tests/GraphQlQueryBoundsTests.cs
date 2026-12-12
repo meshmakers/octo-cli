@@ -3,7 +3,6 @@ using GraphQlDtos;
 using GraphQLParser;
 using GraphQLParser.AST;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.GraphQl;
-using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Knowledge;
 
 namespace ManagementTool.Tests;
 
@@ -19,7 +18,10 @@ public sealed class GraphQlQueryBoundsTests
 
     private static readonly string[] KeyArguments = ["rtId", "rtIds"];
 
-    /// <summary>Every query constant of <see cref="GraphQlConstants" /> plus the read queries of the knowledge command.</summary>
+    /// <summary>
+    ///     Every query constant of <see cref="GraphQlConstants" />. AB#10849: <c>SetKnowledgePageStatus</c> sends no GraphQL
+    ///     any more (it calls the curator channel of the AI service).
+    /// </summary>
     public static TheoryData<string> Queries()
     {
         var data = new TheoryData<string>();
@@ -34,8 +36,6 @@ public sealed class GraphQlQueryBoundsTests
             }
         }
 
-        data.Add(nameof(SetKnowledgePageStatusCommand) + "." + nameof(SetKnowledgePageStatusCommand.ReadQuery));
-        data.Add(nameof(SetKnowledgePageStatusCommand) + "." + nameof(SetKnowledgePageStatusCommand.HistoryQuery));
         return data;
     }
 
@@ -61,23 +61,10 @@ public sealed class GraphQlQueryBoundsTests
     }
 
     [Fact]
-    public void KnowledgePageRead_AsksForTwoItems_SoADuplicateSlugIsStillRefused()
-    {
-        Assert.Equal([2], FirstValues(Parser.Parse(SetKnowledgePageStatusCommand.ReadQuery)));
-    }
-
-    [Fact]
     public async Task FixupLookup_IsValidAgainstTheSystemBotSchema()
     {
         Assert.Empty(await AssetRepositoryGraphQlSchema.ValidateAgainstSystemBotAsync(
             GraphQlConstants.GetFixupScriptByName, "{\"name\":\"fix-1\"}"));
-    }
-
-    [Fact]
-    public async Task KnowledgePageRead_IsValidAgainstTheSystemAiSchema()
-    {
-        Assert.Empty(await AssetRepositoryGraphQlSchema.ValidateAgainstSystemAi411Async(
-            SetKnowledgePageStatusCommand.ReadQuery, "{\"slug\":\"knowledge-schema\"}"));
     }
 
     [Fact]
@@ -132,10 +119,7 @@ public sealed class GraphQlQueryBoundsTests
     private static string DocumentOf(string name)
     {
         var parts = name.Split('.');
-        var type = parts[0] == nameof(GraphQlConstants)
-            ? typeof(GraphQlConstants)
-            : typeof(SetKnowledgePageStatusCommand);
-        var field = type.GetField(parts[1], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!;
+        var field = typeof(GraphQlConstants).GetField(parts[1], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!;
         return (string)field.GetRawConstantValue()!;
     }
 

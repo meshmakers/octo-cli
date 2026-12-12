@@ -128,6 +128,15 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
+- **AB#10849 (Feature AB#10091) — `SetKnowledgePageStatus` calls the knowledge curator channel of the AI service.**
+  Since System.Ai 4.23.0 a person no longer writes a knowledge page through GraphQL. The command now calls
+  `POST <AiServiceUrl>/<tenant>/v1/knowledgePages/<slug>/status` (octo-sdk `IAiServicesClient.SetKnowledgePageStatusAsync`),
+  which needs the person's own login of the tenant and the role `KnowledgeCurator`; the AI service writes the status and
+  the page version. **Breaking:** the `-tid` argument is removed: the command works on the tenant of the context only
+  (use `--context` for another tenant). New optional `-ev`/`--expectedVersion`: the change is refused (HTTP 409) when the
+  page moved on since you read it. The command moved to the "AI Services" group. Refusals (403, 404, 409, 400) are
+  printed with the service's detail. **Requires** octo-sdk with AB#10849 and AI services with System.Ai 4.23.0.
+
 - **AB#10497 — HTTP stub tests start reliably in a full test run.** The loopback HTTP stubs of `ManagementTool.Tests`
   (`GraphQlListener`, `WireService`, the identity stubs of `ClientRolesChildTenantCommandTests` and
   `GetClientRolesCommandTests`, the fake services of the secret and password canary tests, `CreateTenantBlueprintCommandTests`

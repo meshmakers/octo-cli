@@ -56,14 +56,6 @@ internal static class AssetRepositoryGraphQlSchema
 
     private static readonly Lazy<ISchema> LazySchema = new(() => Build(SnapshotFile));
 
-    /// <summary>
-    ///     AB#8968: the ai-sandbox snapshot predates System.Ai 4.11.0, whose <c>KnowledgePageVersion</c> has the attribute
-    ///     <c>BaseVersion</c> (AB#8780). This overlay adds exactly that input field (<c>baseVersion: Int</c>, the GraphQL
-    ///     name of an optional CK Int attribute) to the snapshot until it is refreshed from a 4.11.0 tenant.
-    /// </summary>
-    private static readonly Lazy<ISchema> LazySystemAi411Schema = new(() => Build(SnapshotFile,
-        new Dictionary<string, string> { ["SystemAiKnowledgePageVersionInput"] = "baseVersion: Int" }));
-
     public static ISchema Schema => LazySchema.Value;
 
     /// <summary>
@@ -78,10 +70,6 @@ internal static class AssetRepositoryGraphQlSchema
     /// </summary>
     public static Task<IReadOnlyList<string>> ValidateAgainstSystemBotAsync(string document, string? variablesJson = null) =>
         ValidateAsync(LazySystemBotSchema.Value, document, variablesJson);
-
-    /// <summary>AB#8968: validates against the ai-sandbox snapshot with the System.Ai 4.11.0 overlay (<c>baseVersion</c>).</summary>
-    public static Task<IReadOnlyList<string>> ValidateAgainstSystemAi411Async(string document, string? variablesJson = null) =>
-        ValidateAsync(LazySystemAi411Schema.Value, document, variablesJson);
 
     private static async Task<IReadOnlyList<string>> ValidateAsync(ISchema schema, string document, string? variablesJson)
     {
