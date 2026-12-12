@@ -1,5 +1,5 @@
 ---
-description: The GraphQl command, SetKnowledgePageStatus, and validating hand-written GraphQL documents against the asset repository schema.
+description: The GraphQl command, SetKnowledgePageStatus (AI service curator channel), and validating hand-written GraphQL documents against the asset repository schema.
 applies_to: **/Asset/{GraphQl,Knowledge}/**, MachineReadableOutput.cs, **/Fixtures/**
 ---
 
@@ -40,47 +40,35 @@ token out of `contexts.json` and call the route with curl or Python: the token i
 
 ## SetKnowledgePageStatus: the human path to a knowledge page status
 
-`octo-cli -c SetKnowledgePageStatus [-tid <tenant>] -s <slug> -st <Draft|InReview|Verified|Rejected> [-n <note>]`
-(`Asset/Knowledge/SetKnowledgePageStatusCommand.cs`). Decision G2a: **Verified is never set over MCP**; MCP
-callers are always AI clients, so octo-mcp-service `knowledge_set_status` refuses `Verified` for every caller
-(`VerifiedNotAllowedOverMcp`). A person sets it with this command (later: the Refinery Studio review view).
+`octo-cli -c SetKnowledgePageStatus -s <slug> -st <Draft|InReview|Verified|Rejected> [-n <note>] [-ev <version>]`
+(`Asset/Knowledge/SetKnowledgePageStatusCommand.cs`, command group "AI Services"). Decision G2a: **Verified is never set
+over MCP**; MCP callers are always AI clients, so octo-mcp-service `knowledge_set_status` refuses `Verified` for every
+caller (`VerifiedNotAllowedOverMcp`). A person sets it with this command (later: the Refinery Studio review view).
 
+- **Curator channel (AB#10849, Feature AB#10091).** Since System.Ai 4.23.0 a person no longer writes a knowledge page
+  through GraphQL: `KnowledgePage` and `KnowledgePageVersion` are written only by the channels
+  `System.Ai/KnowledgeTools` and `System.Ai/KnowledgeCuration`. The command calls
+  `IAiServicesClient.SetKnowledgePageStatusAsync` (octo-sdk), i.e. `POST <AiServiceUrl>/<tenant>/v1/knowledgePages/<slug>/status`
+  of the AI service with the context's token. The service admits only a person's own, undelegated token of that tenant
+  with the role `KnowledgeCurator` (blueprint System.Ai.Knowledge) and refuses every other caller with 403 before it reads
+  any page. It appends the page version itself (same content, author `user:<sub>`, the note or `status <Status>`, next
+  free number `<slug>@t<n>`, `baseVersion`, content hash), so octo-cli no longer ports the render and hash of the
+  knowledge tools.
+- **Tenant of the context only.** The former `-tid` argument is gone: the AI service client is anchored at the context's
+  tenant, and the channel takes no token of another tenant. For another tenant use a context of that tenant
+  (`--context`).
 - **User login only**: the context's access token must carry a `sub` claim (interactive `LogIn`). A client-credentials
-  context (no `sub`) or no token is refused **before** anything is sent. The server check stays the caller's CK roles.
-- **Author = the subject the tenant sees**: for a context of another tenant (root-tenant login, `-tid` a child) the author is
-  the `sub` of the exchanged token (`ITenantTokenProvider`, the same cached exchange the service client uses), i.e. the
-  user's id in the target tenant, as the knowledge tools record it — not the root-tenant id.
-- **Same write as the knowledge tools**: reads the page over GraphQL (`systemAiKnowledgePage`, filter on `rtWellKnownName`),
-  then one mutation request with two root fields (asset repo: one request = one transaction, root mutation fields run in
-  order): page update (`verificationStatus`, `contentHash`, `currentVersion`, `compiledAt`) and a new
-  `KnowledgePageVersion` `<slug>@t<n>` (the tenant key namespace: `<slug>@<n>` belongs to the blueprint seed; next free number, below) with the full content, author `user:<sub>`, `authoredAt`, `changeNote` (the note, or
-  `status <Status>`) and the `versionOf` association. A plain GraphQL update of `verificationStatus` is not the documented
-  path (it skips the version).
-- **Version number and chain**: before the write a second query reads the page's versions (`MATCH_REG_EX`
-  `^<slug>@t?[0-9]+$`, sorted by `versionNumber` descending) and the input fields of `SystemAiKnowledgePageVersionInput`
-  (`__type`). The new version is `max(CurrentVersion, highest existing version) + 1`, so a seeded Blueprint version not
-  adopted yet is never reused (octo-mcp-service `KnowledgePages.BuildWrite` + `HighestVersionAsync`). On System.Ai 4.11.0
-  or newer it records `baseVersion` = the replaced `CurrentVersion`, so the ancestor chain of the platform-update rule
-  (`KnowledgePlatformUpdates.Ancestors`) stays intact; older tenants get no `baseVersion` (the field does not
-  exist there). **Rule:** a page a person verified counts as edited; a newer Blueprint version is reported
-  as `PlatformUpdateAvailable` (adopt = `knowledge_restore_version`, keep = `knowledge_dismiss_platform_update`) and never
-  switched automatically, while the Blueprint versions in its chain are not reported again. The schema test validates the
-  `baseVersion` write against the sandbox snapshot plus a one-field overlay (`ValidateAgainstSystemAi411Async`) until
-  the snapshot is refreshed from a 4.11.0 tenant.
-- **Content hash contract**: `KnowledgePageContent.Render` is a port of octo-mcp-service `KnowledgePages.Render` (markdown
-  with version 0; hash = SHA-256 lower-case hex). Both repos pin the same golden hash
-  (`SetKnowledgePageStatusCommandTests.ContentHash_MatchesTheGoldenHashOfTheMcpService` here,
-  `KnowledgeContentHashGoldenTests` there): a change of the render on one side must change the other in the same step.
-- **Concurrent writes**: GraphQL has no conditional update, and the read is not in the mutation's transaction. A
-  knowledge-tool write that commits between the read and the mutation would leave the page with new content but the old
-  `contentHash`, a status set on content the person did not review, and two versions with the same number. The command
-  therefore re-reads the page after the write and fails with a conflict message ("changed at the same time … read the page
-  again and set the status again") when version, status or content hash differ from what it wrote. It detects, it cannot
-  prevent; a conditional update in the asset repository would.
-- **Limits**: the note (max. 500 characters) is not checked by the MCP content guard. Duplicate slugs are refused.
-- Tests: `SetKnowledgePageStatusCommandTests` (golden hash, mutation variables, author from the exchanged token,
-  client-credentials refusal, concurrent-write conflict, errors, and every sent request validated against the asset
-  repository schema, see below).
+  context (no `sub`) or no token is refused **before** anything is sent. The server check is the role above.
+- **Concurrent writes**: `-ev <version>` sends the version the person reviewed; the service refuses the change with 409
+  when the page is at another version ("Read the page again and set the status again"). Without `-ev` the status is set
+  on the current version.
+- **Refusals** are printed as one line with the service's detail: 403 (own login of the tenant and the role
+  `KnowledgeCurator`), 404 (unknown page), 409 (stale `-ev`), 400 (invalid input). Other failures keep the runner's
+  handling.
+- **Limits**: the note (max. 500 characters) is not checked by the MCP content guard. Duplicate slugs are refused by the
+  service.
+- Tests: `SetKnowledgePageStatusCommandTests` (request to the curator channel, status spelling, note and expected version,
+  client-credentials refusal, local input checks, no `-tid`, 403/404/409 texts, other failures).
 
 ## ListKnowledgePlatformUpdates / AdoptKnowledgePlatformUpdates: adopt Blueprint page versions now
 
@@ -132,13 +120,12 @@ type 'SimpleScalar'"). Hand-written GraphQL documents are therefore validated in
   positions, input object fields and enum values). The repository's own scalars (`SimpleScalar`, `OctoObjectId`,
   `DateTime`, …) accept any value: their value formats are not checked.
 - Use it for every hand-written GraphQL document: capture what the command sends from the fake and call
-  `AssetRepositoryGraphQlSchema.ValidateAsync(document, variablesJson)`; expect no errors
-  (`SetKnowledgePageStatusCommandTests.EverySentRequest_IsValidAgainstTheAssetRepositorySchema`).
+  `AssetRepositoryGraphQlSchema.ValidateAsync(document, variablesJson)`; expect no errors.
 - **Bounded queries (AB#8906).** Every query that selects runtime entities carries `first` <= 1000 or is a key lookup
   (`rtId`/`rtIds`); the runtime query guard of the asset repository refuses anything else in `Enforce` (`ASSET1007`).
-  A lookup by a unique name asks for `first: 1`; `SetKnowledgePageStatus` asks for `first: 2` so a duplicate slug is
-  still refused; a lookup that can return several items pages (`first` + `after`).
-  `GraphQlQueryBoundsTests` checks every query constant of `GraphQlConstants` and the knowledge command's queries.
+  A lookup by a unique name asks for `first: 1`; a lookup that can return several items pages (`first` + `after`).
+  `GraphQlQueryBoundsTests` checks every query constant of `GraphQlConstants` (`SetKnowledgePageStatus` sends no GraphQL
+  since AB#10849).
 - **Refresh the snapshot** when a document needs a type it does not have (a newer System model, another CK model).
   Read-only, with any user context of a tenant that has the models:
   `octo-cli -c GraphQl --context <ctx> -tid <tenant> -f tests/ManagementTool.Tests/Fixtures/asset-repo-introspection.graphql > schema.json`,
