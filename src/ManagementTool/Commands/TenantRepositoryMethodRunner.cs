@@ -76,9 +76,11 @@ internal sealed class TenantRepositoryMethodRunner(
     /// <summary>
     ///     Waits for the operation and returns its result; a declared error of the operation is thrown as
     ///     <see cref="CkMethodRefusedException" />, every other error as <see cref="CkMethodCallException" />.
+    ///     <paramref name="toleratedReadFailure" /> (AB#10950, only the restore of the context's own tenant) names the one
+    ///     read failure the wait reads through, for at most <see cref="CkOperationWaitOptions.ReadFailureTolerance" />.
     /// </summary>
     public async Task<T?> WaitAsync<T>(CkOperationHandle<T> handle, string what,
-        Func<string, string?>? describeDeclaredError = null)
+        Func<string, string?>? describeDeclaredError = null, Func<Exception, bool>? toleratedReadFailure = null)
     {
         var result = await new CkOperationsClient(tenantClient).WaitForOperationAsync(handle,
             new OperationProgressLogger(logger, $"{Capitalize(what)} operation"),
@@ -86,7 +88,8 @@ internal sealed class TenantRepositoryMethodRunner(
             {
                 TimeProvider = timeProvider,
                 // A job can outlive the access token: refresh it before every read (expiry-gated, cheap; AB#4755).
-                BeforeReadAsync = _ => authenticationService.EnsureAuthenticated(tenantClient.AccessToken)
+                BeforeReadAsync = _ => authenticationService.EnsureAuthenticated(tenantClient.AccessToken),
+                ToleratedReadFailure = toleratedReadFailure
             });
 
         if (!result.IsSuccess)

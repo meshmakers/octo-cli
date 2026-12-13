@@ -276,7 +276,7 @@ public sealed class RepositoryMethodCommandTests : IDisposable
             }
         });
 
-    private static string MethodError(string field, string code) =>
+    internal static string MethodError(string field, string code) =>
         JsonSerializer.Serialize(new
         {
             errors = new[]

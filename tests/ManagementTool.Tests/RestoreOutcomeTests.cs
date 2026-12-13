@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using FakeItEasy;
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Common.CommandLineParser.Commands;
@@ -256,8 +257,9 @@ public sealed class RestoreOutcomeTests : IDisposable
             .Returns(new JobResponseDto("job-1"));
         A.CallTo(() => bot.GetImportJobStatus("job-1")).Returns(finishedJob);
         var logger = new RecordingLogger<RestoreTenant>();
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
-            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()));
+        // Context tenant "system", target "acme": the job API path (the method path of the own tenant: RestoreMethodCommandTests).
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "system" }), bot,
+            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()), A.Fake<ITenantClient>());
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-w"]);
         return (command, logger);
     }

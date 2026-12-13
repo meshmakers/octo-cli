@@ -128,6 +128,15 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
+- AB#10950 (Feature AB#5706): `Restore` in the tenant of the context runs through the asynchronous CK method
+  `System.Bot/TenantRepository.Restore-1` and no longer polls the deprecated bot job API: the file goes to the tenant tus
+  route of the bot, without `-w` the command prints the operation id, with `-w` it reports failed archives, not-checked
+  rollups and warnings exactly as before (same exit codes). The HTTP 404 `Tenant '<id>' does not exist.` the asset
+  repository answers while the tenant is replaced no longer ends the wait as a failure; it is read through for at most
+  10 minutes, and the final state comes only from the operation. The job API is used from the same upload when the
+  service lacks the method, and for another tenant (`-tid`). **Requires octo-sdk and bot services with AB#10950 for the
+  method path.**
+
 - AB#10950 (Feature AB#5706): `ImportCk`, `ImportRt`, `ImportFromCatalog` and `FixAll` import through the asynchronous CK
   methods `System.Bot/TenantRepository.ImportCk-1`, `ImportRt-1` and `ImportFromCatalog-1` and no longer poll the
   deprecated bot job API: `ImportCk` and `ImportRt` upload the file to the tenant tus route of the bot service; without
@@ -145,8 +154,7 @@ All notable changes to octo-cli are listed here. Newest first.
   uploaded once; the job API is used, from the same upload, when the service lacks the method and for another tenant
   (`-tid <child>`). Downloads (`Dump`, `DownloadDump`, `ExportArchiveData`, `ExportRtByQuery`, `ExportRtByDeepGraph`) use
   the tenant route `{tenantId}/v1/jobs/download` (octo-sdk). A command that still calls the deprecated job API logs one
-  deprecation warning per endpoint: `Restore` (stays on the job API until Restore-1 reports failed archives, not-checked
-  rollups and warnings, AB#10950) and the job types without an operation handle (`ImportCk`, `ImportRt`, the runtime-model
+  deprecation warning per endpoint: `Restore` of another tenant (the context's own tenant uses Restore-1 since AB#10950) and the job types without an operation handle (`ImportCk`, `ImportRt`, the runtime-model
   exports, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`; AB#10950).
   **Requires octo-sdk with AB#10948.**
 

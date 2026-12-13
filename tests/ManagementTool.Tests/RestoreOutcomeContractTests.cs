@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -93,8 +94,9 @@ public sealed class RestoreOutcomeContractTests : IDisposable
         A.CallTo(() => bot.GetImportJobStatus(A<string>._)).ReturnsLazily((string id) => real.GetImportJobStatus(id));
 
         var logger = new RecordingLogger<RestoreTenant>();
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
-            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()));
+        // Context tenant "system", target "acme": the job API path (the method path of the own tenant: RestoreMethodCommandTests).
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "system" }), bot,
+            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()), A.Fake<ITenantClient>());
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-w"]);
         await Task.CompletedTask;
         return (command, logger);
