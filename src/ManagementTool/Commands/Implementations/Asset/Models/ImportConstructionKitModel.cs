@@ -142,6 +142,16 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
                 "Update the dependent models first, or repeat the command with --forceBreakingUpdate to import anyway.",
                 blocked);
         }
+        catch (CkModelCompileFailedException failed)
+        {
+            // AB#10950: the same findings for the REST 400 and the ImportCk-1 refusal.
+            Logger.LogError("The CK model source{File} does not compile; nothing was imported:",
+                string.IsNullOrEmpty(failed.FileName) ? "" : $" in {failed.FileName}");
+            CompileFindingsReport.LogFindings(Logger, failed.Errors, failed.Warnings);
+            throw new ToolException(
+                $"The CK model source does not compile: {failed.Errors.Count} error(s) (CK_MODEL_COMPILE_FAILED). " +
+                "Fix the draft and import it again.", failed);
+        }
     }
 
     internal static string? DescribeDeclaredError(string code) => code switch
@@ -167,7 +177,7 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
         var tusFileId = await ServiceClient.UploadModelFileWithTusAsync(tenantId, filePath, progress.Report);
         Logger.LogInformation("Upload complete (upload id '{TusFileId}')", tusFileId);
 
-        var handle = await CkMethodRefusedException.TranslateUpgradeBlockedAsync(() =>
+        var handle = await CkMethodRefusedException.TranslateRefusalAsync(() =>
             runner.TryStartAsync(RtTenantRepositoryMethodClient.ImportCkMethodId, "import",
                 client => client.ImportCkAsync(tusFileId, Path.GetFileName(filePath), force ? true : null),
                 DescribeDeclaredError));
@@ -184,7 +194,7 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
             return true;
         }
 
-        var result = await CkMethodRefusedException.TranslateUpgradeBlockedAsync(() =>
+        var result = await CkMethodRefusedException.TranslateRefusalAsync(() =>
             runner.WaitAsync(handle, "import", DescribeDeclaredError));
         Logger.LogInformation("Construction kit model(s) {ModelIds} imported (job id '{JobId}')",
             string.Join(", ", result?.ModelIds ?? []), result?.JobId);

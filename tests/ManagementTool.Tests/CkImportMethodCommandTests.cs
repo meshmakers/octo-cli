@@ -5,6 +5,7 @@ using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.CkModelLibraries;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Models;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.CkModelCatalog;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -106,6 +107,45 @@ public sealed class CkImportMethodCommandTests : IDisposable
         Assert.Equal(Errors(restLogger), Errors(methodLogger));
         Assert.Contains(Errors(methodLogger), m => m.Contains("System.Identity-2.26.0 would break (ExactPin", StringComparison.Ordinal));
         Assert.Contains(Errors(methodLogger), m => m.Contains("-> update System.Identity first", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportCk_CompileFailed_PrintsTheSameFindingsAndMessageAsTheRestRefusal()
+    {
+        // AB#10950: the REST 400 and the ImportCk-1 refusal print the same findings list.
+        var restLogger = new RecordingLogger<ImportConstructionKitModel>();
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._))
+            .ThrowsAsync(new CkModelCompileFailedException("detail", "draft.zip", CompileErrors(), CompileWarnings()));
+        var rest = await Assert.ThrowsAsync<ToolException>(
+            ImportCk(restLogger, LegacyTenantRepository.Client(Tenant), "-f", ModelFile()).Execute);
+
+        _service.RespondInOrder(CompileFailed(CompileErrors(), CompileWarnings()));
+        var methodLogger = new RecordingLogger<ImportConstructionKitModel>();
+        var method = await Assert.ThrowsAsync<ToolException>(
+            ImportCk(methodLogger, TenantClient(), "-f", ModelFile()).Execute);
+
+        Assert.Equal(rest.Message, method.Message);
+        Assert.Equal(Errors(restLogger), Errors(methodLogger));
+        // The REST path also warns once that its endpoint is deprecated; the findings are the same.
+        Assert.Equal(Warnings(restLogger).Where(w => !w.Contains("is deprecated", StringComparison.Ordinal)),
+            Warnings(methodLogger));
+        Assert.Contains(Errors(methodLogger),
+            m => m.Contains("[42] types/pump.yaml M/Pump-1.FlowRate: undefined", StringComparison.Ordinal));
+        Assert.Contains(Errors(methodLogger), m => m.Contains("[43] broken", StringComparison.Ordinal));
+        Assert.Contains(Errors(methodLogger), m => m.Contains("in draft.zip", StringComparison.Ordinal));
+        Assert.Contains(Warnings(methodLogger), m => m.Contains("[7] ckModel.yaml: unused", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportCk_CompileFailedOfAnOlderBotService_KeepsTheCodedError()
+    {
+        // Without the structured findings the refusal stays the coded method error (details text).
+        _service.RespondInOrder(CompileFailed(null, null));
+
+        var error = await Assert.ThrowsAnyAsync<ServiceClientException>(
+            ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile()).Execute);
+
+        Assert.Contains("CK_MODEL_COMPILE_FAILED", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -297,6 +337,52 @@ public sealed class CkImportMethodCommandTests : IDisposable
             }
         });
     }
+
+    private static List<CkModelValidationMessageDto> CompileErrors() =>
+    [
+        new()
+        {
+            MessageNumber = 42, Level = "Error", File = "types/pump.yaml", ElementPath = "M/Pump-1.FlowRate",
+            Message = "undefined", Parameters = new Dictionary<string, string> { ["attribute"] = "FlowRate" }
+        },
+        new() { MessageNumber = 43, Level = "FatalError", Message = "broken" }
+    ];
+
+    private static List<CkModelValidationMessageDto> CompileWarnings() =>
+        [new() { MessageNumber = 7, Level = "Warning", File = "ckModel.yaml", Message = "unused" }];
+
+    /// <summary>The refusal <c>CK_MODEL_COMPILE_FAILED</c> of the bot handler, with the structured findings when given.</summary>
+    private static string CompileFailed(List<CkModelValidationMessageDto>? errors,
+        List<CkModelValidationMessageDto>? warnings)
+    {
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var parameters = new Dictionary<string, string> { ["message"] = "detail", ["details"] = "[42] undefined; [43] broken" };
+        if (errors != null)
+        {
+            parameters["errors"] = JsonSerializer.Serialize(errors, web);
+            parameters["warnings"] = JsonSerializer.Serialize(warnings ?? [], web);
+            parameters["fileName"] = "draft.zip";
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            errors = new[]
+            {
+                new
+                {
+                    message = "The CK method call failed: CK_MODEL_COMPILE_FAILED",
+                    extensions = new { code = "CK_MODEL_COMPILE_FAILED", parameters }
+                }
+            },
+            data = new
+            {
+                runtime = new { systemBotTenantRepositorys = new Dictionary<string, object?> { ["importCk"] = null } }
+            }
+        });
+    }
+
+    private static List<string> Warnings<T>(RecordingLogger<T> logger) =>
+        logger.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
 
     private static List<string> Errors<T>(RecordingLogger<T> logger) =>
         logger.Entries.Where(e => e.Level == LogLevel.Error).Select(e => e.Message).ToList();

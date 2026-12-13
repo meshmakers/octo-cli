@@ -24,7 +24,7 @@ internal static class CatalogImportMethod
     public static async Task<bool> TryImportAsync(TenantRepositoryMethodRunner runner, ILogger logger,
         string catalogName, IReadOnlyList<string> modelIds, bool force, bool wait)
     {
-        var handle = await CkMethodRefusedException.TranslateUpgradeBlockedAsync(() =>
+        var handle = await CkMethodRefusedException.TranslateRefusalAsync(() =>
             runner.TryStartAsync(RtTenantRepositoryMethodClient.ImportFromCatalogMethodId, "import",
                 client => client.ImportFromCatalogAsync(catalogName, modelIds, force ? true : null),
                 DescribeDeclaredError));
@@ -40,7 +40,7 @@ internal static class CatalogImportMethod
             return true;
         }
 
-        var result = await CkMethodRefusedException.TranslateUpgradeBlockedAsync(() =>
+        var result = await CkMethodRefusedException.TranslateRefusalAsync(() =>
             runner.WaitAsync(handle, "import", DescribeDeclaredError));
         logger.LogInformation("Construction kit model(s) {ModelIds} imported (job id '{JobId}')",
             string.Join(", ", result?.ModelIds ?? []), result?.JobId);

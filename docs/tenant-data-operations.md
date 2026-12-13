@@ -218,11 +218,16 @@ The four import commands run the asynchronous CK methods of `System.Bot/TenantRe
 - **Without `-w`** the command prints the operation id and ends (`GetOperation -id <id>`); with `-w` it prints the progress
   and the imported model ids (`CkImportResult.ModelIds`) or the job id (`RtImportResult`).
 - **Same refusal text as REST.** The runner throws `CkMethodRefusedException` (a `ServiceClientException` that keeps the
-  `CkMethodError`) for a declared error. `CkMethodRefusedException.TranslateUpgradeBlockedAsync` turns a
+  `CkMethodError`) for a declared error. `CkMethodRefusedException.TranslateRefusalAsync` turns a
   `CK_UPGRADE_BLOCKED` with the structured parameters `blockers` / `updateSet` into the `CkUpgradeBlockedException` of the
   REST 409 (`CkUpgradeBlockedException.FromMethodError`, octo-sdk), so `UpgradeGuardReport.LogBlockers`, the joint command
   of `ImportFromCatalog` and the final message are the same for both paths. A bot service without the structured
   parameters (older than AB#10950) reports the one-line `CK_UPGRADE_BLOCKED: ... (details=...)` instead.
+  The same holds for `CK_MODEL_COMPILE_FAILED` of `ImportCk` (a source draft that does not compile): the parameters
+  `errors` / `warnings` / `fileName` become the `CkModelCompileFailedException` of the REST 400
+  (`CkModelCompileFailedException.FromMethodError`), and `CompileFindingsReport.LogFindings` prints one line per finding
+  (`[number] file element: text`, errors at ERROR, warnings at WARN) for both paths; before AB#10950 the REST path printed
+  the raw problem body.
 - **Fallback to REST** only when the service does not offer the method (`CkMethodFallback.IsMethodUnavailable`):
   `POST {tenantId}/v1/models/ImportCk`, `.../ImportRt` or `.../ImportFromCatalogBatch`, as before, followed by the job
   status poll. `ImportCk` and `ImportRt` have uploaded the file to the bot by then; the REST import uploads it again to the
