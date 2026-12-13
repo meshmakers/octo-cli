@@ -23,6 +23,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Added
 
+- AB#10970: `SetAgentHostTranscriptPublishing -w <workstation> --on|--off` turns conversation sharing (transcript
+  publishing) of your enrolled agent host on or off (`PUT /{tenant}/v1/agentHosts/{workstation}/transcriptPublishing`,
+  with your token). Only an interactive user login: a client-credentials context is refused before anything is sent;
+  the AI service accepts only the host's owner (everybody else gets HTTP 404). **Requires AI services with AB#10973.**
+
 - AB#9631: `MoveTenant -tid <tenant> -np <new parent> [--dry-run]` moves a tenant under another parent tenant, keeping
   its database, data, capabilities, adapters and clients, in the tenant of the active context (it must administer both
   parents). Prints the registry changes, the descendants that move with it, the former ancestors and every identity

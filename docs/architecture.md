@@ -95,7 +95,7 @@ Environment variables are prefixed with `OCTO_`:
 | Bots | Dump, DownloadDump, Restore, ExportArchiveData, ImportArchiveData, RunFixupScripts | Bot Services |
 | Communication | enable/disable, adapters (incl. RotateAdapterServiceAccountSecret), SwitchServiceAccountsToImpersonation, pipelines (incl. MovePipelines for bulk reassignment to a different adapter), triggers, pools, adapter pool queue (GetAdapterPoolQueue, CancelQueuedExecution), dataFlows, workloads (GetWorkloadsByChart, UpdateWorkloadChartVersion, UpdateWorkloadResources, DeployWorkload, UndeployWorkload) | Communication Controller |
 | Reporting | enable/disable | Report Services |
-| AI Services | EnableAi, DisableAi, RegisterAiCredentials (separate Claude Code login, full-shape register, AB#10676), GetAiCredentialsStatus, RevokeAiCredentials; CreateAgentHostCode, RevokeAgentHost (agent host channel, with your token); CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents (through the MCP agent tools) | AI Services |
+| AI Services | EnableAi, DisableAi, RegisterAiCredentials (separate Claude Code login, full-shape register, AB#10676), GetAiCredentialsStatus, RevokeAiCredentials; CreateAgentHostCode, RevokeAgentHost, SetAgentHostTranscriptPublishing (agent host channel, with your token; the switch only with a user login); CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents (through the MCP agent tools) | AI Services |
 | DevOps | certificates | Local operations |
 | General | login, loginClientCredentials, authStatus, config | Local operations |
 | Context | addContext, removeContext, useContext, listContexts | Local operations |

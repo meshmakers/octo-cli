@@ -67,6 +67,71 @@ public sealed class AgentHostCommandsTests
         Run<RevokeAgentHostCommand>(l => new RevokeAgentHostCommand(l, Options(), A.Fake<IAiServicesClient>(),
             A.Fake<IAuthenticationService>(), Auth(), new AgentHostClient(_handler), _confirm, _console), args);
 
+    private Task SetPublishing(string? token, params string[] args) =>
+        Run<SetAgentHostTranscriptPublishingCommand>(l => new SetAgentHostTranscriptPublishingCommand(l, Options(),
+            A.Fake<IAiServicesClient>(), A.Fake<IAuthenticationService>(), Auth(token), new AgentHostClient(_handler),
+            _console), args);
+
+    [Theory]
+    [InlineData("--on", true)]
+    [InlineData("--off", false)]
+    public async Task SetAgentHostTranscriptPublishing_PutsTheSwitchWithThePersonToken(string flag, bool enabled)
+    {
+        var personToken = Jwt(new { sub = "user-1", tenant_id = Tenant });
+        var json = enabled ? "true" : "false";
+        _handler.Answer = (HttpStatusCode.OK, "{\"workstationId\":\"wks-1\",\"enabled\":" + json + "}");
+
+        await SetPublishing(personToken, "-w", "wks-1", flag);
+
+        var request = Assert.Single(_handler.Requests);
+        Assert.Equal(HttpMethod.Put, request.Method);
+        Assert.Equal("https://ai.example.test/meshmakers-aidev/v1/agentHosts/wks-1/transcriptPublishing",
+            request.Uri.ToString());
+        Assert.Equal("Bearer " + personToken, request.Authorization);
+        Assert.Equal("{\"enabled\":" + json + "}", request.Body);
+        Assert.Equal([$"Conversation sharing of agent host 'wks-1' is {(enabled ? "on" : "off")}."], _printed);
+        Assert.DoesNotContain(_logged, m => m.Contains(personToken));
+    }
+
+    [Fact]
+    public async Task SetAgentHostTranscriptPublishing_WithAClientCredentialsToken_SendsNothing()
+    {
+        var clientToken = Jwt(new { client_id = "agent-host-wks-1", tenant_id = Tenant });
+
+        var e = await Assert.ThrowsAsync<ToolException>(() => SetPublishing(clientToken, "-w", "wks-1", "--on"));
+
+        Assert.Contains("interactive user login", e.Message);
+        Assert.Contains("client credentials", e.Message);
+        Assert.DoesNotContain(clientToken, e.Message);
+        Assert.Empty(_handler.Requests);
+        Assert.Empty(_printed);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("--on", "--off")]
+    public async Task SetAgentHostTranscriptPublishing_NeedsExactlyOneOfOnAndOff(params string[] flags)
+    {
+        var personToken = Jwt(new { sub = "user-1", tenant_id = Tenant });
+
+        var e = await Assert.ThrowsAsync<ToolException>(() => SetPublishing(personToken, ["-w", "wks-1", .. flags]));
+
+        Assert.Contains("exactly one of --on and --off", e.Message);
+        Assert.Empty(_handler.Requests);
+    }
+
+    [Fact]
+    public async Task SetAgentHostTranscriptPublishing_NotTheOwner_EndsWithTheServiceStatus()
+    {
+        var personToken = Jwt(new { sub = "user-2", tenant_id = Tenant });
+        _handler.Answer = (HttpStatusCode.NotFound, "");
+
+        var e = await Assert.ThrowsAsync<ToolException>(() => SetPublishing(personToken, "-w", "wks-1", "--on"));
+
+        Assert.Contains("HTTP 404", e.Message);
+        Assert.Empty(_printed);
+    }
+
     [Fact]
     public async Task CreateAgentHostCode_PostsWithTheUsersToken_AndPrintsOnlyTheCodeOnce()
     {
@@ -151,13 +216,13 @@ public sealed class AgentHostCommandsTests
     {
         public (HttpStatusCode Status, string Body) Answer { get; set; } = (HttpStatusCode.OK, "{}");
 
-        public List<(Uri Uri, string? Authorization, string Body)> Requests { get; } = [];
+        public List<(HttpMethod Method, Uri Uri, string? Authorization, string Body)> Requests { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            Requests.Add((request.RequestUri!, request.Headers.Authorization?.ToString(), body));
+            Requests.Add((request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body));
             return new HttpResponseMessage(Answer.Status)
             {
                 Content = new StringContent(Answer.Body, Encoding.UTF8, "application/json")
