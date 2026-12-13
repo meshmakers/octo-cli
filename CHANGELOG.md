@@ -4,6 +4,8 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#10950 Fix: a `CK_SERVICE_MANAGED_MODEL` refusal of `ImportCk-1` / `ImportFromCatalog-1` prints the line of the REST 403
+  ("Service-managed CK models cannot be imported: <message>") instead of the coded method error. Found on the lane stack.
 ### Fixed
 
 - AB#10731: `UpdateUser -un <user>` without `-nun` keeps the user's name and changes only the given fields (e.g. `-e`).

@@ -18,7 +18,8 @@ internal sealed class CkMethodRefusedException(CkMethodError error, string messa
     ///     Runs <paramref name="call" /> and turns a refusal with structured parameters into the exception of the REST
     ///     refusal, so the command prints the same list for both: <c>CK_UPGRADE_BLOCKED</c> with blockers into the
     ///     <see cref="CkUpgradeBlockedException" /> of the 409, <c>CK_MODEL_COMPILE_FAILED</c> with findings into the
-    ///     <see cref="CkModelCompileFailedException" /> of the 400 (AB#10950). Every other error passes unchanged.
+    ///     <see cref="CkModelCompileFailedException" /> of the 400, <c>CK_SERVICE_MANAGED_MODEL</c> into the line of the
+    ///     403 (AB#10950). Every other error passes unchanged.
     /// </summary>
     public static async Task<T> TranslateRefusalAsync<T>(Func<Task<T>> call)
     {
@@ -34,5 +35,22 @@ internal sealed class CkMethodRefusedException(CkMethodError error, string messa
         {
             throw failed;
         }
+        catch (CkMethodRefusedException e) when (ServiceManagedRefusalText(e.Error) is { } text)
+        {
+            throw new ServiceClientException(text);
+        }
     }
+
+    /// <summary>Error code of the refusal of a service-managed (System, System.*) model.</summary>
+    internal const string ServiceManagedModelCode = "CK_SERVICE_MANAGED_MODEL";
+
+    /// <summary>
+    ///     The line the REST 403 prints (problem title, colon, detail) for a <c>CK_SERVICE_MANAGED_MODEL</c> refusal
+    ///     that carries the service's <c>message</c>; <c>null</c> for every other error, which stays coded (AB#10950).
+    /// </summary>
+    internal static string? ServiceManagedRefusalText(CkMethodError error) =>
+        string.Equals(error.Code, ServiceManagedModelCode, StringComparison.Ordinal) &&
+        error.Parameters.TryGetValue("message", out var message) && !string.IsNullOrWhiteSpace(message)
+            ? $"Service-managed CK models cannot be imported: {message}"
+            : null;
 }

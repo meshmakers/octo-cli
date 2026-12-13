@@ -165,6 +165,33 @@ public sealed class CkImportMethodCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportCk_ServiceManagedRefusal_PrintsTheLineOfTheRest403()
+    {
+        // Lane stack AB#10950: the REST 403 prints "<title>: <detail>"; the method refusal printed the coded form.
+        const string message = "System-2.9.0 is a service-managed CK model and cannot be imported by a caller.";
+        _service.RespondInOrder(Accepted("importCk"),
+            Failed("ImportCk-1", "CK_SERVICE_MANAGED_MODEL", ("details", "System-2.9.0"), ("message", message)));
+
+        var e = await Assert.ThrowsAnyAsync<ServiceClientException>(
+            ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-w").Execute);
+
+        Assert.IsNotType<CkMethodRefusedException>(e);
+        Assert.Equal("Service-managed CK models cannot be imported: " + message, e.Message);
+    }
+
+    [Fact]
+    public async Task ImportCk_ServiceManagedRefusalWithoutMessage_KeepsTheCodedError()
+    {
+        _service.RespondInOrder(Accepted("importCk"),
+            Failed("ImportCk-1", "CK_SERVICE_MANAGED_MODEL", ("details", "System-2.9.0")));
+
+        var e = await Assert.ThrowsAsync<CkMethodRefusedException>(
+            ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-w").Execute);
+
+        Assert.Equal("CK_SERVICE_MANAGED_MODEL", e.Error.Code);
+    }
+
+    [Fact]
     public async Task ImportCk_ADeclaredErrorOfTheOperation_IsReportedWithItsCode()
     {
         _service.RespondInOrder(Accepted("importCk"), Failed("ImportCk-1", "CK_IMPORT_FAILED", ("jobId", JobId)));
