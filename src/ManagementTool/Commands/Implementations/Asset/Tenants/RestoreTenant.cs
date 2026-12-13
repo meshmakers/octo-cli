@@ -188,8 +188,8 @@ internal class RestoreTenant : JobWithWaitOctoCommand
     }
 
     /// <summary>
-    ///     Runs the restore through <c>Restore-1</c>. Returns <c>false</c> when the method is not available (the job API is
-    ///     used with the same upload). The wait tolerates exactly one failure, for a bounded time: the 404 "Tenant
+    ///     Runs the restore through <c>Restore-1</c>. Returns <c>false</c> when the tenant's <c>System.Bot</c> is older than
+    ///     3.10.0 or the method is not available (the job API is used with the same upload). The wait tolerates exactly one failure, for a bounded time: the 404 "Tenant
     ///     '&lt;tenantId&gt;' does not exist." the asset repository answers while the restore drops and re-attaches the
     ///     tenant of the context (AB#10948 found the false failure). The end still comes only from the operation.
     /// </summary>
@@ -197,6 +197,14 @@ internal class RestoreTenant : JobWithWaitOctoCommand
         string databaseName, string tusFileId, string? oldDatabaseName, bool restoreArchiveData,
         bool overrideForeignOwnership)
     {
+        // Restore-1 exists in System.Bot 3.9.0 too, but its result lacks the rollup and warning lists the job API reports.
+        // Below 3.10.0 (or when the CK models cannot be read) the job API restores from the same upload, with its exit
+        // codes (Odin 2026-12-13).
+        if (!await BotImportMethodCapability.IsOfferedAsync(_tenantClient, AuthenticationService, Logger, "restore"))
+        {
+            return false;
+        }
+
         var handle = await runner.TryStartAsync(RtTenantRepositoryMethodClient.RestoreMethodId, "restore",
             client => client.RestoreAsync(tusFileId: tusFileId, databaseName: databaseName,
                 oldDatabaseName: oldDatabaseName, restoreArchiveData: restoreArchiveData ? true : null,
@@ -218,7 +226,7 @@ internal class RestoreTenant : JobWithWaitOctoCommand
             toleratedReadFailure: e => CkOperationReadFailures.IsTenantDoesNotExist(e, tenantId));
         if (result is { FailedArchives: null, FailedArchiveCount: > 0 })
         {
-            // System.Bot 3.9.0 counts the failed archives but does not list them: fail closed, as the job API would.
+            // Defensive: a result that counts failed archives without listing them (System.Bot 3.9.0 shape) fails closed.
             throw new ToolException(
                 $"Restore of tenant '{tenantId}' (job '{result.JobId}') finished with {result.FailedArchiveCount} failed " +
                 "archive(s); this bot service does not name them. Read the job in the bot service log.");

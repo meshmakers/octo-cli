@@ -227,10 +227,12 @@ The four import commands run the asynchronous CK methods of `System.Bot/TenantRe
   `errors` / `warnings` / `fileName` become the `CkModelCompileFailedException` of the REST 400
   (`CkModelCompileFailedException.FromMethodError`), and `CompileFindingsReport.LogFindings` prints one line per finding
   (`[number] file element: text`, errors at ERROR, warnings at WARN) for both paths; before AB#10950 the REST path printed
-  the raw problem body.
+  the raw problem body. The exception is rethrown after the findings, so both paths still exit -3 (a
+  `ServiceClientResultException` in `Runner`), as the REST 400 did before.
 - **Fallback to REST by capability, never by HTTP status** (Odin 2026-12-13). `ImportCk` and `ImportRt` first read the
   tenant's CK models (`BotImportMethodCapability`): only a `System.Bot` of 3.10.0 or newer declares `ImportCk-1` /
-  `ImportRt-1`; with an older one (or none, or a schema that cannot answer) the command uses the REST import before
+  `ImportRt-1`; with an older one (or none, or any failed read of the models: GraphQL error, HTTP 401/403/5xx, network or
+  HTTP timeout; REST enforces its own role gate) the command uses the REST import before
   anything is uploaded, so an older bot never sees the `fileName`-only tus upload. When the method exists, a refused
   upload (`ServiceClientResultException` 400/403/413, octo-sdk) or a refused call (`METHOD_FORBIDDEN`) is shown and REST
   is not tried. The REST import also runs when no handler is live after the upload (`CkMethodFallback.IsMethodUnavailable`;
@@ -264,12 +266,16 @@ and runs `System.Bot/TenantRepository.Restore-1` with that upload id.
   starts the count again). A longer gap ends the wait with `CkOperationReadFailureToleranceExceededException` ("state is
   unknown"; read it later with `GetOperation`). Every other 404, another tenant's message and every other status fail at
   once. The final state comes only from the operation: a restore whose operation ends `FAILED` after the window is a failure.
+- **Restore-1 only from System.Bot 3.10.0** (Odin 2026-12-13). `Restore-1` exists in 3.9.0 too, but its result lacks the
+  rollup and warning lists. After the upload the command reads the tenant's CK models (`BotImportMethodCapability`); below
+  3.10.0, without `System.Bot` or when the read fails, the job API restores from the same upload and `RestoreOutcome`
+  judges the job with its exit codes, as before AB#10950.
 - **Fallback to the job API** from the same upload (`StartRestoreFromUploadAsync`, no second upload, the foreign-ownership
   override passed through) when the service lacks the method (`METHOD_HANDLER_NOT_AVAILABLE`). Another tenant (`-tid`)
   uses the job API as before (`RestoreRepositoryWithTusAsync`).
 - Tests: `RestoreMethodCommandTests` (operation result without job API, without `-w`, the 404 window then success, the 404
   window then `FAILED`, other 404 / other tenant / 503 fail, the bound, the fallback without a second upload, failed archives
-  and warnings through `RestoreOutcome`). `RestoreOutcomeTests`, `RestoreOutcomeContractTests` and `TusUploadCommandTests`
+  and warnings through `RestoreOutcome`, System.Bot 3.9.0 / none / failed read to the job API with the same upload). `RestoreOutcomeTests`, `RestoreOutcomeContractTests` and `TusUploadCommandTests`
   run in context `system` and so cover the job API path.
 
 ## Create with a blueprint

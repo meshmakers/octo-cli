@@ -52,7 +52,7 @@ public sealed class RestoreMethodCommandTests : IDisposable
     [Fact]
     public async Task Restore_OwnTenant_PollHits404WhileTheTenantIsReplaced_SucceedsWithTheOperationResult()
     {
-        _service.RespondInOrder((200, RepositoryMethodCommandTests.Accepted("restore")), (404, GoneTenant),
+        _service.RespondInOrder((200, CkImportMethodCommandTests.BotModel("3.10.0")), (200, RepositoryMethodCommandTests.Accepted("restore")), (404, GoneTenant),
             (404, GoneTenant),
             (200, RepositoryMethodCommandTests.Succeeded("Restore-1",
                 """{"jobId":"6b00000000000000000000aa","archiveCount":0,"failedArchiveCount":0,"secretsToReEnterCount":0,"failedArchives":[],"notCheckedRollups":[],"warnings":[]}""")));
@@ -65,8 +65,8 @@ public sealed class RestoreMethodCommandTests : IDisposable
         A.CallTo(() => _bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
             A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._)).MustNotHaveHappened();
         A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
-        Assert.Equal(4, _service.Bodies.Count);
-        var variables = RepositoryMethodCommandTests.Variables(_service.Bodies[0]);
+        Assert.Equal(5, _service.Bodies.Count); // capability query, start, three operation reads
+        var variables = RepositoryMethodCommandTests.Variables(_service.Bodies[1]);
         Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
         Assert.Contains("\"databaseName\":\"customer_db\"", variables, StringComparison.Ordinal);
     }
@@ -74,7 +74,7 @@ public sealed class RestoreMethodCommandTests : IDisposable
     [Fact]
     public async Task Restore_OwnTenant_PollHits404ThenFailed_IsAFailure_NeverAssumedSuccess()
     {
-        _service.RespondInOrder((200, RepositoryMethodCommandTests.Accepted("restore")), (404, GoneTenant),
+        _service.RespondInOrder((200, CkImportMethodCommandTests.BotModel("3.10.0")), (200, RepositoryMethodCommandTests.Accepted("restore")), (404, GoneTenant),
             (200, RepositoryMethodCommandTests.Failed("Restore-1", "RESTORE_FAILED", ("jobId", "j1"))));
         var logger = new RecordingLogger<RestoreTenant>();
 
@@ -91,19 +91,19 @@ public sealed class RestoreMethodCommandTests : IDisposable
     [InlineData(503, GoneTenant)]
     public async Task Restore_OwnTenant_AnyOtherReadFailure_FailsAsBefore(int status, string body)
     {
-        _service.RespondInOrder((200, RepositoryMethodCommandTests.Accepted("restore")), (status, body),
+        _service.RespondInOrder((200, CkImportMethodCommandTests.BotModel("3.10.0")), (200, RepositoryMethodCommandTests.Accepted("restore")), (status, body),
             (200, RepositoryMethodCommandTests.Succeeded("Restore-1", """{"jobId":"j"}""")));
 
         await Assert.ThrowsAsync<ServiceClientException>(() =>
             Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
                 .Execute());
-        Assert.Equal(2, _service.Bodies.Count);
+        Assert.Equal(3, _service.Bodies.Count); // capability query, start, the failed read
     }
 
     [Fact]
     public async Task Restore_OwnTenant_TenantGapLongerThanTheBound_FailsWithAClearMessage()
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"));
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.Accepted("restore"));
         _service.RespondAlways(404, GoneTenant);
 
         var e = await Assert.ThrowsAsync<CkOperationReadFailureToleranceExceededException>(() =>
@@ -118,7 +118,7 @@ public sealed class RestoreMethodCommandTests : IDisposable
     [Fact]
     public async Task Restore_OwnTenant_FailedArchive_ExitsNonZero_AsThroughTheJobApi()
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.Accepted("restore"),
             RepositoryMethodCommandTests.Succeeded("Restore-1",
                 """{"jobId":"j","archiveCount":1,"failedArchiveCount":1,"secretsToReEnterCount":0,"failedArchives":[{"archiveRtId":"a1","reason":"schema differs"}],"notCheckedRollups":[],"warnings":[]}"""));
         var logger = new RecordingLogger<RestoreTenant>();
@@ -133,7 +133,7 @@ public sealed class RestoreMethodCommandTests : IDisposable
     [Fact]
     public async Task Restore_OwnTenant_WarningsOnly_PrintsEachWarning_AndEndsWithTheSummary()
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.Accepted("restore"),
             RepositoryMethodCommandTests.Succeeded("Restore-1",
                 """{"jobId":"j","archiveCount":0,"failedArchiveCount":0,"secretsToReEnterCount":0,"failedArchives":[],"notCheckedRollups":[],"warnings":["run ClearCache for the tenant"]}"""));
         var logger = new RecordingLogger<RestoreTenant>();
@@ -146,10 +146,10 @@ public sealed class RestoreMethodCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Restore_OwnTenant_ResultOfSystemBot390WithFailedArchives_FailsClosed()
+    public async Task Restore_OwnTenant_ResultWithoutLists_WithFailedArchives_FailsClosed()
     {
-        // System.Bot 3.9.0 counts the failed archives but sends no lists: the command must not report "restored".
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
+        // Defensive: a result that counts failed archives without listing them must not report "restored".
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.Accepted("restore"),
             RepositoryMethodCommandTests.Succeeded("Restore-1",
                 """{"jobId":"j","archiveCount":2,"failedArchiveCount":1,"secretsToReEnterCount":0}"""));
         var logger = new RecordingLogger<RestoreTenant>();
@@ -161,38 +161,65 @@ public sealed class RestoreMethodCommandTests : IDisposable
         Assert.DoesNotContain(logger.Entries, l => l.Message.Contains("restored", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Restore_OwnTenant_ResultOfSystemBot390WithoutFailures_IsRestored()
+    // Odin 2026-12-13: Restore-1 of System.Bot 3.9.0 lacks the rollup and warning lists, so below 3.10.0 (or when the CK
+    // models cannot be read) the job API restores from the same upload and judges the job as before.
+    [Theory]
+    [InlineData("3.9.0")]
+    [InlineData(null)]
+    public async Task Restore_OwnTenant_SystemBotOlderThan310_UsesTheJobApi_WithTheSameUpload(string? botVersion)
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
-            RepositoryMethodCommandTests.Succeeded("Restore-1",
-                """{"jobId":"j","archiveCount":2,"failedArchiveCount":0,"secretsToReEnterCount":0}"""));
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel(botVersion));
+        A.CallTo(() => _bot.GetImportJobStatus("legacy-job")).Returns(new JobDto
+        {
+            Id = "legacy-job", Status = "Succeeded",
+            NotCheckedRollups = [new JobNotCheckedRollupDto("r1", "ReconcileFailed", "boom", true)]
+        });
         var logger = new RecordingLogger<RestoreTenant>();
 
-        await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute();
+        // The blocking rollup ends the command with a ToolException (exit -5), as through the job API before AB#10950.
+        var e = await Assert.ThrowsAsync<ToolException>(() =>
+            Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute());
+        Assert.Contains("not fully restored", e.Message, StringComparison.Ordinal);
 
-        Assert.Contains(logger.Entries, l => l.Message.Contains("restored", StringComparison.Ordinal));
+        Assert.Single(_service.Bodies);
+        A.CallTo(() => _bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+            A<Action<double>?>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => _bot.StartRestoreFromUploadAsync("customer", TusFileId, "customer_db", null, false, false))
+            .MustHaveHappenedOnceExactly();
+        Assert.Contains(logger.Entries, l => l.Message.Contains("Rollup reconcile FAILED", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restore_OwnTenant_CapabilityQueryFails_UsesTheJobApi()
+    {
+        _service.RespondInOrder((500, """{"message":"query failed"}"""));
+
+        await Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
+            .Execute();
+
+        A.CallTo(() => _bot.StartRestoreFromUploadAsync("customer", TusFileId, "customer_db", null, false, false))
+            .MustHaveHappenedOnceExactly();
     }
 
     [Fact]
     public async Task Restore_OwnTenant_PassesTheOverride_AndWithoutWaitPrintsTheOperationId()
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"));
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.Accepted("restore"));
         var logger = new RecordingLogger<RestoreTenant>();
 
         await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-ofo", "-rad").Execute();
 
-        var variables = RepositoryMethodCommandTests.Variables(_service.Bodies[0]);
+        var variables = RepositoryMethodCommandTests.Variables(_service.Bodies[1]);
         Assert.Contains("\"overrideForeignOwnership\":true", variables, StringComparison.Ordinal);
         Assert.Contains("\"restoreArchiveData\":true", variables, StringComparison.Ordinal);
-        Assert.Single(_service.Bodies);
+        Assert.Equal(2, _service.Bodies.Count);
         Assert.Contains(logger.Entries, l => l.Message.Contains("runs as operation", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Restore_MethodNotAvailable_FallsBackToTheJobApi_WithoutUploadingAgain()
     {
-        _service.RespondInOrder(RepositoryMethodCommandTests.MethodError("restore", "METHOD_HANDLER_NOT_AVAILABLE"));
+        _service.RespondInOrder(CkImportMethodCommandTests.BotModel("3.10.0"), RepositoryMethodCommandTests.MethodError("restore", "METHOD_HANDLER_NOT_AVAILABLE"));
 
         await Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-ofo",
             "-w").Execute();

@@ -153,9 +153,8 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
             Logger.LogError("The CK model source{File} does not compile; nothing was imported:",
                 string.IsNullOrEmpty(failed.FileName) ? "" : $" in {failed.FileName}");
             CompileFindingsReport.LogFindings(Logger, failed.Errors, failed.Warnings);
-            throw new ToolException(
-                $"The CK model source does not compile: {failed.Errors.Count} error(s) (CK_MODEL_COMPILE_FAILED). " +
-                "Fix the draft and import it again.", failed);
+            // The refusal stays a ServiceClientResultException, so the exit code stays -3 as for the REST 400.
+            throw;
         }
     }
 

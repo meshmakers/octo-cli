@@ -49,9 +49,11 @@ internal static class BotImportMethodCapability
         {
             models = await tenantClient.SendQueryAsync<CkModelDto>(new GraphQLRequest { Query = Query });
         }
-        catch (QlQueryErrorException e)
+        catch (Exception e) when (IsFailedRead(e))
         {
-            logger.LogInformation("The CK models of the tenant could not be read ({Message}); the {What} uses the REST import",
+            // Any failed read (GraphQL error, HTTP 401/403/5xx, network, HTTP timeout) takes the REST path. REST enforces
+            // its own role gate, so this never widens access (Odin 2026-12-13).
+            logger.LogInformation("The CK models of the tenant could not be read ({Message}); the {What} uses the REST path",
                 e.Message, what);
             return false;
         }
@@ -67,10 +69,14 @@ internal static class BotImportMethodCapability
         }
 
         logger.LogInformation(
-            "The tenant's {Model} ({Version}) does not offer the import methods (from {First}); the {What} uses the REST import",
+            "The tenant's {Model} ({Version}) does not offer the import methods (from {First}); the {What} uses the REST path",
             ModelName, version?.ToString() ?? "not installed", FirstVersion, what);
         return false;
     }
+
+    /// <summary>Every exception of the read except a cancellation that is not an HTTP timeout.</summary>
+    internal static bool IsFailedRead(Exception e) =>
+        e is not OperationCanceledException || e is TaskCanceledException { InnerException: TimeoutException };
 
     /// <summary>The version of a full model name such as <c>System.Bot-3.10.0</c>; <c>null</c> when it has none.</summary>
     internal static Version? ParseVersion(string? fullName)

@@ -18,6 +18,11 @@ All notable changes to octo-cli are listed here. Newest first.
   API.
 ### Fixed
 
+- AB#10950: `Restore` uses `Restore-1` only when the tenant's `System.Bot` is 3.10.0 or newer; below it (or when the
+  CK models cannot be read) the job API restores from the same upload with its exit codes. `ImportCk` keeps exit -3
+  for `CK_MODEL_COMPILE_FAILED` on both paths. Any failed read of the capability query (GraphQL error, HTTP
+  401/403/5xx, network) takes the REST path.
+
 - AB#10731: `UpdateUser -un <user>` without `-nun` keeps the user's name and changes only the given fields (e.g. `-e`).
   It used to send an empty new user name, which the identity service refused with HTTP 400 `InvalidUserName`. The
   command now reads the stored user and sends it back with only `-nun` and `-e` applied, because the service's update

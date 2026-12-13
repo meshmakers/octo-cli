@@ -119,15 +119,16 @@ public sealed class CkImportMethodCommandTests : IDisposable
         var restLogger = new RecordingLogger<ImportConstructionKitModel>();
         A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._))
             .ThrowsAsync(new CkModelCompileFailedException("detail", "draft.zip", CompileErrors(), CompileWarnings()));
-        var rest = await Assert.ThrowsAsync<ToolException>(
+        // Both stay a ServiceClientResultException (Runner: exit -3, as the REST 400 before AB#10950).
+        await Assert.ThrowsAsync<CkModelCompileFailedException>(
             ImportCk(restLogger, LegacyTenantRepository.Client(Tenant), "-f", ModelFile()).Execute);
 
         _service.RespondInOrder(BotModel("3.10.0"), CompileFailed(CompileErrors(), CompileWarnings()));
         var methodLogger = new RecordingLogger<ImportConstructionKitModel>();
-        var method = await Assert.ThrowsAsync<ToolException>(
+        var method = await Assert.ThrowsAnyAsync<ServiceClientResultException>(
             ImportCk(methodLogger, TenantClient(), "-f", ModelFile()).Execute);
 
-        Assert.Equal(rest.Message, method.Message);
+        Assert.IsType<CkModelCompileFailedException>(method);
         Assert.Equal(Errors(restLogger), Errors(methodLogger));
         // The REST path also warns once that its endpoint is deprecated; the findings are the same.
         Assert.Equal(Warnings(restLogger).Where(w => !w.Contains("is deprecated", StringComparison.Ordinal)),
@@ -315,7 +316,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
         Assert.Equal(expected, BotImportMethodCapability.ParseVersion(fullName)?.ToString());
 
     /// <summary>The tenant's CK models with <c>System.Bot</c> in <paramref name="version" /> (none for <c>null</c>).</summary>
-    private static string BotModel(string? version) =>
+    internal static string BotModel(string? version) =>
         JsonSerializer.Serialize(new
         {
             data = new
