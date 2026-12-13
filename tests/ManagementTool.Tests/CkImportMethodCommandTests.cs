@@ -1,7 +1,9 @@
+using System.Net;
 using System.Text.Json;
 using FakeItEasy;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.CkModelLibraries;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Models;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
@@ -9,6 +11,7 @@ using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.CkModelCatalog;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants.Methods;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -59,7 +62,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [Fact]
     public async Task ImportCk_WithWait_UploadsAndRunsTheMethod_AndNeverCallsTheRestImport()
     {
-        _service.RespondInOrder(Accepted("importCk"),
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importCk"),
             Succeeded("ImportCk-1", $$"""{"jobId":"{{JobId}}","modelIds":["M-1.0.0"]}"""));
         var logger = new RecordingLogger<ImportConstructionKitModel>();
         var path = ModelFile();
@@ -70,7 +73,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
             .MustHaveHappenedOnceExactly();
         A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).MustNotHaveHappened();
         A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
-        var variables = Variables(_service.Bodies[0]);
+        var variables = Variables(_service.Bodies[1]);
         Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
         Assert.Contains("\"fileName\":\"model.yaml\"", variables, StringComparison.Ordinal);
         Assert.DoesNotContain("\"forceBreakingUpdate\":true", variables, StringComparison.Ordinal);
@@ -81,12 +84,12 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [Fact]
     public async Task ImportCk_ForceBreakingUpdate_IsSentToTheMethod()
     {
-        _service.RespondInOrder(Accepted("importCk"));
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importCk"));
 
         await ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-fbu")
             .Execute();
 
-        Assert.Contains("\"forceBreakingUpdate\":true", Variables(_service.Bodies[0]), StringComparison.Ordinal);
+        Assert.Contains("\"forceBreakingUpdate\":true", Variables(_service.Bodies[1]), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -98,7 +101,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
         var rest = await Assert.ThrowsAsync<ToolException>(
             ImportCk(restLogger, LegacyTenantRepository.Client(Tenant), "-f", ModelFile()).Execute);
 
-        _service.RespondInOrder(UpgradeBlocked("importCk", ["System-2.8.0"], Blocker()));
+        _service.RespondInOrder(BotModel("3.10.0"), UpgradeBlocked("importCk", ["System-2.8.0"], Blocker()));
         var methodLogger = new RecordingLogger<ImportConstructionKitModel>();
         var method = await Assert.ThrowsAsync<ToolException>(
             ImportCk(methodLogger, TenantClient(), "-f", ModelFile()).Execute);
@@ -119,7 +122,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
         var rest = await Assert.ThrowsAsync<ToolException>(
             ImportCk(restLogger, LegacyTenantRepository.Client(Tenant), "-f", ModelFile()).Execute);
 
-        _service.RespondInOrder(CompileFailed(CompileErrors(), CompileWarnings()));
+        _service.RespondInOrder(BotModel("3.10.0"), CompileFailed(CompileErrors(), CompileWarnings()));
         var methodLogger = new RecordingLogger<ImportConstructionKitModel>();
         var method = await Assert.ThrowsAsync<ToolException>(
             ImportCk(methodLogger, TenantClient(), "-f", ModelFile()).Execute);
@@ -140,12 +143,13 @@ public sealed class CkImportMethodCommandTests : IDisposable
     public async Task ImportCk_CompileFailedOfAnOlderBotService_KeepsTheCodedError()
     {
         // Without the structured findings the refusal stays the coded method error (details text).
-        _service.RespondInOrder(CompileFailed(null, null));
+        _service.RespondInOrder(BotModel("3.10.0"), CompileFailed(null, null));
 
         var error = await Assert.ThrowsAnyAsync<ServiceClientException>(
             ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile()).Execute);
 
         Assert.Contains("CK_MODEL_COMPILE_FAILED", error.Message, StringComparison.Ordinal);
+        Assert.False(Assert.IsType<CkMethodRefusedException>(error).AfterStart);
     }
 
     [Fact]
@@ -169,7 +173,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
     {
         // Lane stack AB#10950: the REST 403 prints "<title>: <detail>"; the method refusal printed the coded form.
         const string message = "System-2.9.0 is a service-managed CK model and cannot be imported by a caller.";
-        _service.RespondInOrder(Accepted("importCk"),
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importCk"),
             Failed("ImportCk-1", "CK_SERVICE_MANAGED_MODEL", ("details", "System-2.9.0"), ("message", message)));
 
         var e = await Assert.ThrowsAnyAsync<ServiceClientException>(
@@ -182,7 +186,7 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [Fact]
     public async Task ImportCk_ServiceManagedRefusalWithoutMessage_KeepsTheCodedError()
     {
-        _service.RespondInOrder(Accepted("importCk"),
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importCk"),
             Failed("ImportCk-1", "CK_SERVICE_MANAGED_MODEL", ("details", "System-2.9.0")));
 
         var e = await Assert.ThrowsAsync<CkMethodRefusedException>(
@@ -194,12 +198,13 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [Fact]
     public async Task ImportCk_ADeclaredErrorOfTheOperation_IsReportedWithItsCode()
     {
-        _service.RespondInOrder(Accepted("importCk"), Failed("ImportCk-1", "CK_IMPORT_FAILED", ("jobId", JobId)));
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importCk"), Failed("ImportCk-1", "CK_IMPORT_FAILED", ("jobId", JobId)));
 
         var e = await Assert.ThrowsAsync<CkMethodRefusedException>(
             ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-w").Execute);
 
         Assert.Equal("CK_IMPORT_FAILED", e.Error.Code);
+        Assert.True(e.AfterStart, "a job that failed after the start ends with -5 like the job API");
         Assert.StartsWith("CK_IMPORT_FAILED: The import job failed", e.Message, StringComparison.Ordinal);
         A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).MustNotHaveHappened();
     }
@@ -209,14 +214,14 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [Fact]
     public async Task ImportRt_WithReplace_RunsTheMethodWithUpsert_AndNeverCallsTheRestImport()
     {
-        _service.RespondInOrder(Accepted("importRt"), Succeeded("ImportRt-1", $$"""{"jobId":"{{JobId}}"}"""));
+        _service.RespondInOrder(BotModel("3.10.0"), Accepted("importRt"), Succeeded("ImportRt-1", $$"""{"jobId":"{{JobId}}"}"""));
         var logger = new RecordingLogger<ImportRuntimeModel>();
 
         await ImportRt(logger, TenantClient(), "-f", ModelFile(), "-r", "-w").Execute();
 
         A.CallTo(() => _asset.ImportRtModelAsync(A<string>._, A<ImportStrategyDto>._, A<string>._)).MustNotHaveHappened();
         A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
-        var variables = Variables(_service.Bodies[0]);
+        var variables = Variables(_service.Bodies[1]);
         Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
         Assert.Contains("UPSERT", variables.ToUpperInvariant(), StringComparison.Ordinal);
         Assert.Contains(logger.Entries, e => e.Message.Contains(JobId, StringComparison.Ordinal));
@@ -240,6 +245,107 @@ public sealed class CkImportMethodCommandTests : IDisposable
     [InlineData(ImportStrategyDto.Upsert, "Upsert")]
     public void ImportRt_MapsTheStrategyKeyForKey(ImportStrategyDto strategy, string expected) =>
         Assert.Equal(expected, ImportRuntimeModel.ToMethodStrategy(strategy).ToString());
+
+    // ── Capability (AB#10950, decision 1: by capability, never by HTTP status) ──
+
+    [Theory]
+    [InlineData("3.9.0")]
+    [InlineData(null)]
+    public async Task ImportCk_ATenantWithoutTheMethod_UsesTheRestImport_AndUploadsNothing(string? botVersion)
+    {
+        _service.RespondInOrder(BotModel(botVersion));
+        var path = ModelFile();
+
+        await ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", path).Execute();
+
+        A.CallTo(() => _bot.UploadModelFileWithTusAsync(A<string>._, A<string>._, A<Action<double>?>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => _asset.ImportCkModelAsync(Tenant, path, false)).MustHaveHappenedOnceExactly();
+        Assert.Single(_service.Bodies);
+    }
+
+    [Fact]
+    public async Task ImportRt_ATenantWithAnOlderSystemBot_UsesTheRestImport_AndUploadsNothing()
+    {
+        _service.RespondInOrder(BotModel("3.9.0"));
+        var path = ModelFile();
+
+        await ImportRt(new RecordingLogger<ImportRuntimeModel>(), TenantClient(), "-f", path).Execute();
+
+        A.CallTo(() => _bot.UploadModelFileWithTusAsync(A<string>._, A<string>._, A<Action<double>?>._,
+            A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => _asset.ImportRtModelAsync(Tenant, ImportStrategyDto.InsertOnly, path)).MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
+    public async Task ImportCk_ATenantWithTheMethod_ShowsARefusedUpload_AndNeverCallsTheRestImport(HttpStatusCode status)
+    {
+        _service.RespondInOrder(BotModel("3.10.0"));
+        A.CallTo(() => _bot.UploadModelFileWithTusAsync(A<string>._, A<string>._, A<Action<double>?>._,
+            A<CancellationToken>._)).ThrowsAsync(new ServiceClientResultException("refused", status));
+
+        var e = await Assert.ThrowsAsync<ServiceClientResultException>(
+            ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile()).Execute);
+
+        Assert.Equal(status, e.HttpStatusCode);
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task ImportRt_ATenantWithTheMethod_ShowsMethodForbidden_AndNeverCallsTheRestImport()
+    {
+        _service.RespondInOrder(BotModel("3.10.0"), MethodForbidden());
+
+        var e = await Assert.ThrowsAsync<CkMethodCallException>(
+            ImportRt(new RecordingLogger<ImportRuntimeModel>(), TenantClient(), "-f", ModelFile()).Execute);
+
+        Assert.Equal("METHOD_FORBIDDEN", e.Code);
+        A.CallTo(() => _asset.ImportRtModelAsync(A<string>._, A<ImportStrategyDto>._, A<string>._)).MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData("System.Bot-3.10.0", "3.10.0")]
+    [InlineData("System.Bot-3.12.1-beta.2", "3.12.1")]
+    [InlineData("System.Botany-9.0.0", null)]
+    [InlineData("System.Bot", null)]
+    public void ParseVersion_ReadsTheVersionOfTheModelName(string fullName, string? expected) =>
+        Assert.Equal(expected, BotImportMethodCapability.ParseVersion(fullName)?.ToString());
+
+    /// <summary>The tenant's CK models with <c>System.Bot</c> in <paramref name="version" /> (none for <c>null</c>).</summary>
+    private static string BotModel(string? version) =>
+        JsonSerializer.Serialize(new
+        {
+            data = new
+            {
+                constructionKit = new
+                {
+                    models = new
+                    {
+                        items = new[] { ("System", "System-2.9.0"), ("System.Bot", $"System.Bot-{version}") }
+                            .Where(m => version != null || m.Item1 != "System.Bot")
+                            .Select(m => new { id = new { name = m.Item1, fullName = m.Item2 } })
+                            .ToArray()
+                    }
+                }
+            }
+        });
+
+    private static string MethodForbidden() =>
+        JsonSerializer.Serialize(new
+        {
+            data = (object?)null,
+            errors = new[]
+            {
+                new
+                {
+                    message = "The caller lacks the role DataModelManagement.",
+                    extensions = new { code = "METHOD_FORBIDDEN", parameters = new Dictionary<string, object?>() }
+                }
+            }
+        });
 
     // ── ImportFromCatalog / FixAll ──────────────────────────────────────────
 

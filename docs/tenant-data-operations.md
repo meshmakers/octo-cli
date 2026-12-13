@@ -228,10 +228,17 @@ The four import commands run the asynchronous CK methods of `System.Bot/TenantRe
   (`CkModelCompileFailedException.FromMethodError`), and `CompileFindingsReport.LogFindings` prints one line per finding
   (`[number] file element: text`, errors at ERROR, warnings at WARN) for both paths; before AB#10950 the REST path printed
   the raw problem body.
-- **Fallback to REST** only when the service does not offer the method (`CkMethodFallback.IsMethodUnavailable`):
-  `POST {tenantId}/v1/models/ImportCk`, `.../ImportRt` or `.../ImportFromCatalogBatch`, as before, followed by the job
-  status poll. `ImportCk` and `ImportRt` have uploaded the file to the bot by then; the REST import uploads it again to the
-  asset repository. The command logs one deprecation warning per endpoint (`JobOctoCommand.ReportDeprecatedEndpoint`, the
+- **Fallback to REST by capability, never by HTTP status** (Odin 2026-12-13). `ImportCk` and `ImportRt` first read the
+  tenant's CK models (`BotImportMethodCapability`): only a `System.Bot` of 3.10.0 or newer declares `ImportCk-1` /
+  `ImportRt-1`; with an older one (or none, or a schema that cannot answer) the command uses the REST import before
+  anything is uploaded, so an older bot never sees the `fileName`-only tus upload. When the method exists, a refused
+  upload (`ServiceClientResultException` 400/403/413, octo-sdk) or a refused call (`METHOD_FORBIDDEN`) is shown and REST
+  is not tried. The REST import also runs when no handler is live after the upload (`CkMethodFallback.IsMethodUnavailable`;
+  the upload expires on the bot). `ImportFromCatalog` and `FixAll` upload nothing and fall back only on
+  `IsMethodUnavailable`. The REST paths are `POST {tenantId}/v1/models/ImportCk`, `.../ImportRt` or
+  `.../ImportFromCatalogBatch`, as before, followed by the job status poll.
+- **Exit codes.** A refusal at the start exits -3 as the REST refusal does; an operation that fails after the start
+  (`CkMethodRefusedException.AfterStart`, e.g. `CK_IMPORT_FAILED`) exits -5 like a failed job of the job API. The command logs one deprecation warning per endpoint (`JobOctoCommand.ReportDeprecatedEndpoint`, the
   same per-run set as the bot client's warnings).
 - `CatalogImportMethod` holds the catalog import shared by `ImportFromCatalog` and `FixAll`.
 - Tests: `CkImportMethodCommandTests` (method path without REST and job status, force flag, same blockers and message as

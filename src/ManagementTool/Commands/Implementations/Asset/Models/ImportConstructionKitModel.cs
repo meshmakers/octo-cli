@@ -171,11 +171,19 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
     };
 
     /// <summary>
-    ///     Uploads the file and imports it through <c>ImportCk-1</c>. Returns <c>false</c> when the service does not offer
-    ///     the method (the caller uses the REST import, which uploads the file itself).
+    ///     Uploads the file and imports it through <c>ImportCk-1</c>. Returns <c>false</c> when the tenant's
+    ///     <c>System.Bot</c> does not offer the method (<see cref="BotImportMethodCapability" />) or no handler is live (the
+    ///     caller uses the REST import, which uploads the file itself).
     /// </summary>
     private async Task<bool> TryImportThroughMethodAsync(string tenantId, string filePath, bool force)
     {
+        // Capability first (AB#10950): a tenant whose System.Bot lacks the method uses the REST import, which uploads
+        // the file itself. When the method exists, a refused upload or call is shown and REST is not tried.
+        if (!await BotImportMethodCapability.IsOfferedAsync(_tenantClient, AuthenticationService, Logger, "import"))
+        {
+            return false;
+        }
+
         var runner = new TenantRepositoryMethodRunner(Logger, _tenantClient, AuthenticationService, TimeProvider);
 
         var progress = new UploadProgressLogger(Logger, new FileInfo(filePath).Length);

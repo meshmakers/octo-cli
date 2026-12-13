@@ -94,7 +94,8 @@ internal sealed class TenantRepositoryMethodRunner(
 
         if (!result.IsSuccess)
         {
-            throw Refused(result.Error!, describeDeclaredError);
+            // The job failed after the start: exit -5 like a failed job of the job API (AB#10950).
+            throw Refused(result.Error!, describeDeclaredError, afterStart: true);
         }
 
         logger.LogInformation("{Subject} operation '{OperationId}' succeeded", Capitalize(what), handle.OperationId);
@@ -105,8 +106,9 @@ internal sealed class TenantRepositoryMethodRunner(
     ///     A declared error as <see cref="CkMethodRefusedException" /> (a <see cref="ServiceClientException" />) that keeps
     ///     the error, so a command can read its parameters (AB#10950).
     /// </summary>
-    private static CkMethodRefusedException Refused(CkMethodError error, Func<string, string?>? describeDeclaredError) =>
-        new(error, CkMethodErrorText.Format(error, describeDeclaredError?.Invoke(error.Code)));
+    private static CkMethodRefusedException Refused(CkMethodError error, Func<string, string?>? describeDeclaredError,
+        bool afterStart = false) =>
+        new(error, CkMethodErrorText.Format(error, describeDeclaredError?.Invoke(error.Code)), afterStart);
 
     private static string Capitalize(string text) =>
         string.IsNullOrEmpty(text) ? text : char.ToUpperInvariant(text[0]) + text[1..];

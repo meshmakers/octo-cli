@@ -9,10 +9,17 @@ namespace Meshmakers.Octo.Frontend.ManagementTool;
 ///     read its parameters (e.g. the structured blockers of <c>CK_UPGRADE_BLOCKED</c>). The message is the one line of
 ///     <see cref="CkMethodErrorText" />; callers that catch <see cref="ServiceClientException" /> see no difference.
 /// </summary>
-internal sealed class CkMethodRefusedException(CkMethodError error, string message) : ServiceClientException(message)
+internal sealed class CkMethodRefusedException(CkMethodError error, string message, bool afterStart = false)
+    : ServiceClientException(message)
 {
     /// <summary>The error the service sent.</summary>
     public CkMethodError Error { get; } = error;
+
+    /// <summary>
+    ///     True when the operation failed after the method accepted the call (the job failed): the command ends with the
+    ///     exit code of a failed job through the job API (-5, <see cref="ToolException" />), not with -3 (AB#10950).
+    /// </summary>
+    public bool AfterStart { get; } = afterStart;
 
     /// <summary>
     ///     Runs <paramref name="call" /> and turns a refusal with structured parameters into the exception of the REST

@@ -216,10 +216,18 @@ internal class RestoreTenant : JobWithWaitOctoCommand
 
         var result = await runner.WaitAsync(handle, "restore",
             toleratedReadFailure: e => CkOperationReadFailures.IsTenantDoesNotExist(e, tenantId));
+        if (result is { FailedArchives: null, FailedArchiveCount: > 0 })
+        {
+            // System.Bot 3.9.0 counts the failed archives but does not list them: fail closed, as the job API would.
+            throw new ToolException(
+                $"Restore of tenant '{tenantId}' (job '{result.JobId}') finished with {result.FailedArchiveCount} failed " +
+                "archive(s); this bot service does not name them. Read the job in the bot service log.");
+        }
+
         var job = ToJob(result);
         foreach (var warning in JobWarnings.Of(job))
         {
-            Logger.LogWarning("Restore warning: {Warning}", warning);
+            Logger.LogWarning("Job '{JobId}' warning: {Warning}", job.Id, warning);
         }
 
         if (!RestoreOutcome.ThrowIfNotFullyRestored(Logger, tenantId, databaseName, job))

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using FakeItEasy;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool;
@@ -139,8 +140,38 @@ public sealed class RestoreMethodCommandTests : IDisposable
 
         await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute();
 
-        Assert.Contains(logger.Entries, l => l.Message.Contains("run ClearCache for the tenant", StringComparison.Ordinal));
+        Assert.Contains(logger.Entries, l => l.Level == LogLevel.Warning &&
+                                             l.Message == "Job 'j' warning: run ClearCache for the tenant");
         Assert.Contains(logger.Entries, l => l.Message.Contains("restored with 1 warning(s)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restore_OwnTenant_ResultOfSystemBot390WithFailedArchives_FailsClosed()
+    {
+        // System.Bot 3.9.0 counts the failed archives but sends no lists: the command must not report "restored".
+        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
+            RepositoryMethodCommandTests.Succeeded("Restore-1",
+                """{"jobId":"j","archiveCount":2,"failedArchiveCount":1,"secretsToReEnterCount":0}"""));
+        var logger = new RecordingLogger<RestoreTenant>();
+
+        var e = await Assert.ThrowsAsync<ToolException>(() =>
+            Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute());
+
+        Assert.Contains("1 failed archive(s)", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logger.Entries, l => l.Message.Contains("restored", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restore_OwnTenant_ResultOfSystemBot390WithoutFailures_IsRestored()
+    {
+        _service.RespondInOrder(RepositoryMethodCommandTests.Accepted("restore"),
+            RepositoryMethodCommandTests.Succeeded("Restore-1",
+                """{"jobId":"j","archiveCount":2,"failedArchiveCount":0,"secretsToReEnterCount":0}"""));
+        var logger = new RecordingLogger<RestoreTenant>();
+
+        await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute();
+
+        Assert.Contains(logger.Entries, l => l.Message.Contains("restored", StringComparison.Ordinal));
     }
 
     [Fact]

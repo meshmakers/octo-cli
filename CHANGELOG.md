@@ -6,6 +6,16 @@ All notable changes to octo-cli are listed here. Newest first.
 
 - AB#10950 Fix: a `CK_SERVICE_MANAGED_MODEL` refusal of `ImportCk-1` / `ImportFromCatalog-1` prints the line of the REST 403
   ("Service-managed CK models cannot be imported: <message>") instead of the coded method error. Found on the lane stack.
+- AB#10950 Fix: `ImportCk` and `ImportRt` choose the import methods by capability, before the upload: only a tenant
+  whose `System.Bot` is 3.10.0 or newer (it declares `ImportCk-1` / `ImportRt-1`) uses the method path; an older one
+  uses the REST import. When the method exists, a refused upload (400, 403, 413) or a refused method call
+  (`METHOD_FORBIDDEN`) is shown and the REST import is not tried.
+- AB#10950 Fix: an import or restore operation that fails after the method accepted it ends with exit code -5, like a
+  failed job of the job API (it was -3).
+- AB#10950 Fix: `Restore -w` against a bot service with System.Bot 3.9.0 (failed archives counted, not listed) fails
+  closed with exit -5 instead of reporting the tenant as restored.
+- AB#10950 Fix: the warnings of `Restore -w` through Restore-1 print as `Job '<id>' warning: <text>`, the line of the job
+  API.
 ### Fixed
 
 - AB#10731: `UpdateUser -un <user>` without `-nun` keeps the user's name and changes only the given fields (e.g. `-e`).
@@ -161,8 +171,10 @@ All notable changes to octo-cli are listed here. Newest first.
   uploaded once; the job API is used, from the same upload, when the service lacks the method and for another tenant
   (`-tid <child>`). Downloads (`Dump`, `DownloadDump`, `ExportArchiveData`, `ExportRtByQuery`, `ExportRtByDeepGraph`) use
   the tenant route `{tenantId}/v1/jobs/download` (octo-sdk). A command that still calls the deprecated job API logs one
-  deprecation warning per endpoint: `Restore` of another tenant (the context's own tenant uses Restore-1 since AB#10950) and the job types without an operation handle (`ImportCk`, `ImportRt`, the runtime-model
-  exports, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`; AB#10950).
+  deprecation warning per endpoint: `Restore` of another tenant (the context's own tenant uses Restore-1 since AB#10950),
+  `ImportCk`, `ImportRt`, `ImportFromCatalog` and `FixAll` only on the fallback of an older bot service or another tenant
+  (the import methods since AB#10950), and the job types without an operation handle (the runtime-model exports,
+  `RunFixupScripts`, `ReprotectSecrets`, `RestoreSecretSweepDump`).
   **Requires octo-sdk with AB#10948.**
 
 - **AB#10849 (Feature AB#10091) — `SetKnowledgePageStatus` calls the knowledge curator channel of the AI service.**
