@@ -357,7 +357,7 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
     }
 
     /// <summary>Lets every delay elapse at once and moves the clock by it (the wait timeout reads the clock).</summary>
-    private sealed class AdvancingTimeProvider : TimeProvider
+    internal sealed class AdvancingTimeProvider : TimeProvider
     {
         private readonly Lock _sync = new();
         private DateTimeOffset _now = new(2026, 11, 28, 6, 0, 0, TimeSpan.Zero);

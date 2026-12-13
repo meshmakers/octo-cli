@@ -85,5 +85,6 @@ public sealed class FixAllCommandTests
 
     private static FixAllCommand NewCommand(IBotServicesClient botClient, RecordingLogger<FixAllCommand> logger) =>
         new(logger, Options.Create(new OctoToolOptions { TenantId = "ab5470up" }), NewAssetClient(), botClient,
-            A.Fake<IAuthenticationService>(), A.Fake<IConfirmationService>());
+            A.Fake<IAuthenticationService>(), A.Fake<IConfirmationService>(),
+            LegacyTenantRepository.Client("legacy"));
 }

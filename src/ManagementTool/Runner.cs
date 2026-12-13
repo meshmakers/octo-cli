@@ -87,6 +87,12 @@ internal class Runner
             _logger.LogError("{Message}", CkMethodErrorText.Format(ex));
             return -3;
         }
+        catch (CkMethodRefusedException ex) when (ex.AfterStart)
+        {
+            // AB#10950: a job that failed after the method accepted it ends like a failed job of the job API.
+            _logger.LogError("{Message}", ex.Message);
+            return -5;
+        }
         catch (ServiceClientResultException ex) when (ServiceProblem.TryParse(ex, out var problem) && problem.Code != null)
         {
             // AB#8346: a problem answer with a code (e.g. SourceTenantNotPermitted, UnknownGroup, SourceUserLookupRateLimited)

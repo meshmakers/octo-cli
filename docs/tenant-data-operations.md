@@ -190,18 +190,93 @@ before every read), the same way as `Dump`:
   `METHOD_HANDLER_NOT_AVAILABLE`) and a tenant other than the context's (`-tid <child>`: the method runs only with a token of
   its own tenant, so parent-tenant administration of a child stays on the job API). `METHOD_FORBIDDEN` and other refusals
   are thrown.
-- **`Restore` stays on the job API** until `Restore-1` reports what the job API reports (failed archives with their reason,
-  not-checked rollups, the job's warnings; AB#10950): its result has counts only, and the command must not print less than
-  before. Its behaviour is unchanged; its job status read is deprecated and logs the warning below.
+- **`Restore` runs through `Restore-1`** for the tenant of the context since AB#10950 (section "Restore through the
+  operation handle").
 - **Deprecation warning.** `JobOctoCommand.PreValidate` subscribes to `IBotServicesClient.DeprecatedEndpointUsed` and logs
   one warning per deprecated endpoint the command calls (`GET system/v1/jobs` of a job type without an operation handle,
   or a download that fell back to `system/v1/jobs/download`). Only the running command subscribes: every command is
   constructed at startup and shares the singleton bot client.
-- **Still on the job API** (no operation handle yet, AB#10950): `Restore`, `ImportCk`, `ImportRt`, `ExportRtByQuery`,
-  `ExportRtByDeepGraph`, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`.
+- **Still on the job API** (no operation handle yet): `ExportRtByQuery`, `ExportRtByDeepGraph`,
+  `RunFixupScripts`, `ReprotectSecrets`, `RestoreSecretSweepDump`. The imports and `Restore` moved to methods with AB#10950
+  (next sections).
 - Tests: `RepositoryMethodCommandTests` (method path without job API, without `-w`, declared error, fallback without a second
   upload, another tenant, mode mapping, one warning per deprecated endpoint); `TusUploadCommandTests` covers the job API
   path of `ImportArchiveData` (context tenant `parent`).
+
+## ImportCk, ImportRt, ImportFromCatalog and FixAll through the operation handle (AB#10950)
+
+The four import commands run the asynchronous CK methods of `System.Bot/TenantRepository` (System.Bot 3.10) through
+`TenantRepositoryMethodRunner`, always in the tenant of the context (they take no `-tid`):
+
+| Command | Method | Upload |
+|---------|--------|--------|
+| `ImportCk -f <file> [-fbu]` | `ImportCk-1` (`tusFileId`, `fileName`, `forceBreakingUpdate`) | `UploadModelFileWithTusAsync` (tenant tus route of the bot) |
+| `ImportRt -f <file> [-r]` | `ImportRt-1` (`tusFileId`, `importStrategy` InsertOnly/Upsert) | same |
+| `ImportFromCatalog -cn <c> -m <ids> [--force]` | `ImportFromCatalog-1` (`catalogName`, `modelIds` in dependency order, `forceBreakingUpdate`) | none |
+| `FixAll` | `ImportFromCatalog-1`, never forced | none |
+
+- **Without `-w`** the command prints the operation id and ends (`GetOperation -id <id>`); with `-w` it prints the progress
+  and the imported model ids (`CkImportResult.ModelIds`) or the job id (`RtImportResult`).
+- **Same refusal text as REST.** The runner throws `CkMethodRefusedException` (a `ServiceClientException` that keeps the
+  `CkMethodError`) for a declared error. `CkMethodRefusedException.TranslateRefusalAsync` turns a
+  `CK_UPGRADE_BLOCKED` with the structured parameters `blockers` / `updateSet` into the `CkUpgradeBlockedException` of the
+  REST 409 (`CkUpgradeBlockedException.FromMethodError`, octo-sdk), so `UpgradeGuardReport.LogBlockers`, the joint command
+  of `ImportFromCatalog` and the final message are the same for both paths. A bot service without the structured
+  parameters (older than AB#10950) reports the one-line `CK_UPGRADE_BLOCKED: ... (details=...)` instead.
+  The same holds for `CK_MODEL_COMPILE_FAILED` of `ImportCk` (a source draft that does not compile): the parameters
+  `errors` / `warnings` / `fileName` become the `CkModelCompileFailedException` of the REST 400
+  (`CkModelCompileFailedException.FromMethodError`), and `CompileFindingsReport.LogFindings` prints one line per finding
+  (`[number] file element: text`, errors at ERROR, warnings at WARN) for both paths; before AB#10950 the REST path printed
+  the raw problem body. The exception is rethrown after the findings, so both paths still exit -3 (a
+  `ServiceClientResultException` in `Runner`), as the REST 400 did before.
+- **Fallback to REST by capability, never by HTTP status** (Odin 2026-12-13). `ImportCk` and `ImportRt` first read the
+  tenant's CK models (`BotImportMethodCapability`): only a `System.Bot` of 3.10.0 or newer declares `ImportCk-1` /
+  `ImportRt-1`; with an older one (or none, or any failed read of the models: GraphQL error, HTTP 401/403/5xx, network or
+  HTTP timeout; REST enforces its own role gate) the command uses the REST import before
+  anything is uploaded, so an older bot never sees the `fileName`-only tus upload. When the method exists, a refused
+  upload (`ServiceClientResultException` 400/403/413, octo-sdk) or a refused call (`METHOD_FORBIDDEN`) is shown and REST
+  is not tried. The REST import also runs when no handler is live after the upload (`CkMethodFallback.IsMethodUnavailable`;
+  the upload expires on the bot). `ImportFromCatalog` and `FixAll` upload nothing and fall back only on
+  `IsMethodUnavailable`. The REST paths are `POST {tenantId}/v1/models/ImportCk`, `.../ImportRt` or
+  `.../ImportFromCatalogBatch`, as before, followed by the job status poll.
+- **Exit codes.** A refusal at the start exits -3 as the REST refusal does; an operation that fails after the start
+  (`CkMethodRefusedException.AfterStart`, e.g. `CK_IMPORT_FAILED`) exits -5 like a failed job of the job API. The command logs one deprecation warning per endpoint (`JobOctoCommand.ReportDeprecatedEndpoint`, the
+  same per-run set as the bot client's warnings).
+- `CatalogImportMethod` holds the catalog import shared by `ImportFromCatalog` and `FixAll`.
+- Tests: `CkImportMethodCommandTests` (method path without REST and job status, force flag, same blockers and message as
+  the REST refusal, declared error of the operation, REST fallback with one warning, strategy mapping, FixAll never forces).
+  The REST-path tests (`ImportConstructionKitModelTests`, `ImportFromCatalogCommandTests`, `FixAllCommandTests`,
+  `JointImportCommandTests`, `CkUpgradeGuardImportCommandTests`) run against `LegacyTenantRepository`, a tenant whose
+  services answer every method call with `METHOD_HANDLER_NOT_AVAILABLE`.
+
+
+## Restore through the operation handle (AB#10950)
+
+`Restore` in the tenant of the context uploads the file to the tenant tus route of the bot (`UploadRestoreFileWithTusAsync`)
+and runs `System.Bot/TenantRepository.Restore-1` with that upload id.
+
+- **Without `-w`** the command prints the operation id and ends (`GetOperation -id <id>`).
+- **With `-w`** it waits for the operation and maps its result (`RtRepositoryRestoreResultRecordDto`) to the job shape
+  (`RestoreTenant.ToJob`), so `RestoreOutcome` judges it exactly as a job of the job API: failed archives and blocking
+  not-checked rollups end with exit -5, warnings are printed with their summary (section "Restore outcome").
+- **The 404 window.** While the restore drops and re-attaches the tenant of the context, the asset repository answers the
+  operation poll with HTTP 404 `Tenant '<id>' does not exist.` (`TenantAuthorizationMiddleware`). The wait reads through
+  exactly that answer for exactly that tenant (`CkOperationReadFailures.IsTenantDoesNotExist`, octo-sdk), at most
+  `CkOperationWaitOptions.ReadFailureTolerance` (10 minutes, counted from the first failed read in a row; a successful read
+  starts the count again). A longer gap ends the wait with `CkOperationReadFailureToleranceExceededException` ("state is
+  unknown"; read it later with `GetOperation`). Every other 404, another tenant's message and every other status fail at
+  once. The final state comes only from the operation: a restore whose operation ends `FAILED` after the window is a failure.
+- **Restore-1 only from System.Bot 3.10.0** (Odin 2026-12-13). `Restore-1` exists in 3.9.0 too, but its result lacks the
+  rollup and warning lists. After the upload the command reads the tenant's CK models (`BotImportMethodCapability`); below
+  3.10.0, without `System.Bot` or when the read fails, the job API restores from the same upload and `RestoreOutcome`
+  judges the job with its exit codes, as before AB#10950.
+- **Fallback to the job API** from the same upload (`StartRestoreFromUploadAsync`, no second upload, the foreign-ownership
+  override passed through) when the service lacks the method (`METHOD_HANDLER_NOT_AVAILABLE`). Another tenant (`-tid`)
+  uses the job API as before (`RestoreRepositoryWithTusAsync`).
+- Tests: `RestoreMethodCommandTests` (operation result without job API, without `-w`, the 404 window then success, the 404
+  window then `FAILED`, other 404 / other tenant / 503 fail, the bound, the fallback without a second upload, failed archives
+  and warnings through `RestoreOutcome`, System.Bot 3.9.0 / none / failed read to the job API with the same upload). `RestoreOutcomeTests`, `RestoreOutcomeContractTests` and `TusUploadCommandTests`
+  run in context `system` and so cover the job API path.
 
 ## Create with a blueprint
 

@@ -260,8 +260,9 @@ public sealed class TusUploadCommandTests : IDisposable
         var bot = FakeBot();
         var options = Options.Create(new BotServiceClientOptions());
         var logger = new RecordingLogger<RestoreTenant>();
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
-            A.Fake<IAuthenticationService>(), options);
+        // Context tenant "system": the job API path (the method path of the own tenant: RestoreMethodCommandTests).
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "system" }), bot,
+            A.Fake<IAuthenticationService>(), options, A.Fake<ITenantClient>());
         return (command, bot, options, logger);
     }
 

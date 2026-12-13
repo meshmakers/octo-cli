@@ -2,6 +2,7 @@ using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.CkModelCatalog;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -11,12 +12,14 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset
 internal class FixAllCommand : JobWithWaitOctoCommand
 {
     private readonly IAssetServicesClient _assetServicesClient;
+    private readonly ITenantClient _tenantClient;
     private readonly IConfirmationService _confirmationService;
     private readonly IArgument _yesArg;
 
     public FixAllCommand(ILogger<FixAllCommand> logger, IOptions<OctoToolOptions> options,
         IAssetServicesClient assetServicesClient, IBotServicesClient botServicesClient,
-        IAuthenticationService authenticationService, IConfirmationService confirmationService)
+        IAuthenticationService authenticationService, IConfirmationService confirmationService,
+        ITenantClient tenantClient)
         : base(logger, Constants.AssetRepositoryServicesGroup, "FixAll",
             "Imports all CK models that need update or fix. Updates that are blocked only by each other (exact pins) " +
             "are imported together in one guarded set. Updates that would break an installed model even then are skipped " +
@@ -26,9 +29,13 @@ internal class FixAllCommand : JobWithWaitOctoCommand
             options, botServicesClient, authenticationService)
     {
         _assetServicesClient = assetServicesClient;
+        _tenantClient = tenantClient;
         _confirmationService = confirmationService;
         _yesArg = CommandArgumentValue.AddArgument("y", "yes", ["Skip confirmation prompt"], false, 0);
     }
+
+    /// <summary>The time provider of the wait for the import operation (tests).</summary>
+    internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     public override async Task PreValidate()
     {
@@ -46,6 +53,12 @@ internal class FixAllCommand : JobWithWaitOctoCommand
                     new CodeSampleArgument(_yesArg),
                 ],
                     description: "Non-interactive (for CI/CD)"),
+            ],
+            Notes:
+            [
+                "For the tenant of the context the models are imported by the asynchronous CK method System.Bot/TenantRepository.ImportFromCatalog-1 "
+                + "and the command reads the progress through the operation handle.",
+                "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called."
             ]
         );
 
@@ -137,6 +150,17 @@ internal class FixAllCommand : JobWithWaitOctoCommand
         {
             // FixAll never sends the force flag (ForceBreakingUpdate stays false): an update that breaks an installed
             // model is a deliberate decision of an operator (ImportFromCatalog --force), never a bulk side effect.
+            // AB#10950: the asynchronous method first (never forced either); the REST import only for a service
+            // without it.
+            var runner = new TenantRepositoryMethodRunner(Logger, _tenantClient, AuthenticationService, TimeProvider);
+            if (await CatalogImportMethod.TryImportAsync(runner, Logger, catalogName, modelsToImport, false,
+                    CommandArgumentValue.IsArgumentUsed(_waitForJobArg)))
+            {
+                return;
+            }
+
+            ReportDeprecatedEndpoint(CatalogImportMethod.RestEndpoint,
+                GraphQlDtos.DataTransferObjects.System.Bot.v3.RtTenantRepositoryMethodClient.ImportFromCatalogMethodId);
             importResult = await _assetServicesClient.ImportFromCatalogBatchAsync(tenantId,
                 new ImportFromCatalogBatchRequestDto
                 {

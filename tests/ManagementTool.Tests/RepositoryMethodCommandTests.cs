@@ -94,11 +94,12 @@ public sealed class RepositoryMethodCommandTests : IDisposable
         _service.RespondInOrder(Accepted("exportArchiveData"),
             Failed("ExportArchiveData-1", "ARCHIVE_EXPORT_FAILED", ("jobId", JobId)));
 
-        var e = await Assert.ThrowsAsync<ServiceClientException>(() =>
+        var e = await Assert.ThrowsAsync<CkMethodRefusedException>(() =>
             Export(new RecordingLogger<ExportArchiveData>(), "-tid", "customer", "-aid", "a1", "-o", "export.zip")
                 .Execute());
 
         Assert.StartsWith("ARCHIVE_EXPORT_FAILED: The export job failed", e.Message, StringComparison.Ordinal);
+        Assert.Equal("ARCHIVE_EXPORT_FAILED", e.Error.Code);
         A.CallTo(() => _bot.DownloadDumpToFileAsync(A<string>._, A<string>._, A<string>._, A<Action<long>>._,
             A<CancellationToken>._)).MustNotHaveHappened();
         A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
@@ -199,7 +200,7 @@ public sealed class RepositoryMethodCommandTests : IDisposable
         return new TenantClient(new TenantClientOptions { EndpointUri = _service.BaseUrl, TenantId = "customer" }, token);
     }
 
-    private static string Accepted(string field) =>
+    internal static string Accepted(string field) =>
         JsonSerializer.Serialize(new
         {
             data = new
@@ -226,10 +227,10 @@ public sealed class RepositoryMethodCommandTests : IDisposable
 
     private static string Running(string method) => Operation(method, "RUNNING", null, null);
 
-    private static string Succeeded(string method, string resultJson) =>
+    internal static string Succeeded(string method, string resultJson) =>
         Operation(method, "SUCCEEDED", JsonDocument.Parse(resultJson).RootElement, null);
 
-    private static string Failed(string method, string code, params (string Name, string Value)[] parameters) =>
+    internal static string Failed(string method, string code, params (string Name, string Value)[] parameters) =>
         Operation(method, "FAILED", null, new
         {
             code,
@@ -237,7 +238,7 @@ public sealed class RepositoryMethodCommandTests : IDisposable
             details = Array.Empty<object>()
         });
 
-    private static string Operation(string method, string state, JsonElement? result, object? error) =>
+    internal static string Operation(string method, string state, JsonElement? result, object? error) =>
         JsonSerializer.Serialize(new
         {
             data = new
@@ -275,7 +276,7 @@ public sealed class RepositoryMethodCommandTests : IDisposable
             }
         });
 
-    private static string MethodError(string field, string code) =>
+    internal static string MethodError(string field, string code) =>
         JsonSerializer.Serialize(new
         {
             errors = new[]
@@ -298,14 +299,14 @@ public sealed class RepositoryMethodCommandTests : IDisposable
         return request.RootElement.GetProperty("query").GetString()!;
     }
 
-    private static string Variables(string body)
+    internal static string Variables(string body)
     {
         using var request = JsonDocument.Parse(body);
         return request.RootElement.GetProperty("variables").GetRawText();
     }
 
     /// <summary>Lets every delay elapse at once.</summary>
-    private sealed class ImmediateTimeProvider : TimeProvider
+    internal sealed class ImmediateTimeProvider : TimeProvider
     {
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             new ImmediateTimer(callback, state);
