@@ -1,28 +1,41 @@
+using GraphQlDtos.DataTransferObjects.System.Bot.v3;
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Models;
 
+/// <summary>
+///     Imports a runtime data file. AB#10950: the file is uploaded to the tenant's tus endpoint of the bot service and
+///     imported through the asynchronous CK method <c>System.Bot/TenantRepository.ImportRt-1</c> (operation handle; the job
+///     runs with the caller's identity); the command falls back to the REST import <c>POST {tenantId}/v1/models/ImportRt</c>
+///     only when the service does not offer the method yet.
+/// </summary>
 internal class ImportRuntimeModel : JobWithWaitOctoCommand
 {
+    /// <summary>The REST endpoint the command falls back to (deprecation warning).</summary>
+    internal const string RestEndpoint = "POST {tenantId}/v1/models/ImportRt";
+
     private readonly IAssetServicesClient _assetServicesClient;
+    private readonly ITenantClient _tenantClient;
     private readonly IArgument _fileArg;
     private readonly IArgument _replaceArg;
 
     public ImportRuntimeModel(ILogger<ImportRuntimeModel> logger, IOptions<OctoToolOptions> options,
         IAssetServicesClient assetServicesClient, IBotServicesClient botServicesClient,
-        IAuthenticationService authenticationService)
+        IAuthenticationService authenticationService, ITenantClient tenantClient)
         : base(logger, Constants.AssetRepositoryServicesGroup, "ImportRt",
             "Schedules an import job for runtime files. File is specified using -f argument. To wait for job, use -w argument.",
             options, botServicesClient, authenticationService)
     {
         _assetServicesClient = assetServicesClient;
+        _tenantClient = tenantClient;
 
         _fileArg = CommandArgumentValue.AddArgument("f", "file", ["File to import"], true, 1);
         _replaceArg = CommandArgumentValue.AddArgument("r", "replace",
@@ -32,6 +45,9 @@ internal class ImportRuntimeModel : JobWithWaitOctoCommand
                 "with the same rtId is replaced and active again, an active one fails."
             ], false, 0);
     }
+
+    /// <summary>The time provider of the wait for the import operation (tests).</summary>
+    internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     public override async Task PreValidate()
     {
@@ -93,8 +109,66 @@ internal class ImportRuntimeModel : JobWithWaitOctoCommand
             return;
         }
 
+        if (await TryImportThroughMethodAsync(tenantId, rtModelFilePath, importStrategy))
+        {
+            return;
+        }
+
+        ReportDeprecatedEndpoint(RestEndpoint, RtTenantRepositoryMethodClient.ImportRtMethodId);
         var id = await _assetServicesClient.ImportRtModelAsync(tenantId, importStrategy, rtModelFilePath);
         Logger.LogInformation("Runtime model import with job id \'{Id}\' has been started", id);
         await WaitForJob(id);
+    }
+
+    internal static string? DescribeDeclaredError(string code) => code switch
+    {
+        RtTenantRepositoryMethodClient.ImportRtErrors.UploadNotFound =>
+            "No complete, non-empty upload with this id exists for the tenant.",
+        RtTenantRepositoryMethodClient.ImportRtErrors.CallerIdentityRequired =>
+            "Runtime data is imported on behalf of a person only; log in as a user, not with client credentials.",
+        RtTenantRepositoryMethodClient.ImportRtErrors.RtImportFailed =>
+            "The import job failed; GetOperation shows the job id.",
+        RtTenantRepositoryMethodClient.ImportRtErrors.RtImportInterrupted =>
+            "The import job was interrupted (the bot service stopped while it ran) and is not started again; rows read before may be written.",
+        _ => null
+    };
+
+    /// <summary>The import strategy of the REST import as the enum of the CK method (same keys).</summary>
+    internal static RtRtImportStrategyEnum ToMethodStrategy(ImportStrategyDto strategy) => strategy switch
+    {
+        ImportStrategyDto.Upsert => RtRtImportStrategyEnum.Upsert,
+        _ => RtRtImportStrategyEnum.InsertOnly
+    };
+
+    /// <summary>
+    ///     Uploads the file and imports it through <c>ImportRt-1</c>. Returns <c>false</c> when the service does not offer
+    ///     the method (the caller uses the REST import, which uploads the file itself).
+    /// </summary>
+    private async Task<bool> TryImportThroughMethodAsync(string tenantId, string filePath, ImportStrategyDto strategy)
+    {
+        var runner = new TenantRepositoryMethodRunner(Logger, _tenantClient, AuthenticationService, TimeProvider);
+
+        var progress = new UploadProgressLogger(Logger, new FileInfo(filePath).Length);
+        var tusFileId = await ServiceClient.UploadModelFileWithTusAsync(tenantId, filePath, progress.Report);
+        Logger.LogInformation("Upload complete (upload id '{TusFileId}')", tusFileId);
+
+        var handle = await runner.TryStartAsync(RtTenantRepositoryMethodClient.ImportRtMethodId, "import",
+            client => client.ImportRtAsync(tusFileId, ToMethodStrategy(strategy)), DescribeDeclaredError);
+        if (handle == null)
+        {
+            return false;
+        }
+
+        if (!CommandArgumentValue.IsArgumentUsed(_waitForJobArg))
+        {
+            Logger.LogInformation(
+                "Runtime model import runs as operation '{OperationId}'; read it with GetOperation and this id",
+                handle.OperationId);
+            return true;
+        }
+
+        var result = await runner.WaitAsync(handle, "import", DescribeDeclaredError);
+        Logger.LogInformation("Runtime model imported (job id '{JobId}')", result?.JobId);
+        return true;
     }
 }

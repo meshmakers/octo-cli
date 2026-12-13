@@ -53,11 +53,12 @@ public sealed class CkUpgradeGuardImportCommandTests
 
     private static ImportFromCatalogCommand NewImport(IAssetServicesClient asset, RecordingLogger<ImportFromCatalogCommand> logger) =>
         new(logger, Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), asset, BotClient(),
-            A.Fake<IAuthenticationService>());
+            A.Fake<IAuthenticationService>(), LegacyTenantRepository.Client("legacy"));
 
     private static FixAllCommand NewFixAll(IAssetServicesClient asset, RecordingLogger<FixAllCommand> logger) =>
         new(logger, Options.Create(new OctoToolOptions { TenantId = "tenant-a" }), asset, BotClient(),
-            A.Fake<IAuthenticationService>(), A.Fake<IConfirmationService>());
+            A.Fake<IAuthenticationService>(), A.Fake<IConfirmationService>(),
+            LegacyTenantRepository.Client("legacy"));
 
     private static void Resolves(IAssetServicesClient asset, BatchDependencyResolutionResponseDto response) =>
         A.CallTo(() => asset.ResolveDependenciesBatchAsync(A<string>._, A<List<ImportFromCatalogRequestDto>>._))

@@ -2,6 +2,7 @@ using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.CkModelCatalog;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -11,13 +12,14 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset
 internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
 {
     private readonly IAssetServicesClient _assetServicesClient;
+    private readonly ITenantClient _tenantClient;
     private readonly IArgument _catalogNameArg;
     private readonly IArgument _forceArg;
     private readonly IArgument _modelIdArg;
 
     public ImportFromCatalogCommand(ILogger<ImportFromCatalogCommand> logger, IOptions<OctoToolOptions> options,
         IAssetServicesClient assetServicesClient, IBotServicesClient botServicesClient,
-        IAuthenticationService authenticationService)
+        IAuthenticationService authenticationService, ITenantClient tenantClient)
         : base(logger, Constants.AssetRepositoryServicesGroup, "ImportFromCatalog",
             "Imports one or more CK models from a catalog with all dependencies. A comma-separated -m list is imported as one " +
             "set (judged together by the tenant upgrade guard, sent in dependency order). Use -w to wait for completion. " +
@@ -26,6 +28,7 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
             options, botServicesClient, authenticationService)
     {
         _assetServicesClient = assetServicesClient;
+        _tenantClient = tenantClient;
         _catalogNameArg = CommandArgumentValue.AddArgument("cn", "catalogName", ["Catalog name"], true, 1);
         _modelIdArg = CommandArgumentValue.AddArgument("m", "modelId", ["Model ID (e.g., Industry.Energy-2.0.0) or a comma-separated list imported as one set " +
                 "(e.g., Basic-2.5.0,Industry.Basic-2.6.0,Industry.Energy-3.6.0)"], true, 1);
@@ -35,6 +38,9 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
              "It does not apply to System models: they are never imported (skipped, or refused with 403 CK_SERVICE_MANAGED_MODEL)"],
             false, 0);
     }
+
+    /// <summary>The time provider of the wait for the import operation (tests).</summary>
+    internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     public override async Task PreValidate()
     {
@@ -129,6 +135,15 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
         BatchImportResponseDto importResult;
         try
         {
+            // AB#10950: the asynchronous method first; the REST import only for a service without it.
+            var runner = new TenantRepositoryMethodRunner(Logger, _tenantClient, AuthenticationService, TimeProvider);
+            if (await CatalogImportMethod.TryImportAsync(runner, Logger, catalogName, modelsToImport, force, wait))
+            {
+                return;
+            }
+
+            ReportDeprecatedEndpoint(CatalogImportMethod.RestEndpoint,
+                GraphQlDtos.DataTransferObjects.System.Bot.v3.RtTenantRepositoryMethodClient.ImportFromCatalogMethodId);
             importResult = await _assetServicesClient.ImportFromCatalogBatchAsync(tenantId,
                 new ImportFromCatalogBatchRequestDto
                 {

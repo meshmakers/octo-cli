@@ -61,6 +61,21 @@ internal abstract class JobOctoCommand(
         };
     }
 
+    /// <summary>
+    ///     AB#10950: logs one warning per deprecated endpoint the command itself falls back to (e.g. the REST import
+    ///     <c>POST {tenantId}/v1/models/ImportCk</c> when the bot service lacks <c>ImportCk-1</c>); the same set as the
+    ///     warnings of the bot client, so an endpoint is reported once per command run.
+    /// </summary>
+    protected void ReportDeprecatedEndpoint(string endpoint, string replacement)
+    {
+        if (_reportedDeprecatedEndpoints.Add(endpoint))
+        {
+            Logger.LogWarning(
+                "{Endpoint} is deprecated (bot REST wave BotJobs1, see {Link}); it is used because the service does not offer {Replacement} yet",
+                endpoint, BotDeprecatedEndpointEventArgs.DocumentationLink, replacement);
+        }
+    }
+
     protected async Task DownloadJobResultAsync(string tenantId, string id, string filePath)
     {
         Logger.LogInformation("[{TenantId}] Downloading file of job \'{Id}\'", tenantId, id);

@@ -128,6 +128,14 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
+- AB#10950 (Feature AB#5706): `ImportCk`, `ImportRt`, `ImportFromCatalog` and `FixAll` import through the asynchronous CK
+  methods `System.Bot/TenantRepository.ImportCk-1`, `ImportRt-1` and `ImportFromCatalog-1` and no longer poll the
+  deprecated bot job API: `ImportCk` and `ImportRt` upload the file to the tenant tus route of the bot service; without
+  `-w` the command prints the operation id, with `-w` the progress and the imported model ids. A refusal of the tenant
+  upgrade guard prints the same blocker list, joint command and message as before. The REST imports are used only when
+  the service lacks the method, with one deprecation warning per endpoint. **Requires bot services and asset-repo
+  services with AB#10950 for the method path; older services keep the REST path.**
+
 - AB#10948 (Feature AB#5706): `ExportArchiveData` and `ImportArchiveData` run, for the tenant of the context, through the
   asynchronous CK methods `System.Bot/TenantRepository.ExportArchiveData-1` and `ImportArchiveData-1` and no longer poll
   the deprecated bot job API `system/v1/jobs`: the command prints the operation id and, while it waits, the progress;

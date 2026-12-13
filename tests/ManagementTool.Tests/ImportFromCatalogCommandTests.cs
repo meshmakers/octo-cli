@@ -77,5 +77,5 @@ public sealed class ImportFromCatalogCommandTests
         ILogger<ImportFromCatalogCommand>? logger = null) =>
         new(logger ?? NullLogger<ImportFromCatalogCommand>.Instance,
             Options.Create(new OctoToolOptions { TenantId = "ab5470ec" }), assetClient, botClient,
-            A.Fake<IAuthenticationService>());
+            A.Fake<IAuthenticationService>(), LegacyTenantRepository.Client("legacy"));
 }

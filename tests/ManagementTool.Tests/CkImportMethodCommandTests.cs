@@ -1,0 +1,357 @@
+using System.Text.Json;
+using FakeItEasy;
+using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
+using Meshmakers.Octo.Frontend.ManagementTool;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.CkModelLibraries;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Models;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.CkModelCatalog;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
+using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static ManagementTool.Tests.RepositoryMethodCommandTests;
+
+namespace ManagementTool.Tests;
+
+/// <summary>
+///     AB#10950: <c>ImportCk</c>, <c>ImportRt</c>, <c>ImportFromCatalog</c> and <c>FixAll</c> import through the asynchronous
+///     CK methods <c>System.Bot/TenantRepository.ImportCk-1</c>, <c>ImportRt-1</c> and <c>ImportFromCatalog-1</c> and never
+///     call the REST import or read the job status then. They fall back to the REST import only when the service lacks the
+///     method, with one deprecation warning per endpoint. A <c>CK_UPGRADE_BLOCKED</c> refusal of a method prints the same
+///     blocker list and fails with the same message as the REST 409.
+/// </summary>
+public sealed class CkImportMethodCommandTests : IDisposable
+{
+    private const string Tenant = "customer";
+    private const string TusFileId = "tus-ck-1";
+    private const string JobId = "6b00000000000000000000aa";
+
+    private readonly GraphQlListener _service = new();
+    private readonly IBotServicesClient _bot = A.Fake<IBotServicesClient>();
+    private readonly IAssetServicesClient _asset = A.Fake<IAssetServicesClient>();
+    private readonly string _dir = Directory.CreateTempSubdirectory("ckimport-method").FullName;
+
+    public CkImportMethodCommandTests()
+    {
+        A.CallTo(() => _bot.ServiceUri).Returns(new Uri("https://bots.example/system/v1"));
+        A.CallTo(() => _bot.UploadModelFileWithTusAsync(A<string>._, A<string>._, A<Action<double>?>._,
+            A<CancellationToken>._)).Returns(TusFileId);
+        A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).Returns(new JobDto { Id = "legacy-job", Status = "Succeeded" });
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).Returns("legacy-job");
+        A.CallTo(() => _asset.ImportRtModelAsync(A<string>._, A<ImportStrategyDto>._, A<string>._)).Returns("legacy-job");
+        A.CallTo(() => _asset.ResolveDependenciesBatchAsync(A<string>._, A<List<ImportFromCatalogRequestDto>>._))
+            .Returns(new BatchDependencyResolutionResponseDto { ModelsToImport = ["Basic.Energy-1.7.0", "EnergyCommunity-4.6.0"] });
+        A.CallTo(() => _asset.ImportFromCatalogBatchAsync(A<string>._, A<ImportFromCatalogBatchRequestDto>._))
+            .Returns(new BatchImportResponseDto { JobId = "legacy-job" });
+    }
+
+    public void Dispose()
+    {
+        _service.Dispose();
+        Directory.Delete(_dir, true);
+    }
+
+    // ── ImportCk ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ImportCk_WithWait_UploadsAndRunsTheMethod_AndNeverCallsTheRestImport()
+    {
+        _service.RespondInOrder(Accepted("importCk"),
+            Succeeded("ImportCk-1", $$"""{"jobId":"{{JobId}}","modelIds":["M-1.0.0"]}"""));
+        var logger = new RecordingLogger<ImportConstructionKitModel>();
+        var path = ModelFile();
+
+        await ImportCk(logger, TenantClient(), "-f", path, "-w").Execute();
+
+        A.CallTo(() => _bot.UploadModelFileWithTusAsync(Tenant, path, A<Action<double>?>._, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).MustNotHaveHappened();
+        A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
+        var variables = Variables(_service.Bodies[0]);
+        Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
+        Assert.Contains("\"fileName\":\"model.yaml\"", variables, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"forceBreakingUpdate\":true", variables, StringComparison.Ordinal);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("M-1.0.0 imported", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("deprecated"));
+    }
+
+    [Fact]
+    public async Task ImportCk_ForceBreakingUpdate_IsSentToTheMethod()
+    {
+        _service.RespondInOrder(Accepted("importCk"));
+
+        await ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-fbu")
+            .Execute();
+
+        Assert.Contains("\"forceBreakingUpdate\":true", Variables(_service.Bodies[0]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ImportCk_UpgradeBlocked_PrintsTheSameBlockersAndMessageAsTheRestRefusal()
+    {
+        var restLogger = new RecordingLogger<ImportConstructionKitModel>();
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._))
+            .ThrowsAsync(new CkUpgradeBlockedException("detail", ["System-2.8.0"], [Blocker()]));
+        var rest = await Assert.ThrowsAsync<ToolException>(
+            ImportCk(restLogger, LegacyTenantRepository.Client(Tenant), "-f", ModelFile()).Execute);
+
+        _service.RespondInOrder(UpgradeBlocked("importCk", ["System-2.8.0"], Blocker()));
+        var methodLogger = new RecordingLogger<ImportConstructionKitModel>();
+        var method = await Assert.ThrowsAsync<ToolException>(
+            ImportCk(methodLogger, TenantClient(), "-f", ModelFile()).Execute);
+
+        Assert.Equal(rest.Message, method.Message);
+        Assert.Equal(Errors(restLogger), Errors(methodLogger));
+        Assert.Contains(Errors(methodLogger), m => m.Contains("System.Identity-2.26.0 would break (ExactPin", StringComparison.Ordinal));
+        Assert.Contains(Errors(methodLogger), m => m.Contains("-> update System.Identity first", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportCk_MethodNotAvailable_FallsBackToTheRestImport_WithOneDeprecationWarning()
+    {
+        var logger = new RecordingLogger<ImportConstructionKitModel>();
+        var path = ModelFile();
+        var command = ImportCk(logger, LegacyTenantRepository.Client(Tenant), "-f", path, "-w");
+        command.SubscribeToDeprecationWarnings();
+
+        await command.Execute();
+
+        A.CallTo(() => _asset.ImportCkModelAsync(Tenant, path, false)).MustHaveHappenedOnceExactly();
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
+        Assert.Single(warnings, w => w.StartsWith("POST {tenantId}/v1/models/ImportCk is deprecated", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Contains("System.Bot/TenantRepository.ImportCk-1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportCk_ADeclaredErrorOfTheOperation_IsReportedWithItsCode()
+    {
+        _service.RespondInOrder(Accepted("importCk"), Failed("ImportCk-1", "CK_IMPORT_FAILED", ("jobId", JobId)));
+
+        var e = await Assert.ThrowsAsync<CkMethodRefusedException>(
+            ImportCk(new RecordingLogger<ImportConstructionKitModel>(), TenantClient(), "-f", ModelFile(), "-w").Execute);
+
+        Assert.Equal("CK_IMPORT_FAILED", e.Error.Code);
+        Assert.StartsWith("CK_IMPORT_FAILED: The import job failed", e.Message, StringComparison.Ordinal);
+        A.CallTo(() => _asset.ImportCkModelAsync(A<string>._, A<string>._, A<bool>._)).MustNotHaveHappened();
+    }
+
+    // ── ImportRt ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ImportRt_WithReplace_RunsTheMethodWithUpsert_AndNeverCallsTheRestImport()
+    {
+        _service.RespondInOrder(Accepted("importRt"), Succeeded("ImportRt-1", $$"""{"jobId":"{{JobId}}"}"""));
+        var logger = new RecordingLogger<ImportRuntimeModel>();
+
+        await ImportRt(logger, TenantClient(), "-f", ModelFile(), "-r", "-w").Execute();
+
+        A.CallTo(() => _asset.ImportRtModelAsync(A<string>._, A<ImportStrategyDto>._, A<string>._)).MustNotHaveHappened();
+        A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
+        var variables = Variables(_service.Bodies[0]);
+        Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
+        Assert.Contains("UPSERT", variables.ToUpperInvariant(), StringComparison.Ordinal);
+        Assert.Contains(logger.Entries, e => e.Message.Contains(JobId, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportRt_MethodNotAvailable_FallsBackToTheRestImport_WithOneDeprecationWarning()
+    {
+        var logger = new RecordingLogger<ImportRuntimeModel>();
+        var path = ModelFile();
+
+        await ImportRt(logger, LegacyTenantRepository.Client(Tenant), "-f", path).Execute();
+
+        A.CallTo(() => _asset.ImportRtModelAsync(Tenant, ImportStrategyDto.InsertOnly, path)).MustHaveHappenedOnceExactly();
+        Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning &&
+                                           e.Message.StartsWith("POST {tenantId}/v1/models/ImportRt is deprecated", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(ImportStrategyDto.InsertOnly, "InsertOnly")]
+    [InlineData(ImportStrategyDto.Upsert, "Upsert")]
+    public void ImportRt_MapsTheStrategyKeyForKey(ImportStrategyDto strategy, string expected) =>
+        Assert.Equal(expected, ImportRuntimeModel.ToMethodStrategy(strategy).ToString());
+
+    // ── ImportFromCatalog / FixAll ──────────────────────────────────────────
+
+    [Fact]
+    public async Task ImportFromCatalog_RunsTheMethodWithTheOrderedSet_AndNeverCallsTheRestImport()
+    {
+        _service.RespondInOrder(Accepted("importFromCatalog"),
+            Succeeded("ImportFromCatalog-1", $$"""{"jobId":"{{JobId}}","modelIds":["Basic.Energy-1.7.0","EnergyCommunity-4.6.0"]}"""));
+        var logger = new RecordingLogger<ImportFromCatalogCommand>();
+
+        await ImportFromCatalog(logger, TenantClient(), "-cn", "PublicGitHubCatalog", "-m", "EnergyCommunity-4.6.0",
+            "--force", "-w").Execute();
+
+        A.CallTo(() => _asset.ImportFromCatalogBatchAsync(A<string>._, A<ImportFromCatalogBatchRequestDto>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
+        var variables = Variables(_service.Bodies[0]);
+        Assert.Contains("\"catalogName\":\"PublicGitHubCatalog\"", variables, StringComparison.Ordinal);
+        Assert.Contains("\"modelIds\":[\"Basic.Energy-1.7.0\",\"EnergyCommunity-4.6.0\"]", variables, StringComparison.Ordinal);
+        Assert.Contains("\"forceBreakingUpdate\":true", variables, StringComparison.Ordinal);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("EnergyCommunity-4.6.0 imported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportFromCatalog_UpgradeBlockedByTheMethod_PrintsTheSameBlockersAsTheRestRefusal()
+    {
+        var restLogger = new RecordingLogger<ImportFromCatalogCommand>();
+        A.CallTo(() => _asset.ImportFromCatalogBatchAsync(A<string>._, A<ImportFromCatalogBatchRequestDto>._))
+            .ThrowsAsync(new CkUpgradeBlockedException("detail", ["EnergyCommunity-4.6.0"], [Blocker()]));
+        var rest = await Assert.ThrowsAsync<ToolException>(ImportFromCatalog(restLogger,
+            LegacyTenantRepository.Client(Tenant), "-cn", "PublicGitHubCatalog", "-m", "EnergyCommunity-4.6.0").Execute);
+
+        _service.RespondInOrder(UpgradeBlocked("importFromCatalog", ["EnergyCommunity-4.6.0"], Blocker()));
+        var methodLogger = new RecordingLogger<ImportFromCatalogCommand>();
+        var method = await Assert.ThrowsAsync<ToolException>(ImportFromCatalog(methodLogger, TenantClient(), "-cn",
+            "PublicGitHubCatalog", "-m", "EnergyCommunity-4.6.0").Execute);
+
+        Assert.Equal(rest.Message, method.Message);
+        Assert.Equal(Errors(restLogger), Errors(methodLogger));
+        Assert.Contains(Errors(methodLogger), m => m.Contains("System.Identity-2.26.0 would break", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportFromCatalog_MethodNotAvailable_FallsBackToTheRestBatchImport_WithOneDeprecationWarning()
+    {
+        var logger = new RecordingLogger<ImportFromCatalogCommand>();
+
+        await ImportFromCatalog(logger, LegacyTenantRepository.Client(Tenant), "-cn", "PublicGitHubCatalog", "-m",
+            "EnergyCommunity-4.6.0").Execute();
+
+        A.CallTo(() => _asset.ImportFromCatalogBatchAsync(Tenant, A<ImportFromCatalogBatchRequestDto>._))
+            .MustHaveHappenedOnceExactly();
+        Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning &&
+                                           e.Message.StartsWith("POST {tenantId}/v1/models/ImportFromCatalogBatch is deprecated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FixAll_RunsTheMethod_AndNeverForces()
+    {
+        A.CallTo(() => _asset.GetLibraryStatusAsync(A<string>._)).Returns(new CkModelLibraryStatusResponseDto
+        {
+            Items =
+            [
+                new CkModelLibraryStatusItemDto
+                {
+                    Name = "EnergyCommunity", InstalledVersion = "3.3.0", CatalogVersion = "4.6.0", NeedsAction = true,
+                    CatalogName = "PublicGitHubCatalog", FullModelId = "EnergyCommunity-4.6.0"
+                }
+            ]
+        });
+        _service.RespondInOrder(Accepted("importFromCatalog"));
+        var logger = new RecordingLogger<FixAllCommand>();
+
+        await new FixAllCommand(logger, Options(), _asset, _bot, A.Fake<IAuthenticationService>(),
+            A.Fake<IConfirmationService>(), TenantClient()).Also(c => c.CommandArgumentValue.ParseLayer(["-y"]))
+            .Execute();
+
+        A.CallTo(() => _asset.ImportFromCatalogBatchAsync(A<string>._, A<ImportFromCatalogBatchRequestDto>._))
+            .MustNotHaveHappened();
+        var variables = Variables(_service.Bodies[0]);
+        Assert.Contains("\"modelIds\":[\"Basic.Energy-1.7.0\",\"EnergyCommunity-4.6.0\"]", variables, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"forceBreakingUpdate\":true", variables, StringComparison.Ordinal);
+        Assert.Contains(logger.Entries, e => e.Message.Contains("runs as operation", StringComparison.Ordinal));
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private static CkUpgradeBlockerDto Blocker() => new()
+    {
+        Dependent = "System.Identity-2.26.0", Update = "System-2.8.0", Kind = "ExactPin", Subject = "System-2.7.0",
+        Code = "CK_UPGRADE_EXACT_PIN", Message = "exact pin System-2.7.0: System-2.8.0 replaces it",
+        ResolveHint = "update System.Identity first"
+    };
+
+    /// <summary>The start refusal <c>CK_UPGRADE_BLOCKED</c> of the bot handler with the structured parameters.</summary>
+    private static string UpgradeBlocked(string field, string[] updateSet, params CkUpgradeBlockerDto[] blockers)
+    {
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return JsonSerializer.Serialize(new
+        {
+            errors = new[]
+            {
+                new
+                {
+                    message = "The CK method call failed: CK_UPGRADE_BLOCKED",
+                    extensions = new
+                    {
+                        code = "CK_UPGRADE_BLOCKED",
+                        parameters = new Dictionary<string, string>
+                        {
+                            ["message"] = "detail",
+                            ["details"] = "System.Identity-2.26.0: exact pin",
+                            ["blockers"] = JsonSerializer.Serialize(blockers, web),
+                            ["updateSet"] = JsonSerializer.Serialize(updateSet, web)
+                        }
+                    }
+                }
+            },
+            data = new
+            {
+                runtime = new { systemBotTenantRepositorys = new Dictionary<string, object?> { [field] = null } }
+            }
+        });
+    }
+
+    private static List<string> Errors<T>(RecordingLogger<T> logger) =>
+        logger.Entries.Where(e => e.Level == LogLevel.Error).Select(e => e.Message).ToList();
+
+    private string ModelFile()
+    {
+        var path = Path.Combine(_dir, "model.yaml");
+        File.WriteAllText(path, "modelId: M-1.0.0\ntypes:\n- typeId: T\n");
+        return path;
+    }
+
+    private ImportConstructionKitModel ImportCk(RecordingLogger<ImportConstructionKitModel> logger,
+        ITenantClient tenantClient, params string[] args)
+    {
+        var command = new ImportConstructionKitModel(logger, Options(), _asset, _bot, A.Fake<IAuthenticationService>(),
+            tenantClient) { TimeProvider = new ImmediateTimeProvider() };
+        command.CommandArgumentValue.ParseLayer(args);
+        return command;
+    }
+
+    private ImportRuntimeModel ImportRt(RecordingLogger<ImportRuntimeModel> logger, ITenantClient tenantClient,
+        params string[] args)
+    {
+        var command = new ImportRuntimeModel(logger, Options(), _asset, _bot, A.Fake<IAuthenticationService>(),
+            tenantClient) { TimeProvider = new ImmediateTimeProvider() };
+        command.CommandArgumentValue.ParseLayer(args);
+        return command;
+    }
+
+    private ImportFromCatalogCommand ImportFromCatalog(RecordingLogger<ImportFromCatalogCommand> logger,
+        ITenantClient tenantClient, params string[] args)
+    {
+        var command = new ImportFromCatalogCommand(logger, Options(), _asset, _bot, A.Fake<IAuthenticationService>(),
+            tenantClient) { TimeProvider = new ImmediateTimeProvider() };
+        command.CommandArgumentValue.ParseLayer(args);
+        return command;
+    }
+
+    private static IOptions<OctoToolOptions> Options() =>
+        Microsoft.Extensions.Options.Options.Create(new OctoToolOptions { TenantId = Tenant });
+
+    private TenantClient TenantClient()
+    {
+        var token = A.Fake<ITenantClientAccessToken>();
+        A.CallTo(() => token.AccessToken).Returns(null);
+        return new TenantClient(new TenantClientOptions { EndpointUri = _service.BaseUrl, TenantId = Tenant }, token);
+    }
+}
+
+internal static class CommandTestExtensions
+{
+    /// <summary>Runs <paramref name="action" /> on <paramref name="value" /> and returns it (fluent setup).</summary>
+    public static T Also<T>(this T value, Action<T> action)
+    {
+        action(value);
+        return value;
+    }
+}

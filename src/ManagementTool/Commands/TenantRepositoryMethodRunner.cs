@@ -40,7 +40,7 @@ internal sealed class TenantRepositoryMethodRunner(
 
     /// <summary>
     ///     Starts the method. Returns <c>null</c> when the method is not available (the caller uses the job API); throws
-    ///     <see cref="ServiceClientException" /> for a declared error before the work started and every other
+    ///     <see cref="CkMethodRefusedException" /> (a <see cref="ServiceClientException" />) for a declared error before the work started and every other
     ///     <see cref="CkMethodCallException" /> as it is.
     /// </summary>
     public async Task<CkOperationHandle<T>?> TryStartAsync<T>(string methodId, string what,
@@ -64,8 +64,7 @@ internal sealed class TenantRepositoryMethodRunner(
 
         if (!accepted.IsSuccess)
         {
-            throw new ServiceClientException(CkMethodErrorText.Format(accepted.Error!,
-                describeDeclaredError?.Invoke(accepted.Error!.Code)));
+            throw Refused(accepted.Error!, describeDeclaredError);
         }
 
         var handle = accepted.Value!;
@@ -76,7 +75,7 @@ internal sealed class TenantRepositoryMethodRunner(
 
     /// <summary>
     ///     Waits for the operation and returns its result; a declared error of the operation is thrown as
-    ///     <see cref="ServiceClientException" />, every other error as <see cref="CkMethodCallException" />.
+    ///     <see cref="CkMethodRefusedException" />, every other error as <see cref="CkMethodCallException" />.
     /// </summary>
     public async Task<T?> WaitAsync<T>(CkOperationHandle<T> handle, string what,
         Func<string, string?>? describeDeclaredError = null)
@@ -92,13 +91,19 @@ internal sealed class TenantRepositoryMethodRunner(
 
         if (!result.IsSuccess)
         {
-            throw new ServiceClientException(CkMethodErrorText.Format(result.Error!,
-                describeDeclaredError?.Invoke(result.Error!.Code)));
+            throw Refused(result.Error!, describeDeclaredError);
         }
 
         logger.LogInformation("{Subject} operation '{OperationId}' succeeded", Capitalize(what), handle.OperationId);
         return result.Value;
     }
+
+    /// <summary>
+    ///     A declared error as <see cref="CkMethodRefusedException" /> (a <see cref="ServiceClientException" />) that keeps
+    ///     the error, so a command can read its parameters (AB#10950).
+    /// </summary>
+    private static CkMethodRefusedException Refused(CkMethodError error, Func<string, string?>? describeDeclaredError) =>
+        new(error, CkMethodErrorText.Format(error, describeDeclaredError?.Invoke(error.Code)));
 
     private static string Capitalize(string text) =>
         string.IsNullOrEmpty(text) ? text : char.ToUpperInvariant(text[0]) + text[1..];

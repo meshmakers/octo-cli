@@ -3,7 +3,7 @@ using System.Text;
 
 namespace ManagementTool.Tests;
 
-/// <summary>A local GraphQL endpoint answering with queued bodies in order (then <c>{}</c>) and recording requests.</summary>
+/// <summary>A local GraphQL endpoint answering with queued bodies in order (then <c>{}</c> or the body of <see cref="RespondAlways" />) and recording requests.</summary>
 internal sealed class GraphQlListener : IDisposable
 {
     private readonly HttpListener _listener;
@@ -11,6 +11,7 @@ internal sealed class GraphQlListener : IDisposable
     private readonly List<string> _bodies = [];
     private readonly List<string> _paths = [];
     private readonly Lock _sync = new();
+    private string _default = "{}";
 
     public GraphQlListener()
     {
@@ -53,6 +54,15 @@ internal sealed class GraphQlListener : IDisposable
         }
     }
 
+    /// <summary>The body every request gets once the queued ones are used up (default <c>{}</c>).</summary>
+    public void RespondAlways(string body)
+    {
+        lock (_sync)
+        {
+            _default = body;
+        }
+    }
+
     public void Dispose() => _listener.Abort();
 
     private async Task ServeAsync()
@@ -76,7 +86,7 @@ internal sealed class GraphQlListener : IDisposable
             {
                 _bodies.Add(body);
                 _paths.Add(context.Request.Url!.AbsolutePath);
-                response = _queued.Count > 0 ? _queued.Dequeue() : "{}";
+                response = _queued.Count > 0 ? _queued.Dequeue() : _default;
             }
 
             var bytes = Encoding.UTF8.GetBytes(response);

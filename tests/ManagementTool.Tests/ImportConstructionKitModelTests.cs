@@ -82,7 +82,7 @@ public sealed class ImportConstructionKitModelTests : IDisposable
         var logger = new RecordingLogger<ImportConstructionKitModel>();
         var command = new ImportConstructionKitModel(logger,
             Options.Create(new OctoToolOptions { TenantId = "ab5470ec" }), assetClient, A.Fake<IBotServicesClient>(),
-            A.Fake<IAuthenticationService>());
+            A.Fake<IAuthenticationService>(), LegacyTenantRepository.Client("legacy"));
         command.CommandArgumentValue.ParseLayer(["-f", BreakingFile()]);
 
         var ex = await Assert.ThrowsAsync<ToolException>(command.Execute);
@@ -102,7 +102,7 @@ public sealed class ImportConstructionKitModelTests : IDisposable
         var logger = new RecordingLogger<ImportConstructionKitModel>();
         var command = new ImportConstructionKitModel(logger,
             Options.Create(new OctoToolOptions { TenantId = "ab5470ec" }), assetClient, A.Fake<IBotServicesClient>(),
-            A.Fake<IAuthenticationService>());
+            A.Fake<IAuthenticationService>(), LegacyTenantRepository.Client("legacy"));
         var path = BreakingFile();
         command.CommandArgumentValue.ParseLayer(["-f", path, "--forceBreakingUpdate"]);
 
@@ -115,5 +115,5 @@ public sealed class ImportConstructionKitModelTests : IDisposable
     private static ImportConstructionKitModel NewCommand(IAssetServicesClient assetClient) =>
         new(NullLogger<ImportConstructionKitModel>.Instance,
             Options.Create(new OctoToolOptions { TenantId = "ab5470ec" }), assetClient,
-            A.Fake<IBotServicesClient>(), A.Fake<IAuthenticationService>());
+            A.Fake<IBotServicesClient>(), A.Fake<IAuthenticationService>(), LegacyTenantRepository.Client("legacy"));
 }

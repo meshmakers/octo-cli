@@ -197,11 +197,43 @@ before every read), the same way as `Dump`:
   one warning per deprecated endpoint the command calls (`GET system/v1/jobs` of a job type without an operation handle,
   or a download that fell back to `system/v1/jobs/download`). Only the running command subscribes: every command is
   constructed at startup and shares the singleton bot client.
-- **Still on the job API** (no operation handle yet, AB#10950): `Restore`, `ImportCk`, `ImportRt`, `ExportRtByQuery`,
-  `ExportRtByDeepGraph`, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`.
+- **Still on the job API** (no operation handle yet): `Restore`, `ExportRtByQuery`, `ExportRtByDeepGraph`,
+  `RunFixupScripts`, `ReprotectSecrets`, `RestoreSecretSweepDump`. The imports moved to methods with AB#10950 (next section).
 - Tests: `RepositoryMethodCommandTests` (method path without job API, without `-w`, declared error, fallback without a second
   upload, another tenant, mode mapping, one warning per deprecated endpoint); `TusUploadCommandTests` covers the job API
   path of `ImportArchiveData` (context tenant `parent`).
+
+## ImportCk, ImportRt, ImportFromCatalog and FixAll through the operation handle (AB#10950)
+
+The four import commands run the asynchronous CK methods of `System.Bot/TenantRepository` (System.Bot 3.10) through
+`TenantRepositoryMethodRunner`, always in the tenant of the context (they take no `-tid`):
+
+| Command | Method | Upload |
+|---------|--------|--------|
+| `ImportCk -f <file> [-fbu]` | `ImportCk-1` (`tusFileId`, `fileName`, `forceBreakingUpdate`) | `UploadModelFileWithTusAsync` (tenant tus route of the bot) |
+| `ImportRt -f <file> [-r]` | `ImportRt-1` (`tusFileId`, `importStrategy` InsertOnly/Upsert) | same |
+| `ImportFromCatalog -cn <c> -m <ids> [--force]` | `ImportFromCatalog-1` (`catalogName`, `modelIds` in dependency order, `forceBreakingUpdate`) | none |
+| `FixAll` | `ImportFromCatalog-1`, never forced | none |
+
+- **Without `-w`** the command prints the operation id and ends (`GetOperation -id <id>`); with `-w` it prints the progress
+  and the imported model ids (`CkImportResult.ModelIds`) or the job id (`RtImportResult`).
+- **Same refusal text as REST.** The runner throws `CkMethodRefusedException` (a `ServiceClientException` that keeps the
+  `CkMethodError`) for a declared error. `CkMethodRefusedException.TranslateUpgradeBlockedAsync` turns a
+  `CK_UPGRADE_BLOCKED` with the structured parameters `blockers` / `updateSet` into the `CkUpgradeBlockedException` of the
+  REST 409 (`CkUpgradeBlockedException.FromMethodError`, octo-sdk), so `UpgradeGuardReport.LogBlockers`, the joint command
+  of `ImportFromCatalog` and the final message are the same for both paths. A bot service without the structured
+  parameters (older than AB#10950) reports the one-line `CK_UPGRADE_BLOCKED: ... (details=...)` instead.
+- **Fallback to REST** only when the service does not offer the method (`CkMethodFallback.IsMethodUnavailable`):
+  `POST {tenantId}/v1/models/ImportCk`, `.../ImportRt` or `.../ImportFromCatalogBatch`, as before, followed by the job
+  status poll. `ImportCk` and `ImportRt` have uploaded the file to the bot by then; the REST import uploads it again to the
+  asset repository. The command logs one deprecation warning per endpoint (`JobOctoCommand.ReportDeprecatedEndpoint`, the
+  same per-run set as the bot client's warnings).
+- `CatalogImportMethod` holds the catalog import shared by `ImportFromCatalog` and `FixAll`.
+- Tests: `CkImportMethodCommandTests` (method path without REST and job status, force flag, same blockers and message as
+  the REST refusal, declared error of the operation, REST fallback with one warning, strategy mapping, FixAll never forces).
+  The REST-path tests (`ImportConstructionKitModelTests`, `ImportFromCatalogCommandTests`, `FixAllCommandTests`,
+  `JointImportCommandTests`, `CkUpgradeGuardImportCommandTests`) run against `LegacyTenantRepository`, a tenant whose
+  services answer every method call with `METHOD_HANDLER_NOT_AVAILABLE`.
 
 ## Create with a blueprint
 
