@@ -507,6 +507,7 @@ internal static class Program
         services.AddTransient<ICommand, RevokeAiCredentialsCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.CreateAgentHostCodeCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RevokeAgentHostCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SetAgentHostTranscriptPublishingCommand>();
 
         // Communication - Adapters
         services.AddTransient<ICommand, GetAdaptersCommand>();

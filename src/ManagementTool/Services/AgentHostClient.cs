@@ -7,7 +7,8 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Services;
 
 /// <summary>
 ///     Calls the agent host channel of the AI service (<c>{AiServiceUrl}/{tenant}/v1/agentHosts/...</c>) with the signed-in
-///     user's own token: the owner creates a one-time enrolment code for a workstation, or revokes a host. The rules
+///     user's own token: the owner creates a one-time enrolment code for a workstation, revokes a host, or turns its
+///     transcript publishing on or off. The rules
 ///     (configured owner only, revoked stays revoked) live in the AI service; the CLI applies none of its own.
 /// </summary>
 public interface IAgentHostClient
@@ -24,6 +25,14 @@ public interface IAgentHostClient
     /// <exception cref="ToolException">Refused or failed (502: the client is not disabled yet - run it again).</exception>
     Task<JsonObject> RevokeAsync(string aiServiceUrl, string tenantId, string accessToken, string workstationId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     <c>PUT {workstationId}/transcriptPublishing</c> with <c>{ "enabled": … }</c>; returns the switch as the service
+    ///     answers it (workstationId, enabled). Only the host's owner with a person token; everybody else gets 404.
+    /// </summary>
+    /// <exception cref="ToolException">Refused or failed (502: identity refused the publisher role - run it again).</exception>
+    Task<JsonObject> SetTranscriptPublishingAsync(string aiServiceUrl, string tenantId, string accessToken,
+        string workstationId, bool enabled, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The HTTP implementation of <see cref="IAgentHostClient" />. The token goes only into the Authorization header.</summary>
@@ -54,6 +63,14 @@ internal sealed class AgentHostClient : IAgentHostClient, IDisposable
         PostAsync(Endpoint(aiServiceUrl, tenantId, Uri.EscapeDataString(workstationId) + "/revoke"), accessToken,
             new JsonObject(), "the revocation", cancellationToken);
 
+    /// <inheritdoc />
+    public Task<JsonObject> SetTranscriptPublishingAsync(string aiServiceUrl, string tenantId, string accessToken,
+        string workstationId, bool enabled, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put,
+            Endpoint(aiServiceUrl, tenantId, Uri.EscapeDataString(workstationId) + "/transcriptPublishing"),
+            accessToken, new JsonObject { ["enabled"] = enabled }, "the transcript publishing switch",
+            cancellationToken);
+
     /// <summary><c>{base}/{tenant}/v1/agentHosts/{path}</c>; only an absolute http(s) URL is accepted.</summary>
     internal static Uri Endpoint(string aiServiceUrl, string tenantId, string path)
     {
@@ -66,10 +83,14 @@ internal sealed class AgentHostClient : IAgentHostClient, IDisposable
         return new Uri($"{uri.ToString().TrimEnd('/')}/{Uri.EscapeDataString(tenantId)}/v1/agentHosts/{path}");
     }
 
-    private async Task<JsonObject> PostAsync(Uri endpoint, string accessToken, JsonObject body, string what,
-        CancellationToken cancellationToken)
+    private Task<JsonObject> PostAsync(Uri endpoint, string accessToken, JsonObject body, string what,
+        CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Post, endpoint, accessToken, body, what, cancellationToken);
+
+    private async Task<JsonObject> SendAsync(HttpMethod method, Uri endpoint, string accessToken, JsonObject body,
+        string what, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        using var request = new HttpRequestMessage(method, endpoint)
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
         };
