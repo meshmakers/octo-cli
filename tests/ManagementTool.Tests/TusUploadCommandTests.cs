@@ -79,10 +79,10 @@ public sealed class TusUploadCommandTests : IDisposable
     {
         var (command, bot, botOptions) = NewRestore();
         long partSizeAtUpload = 0;
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Invokes(() => partSizeAtUpload = botOptions.Value.TusPartSizeBytes)
-            .Returns("tus-1");
+            .Returns(new JobResponseDto("job-1"));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-ps", "20"]);
 
         await command.Execute();
@@ -104,7 +104,7 @@ public sealed class TusUploadCommandTests : IDisposable
         Assert.Contains("1 to 90 MiB", exception.Message);
         Assert.Contains("100 MiB", exception.Message);
         Assert.Equal(50 * MiB, botOptions.Value.TusPartSizeBytes);
-        A.CallTo(bot).Where(c => c.Method.Name == nameof(IBotServicesClient.UploadRestoreFileWithTusAsync))
+        A.CallTo(bot).Where(c => c.Method.Name == nameof(IBotServicesClient.RestoreRepositoryWithTusAsync))
             .MustNotHaveHappened();
     }
 
@@ -118,7 +118,8 @@ public sealed class TusUploadCommandTests : IDisposable
 
         await command.Execute();
 
-        A.CallTo(() => bot.StartRestoreFromUploadAsync("acme", "tus-1", "db", A<string?>._, A<bool>._, false))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync("acme", "db", _file, A<string?>._, A<bool>._,
+                A<Action<double>?>._, A<CancellationToken>._, false))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -130,7 +131,8 @@ public sealed class TusUploadCommandTests : IDisposable
 
         await command.Execute();
 
-        A.CallTo(() => bot.StartRestoreFromUploadAsync("acme", "tus-1", "db", A<string?>._, A<bool>._, true))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync("acme", "db", _file, A<string?>._, A<bool>._,
+                A<Action<double>?>._, A<CancellationToken>._, true))
             .MustHaveHappenedOnceExactly();
         Assert.Contains(logger.Entries, e => e.Message.Contains("--override-foreign-ownership"));
     }
@@ -152,8 +154,8 @@ public sealed class TusUploadCommandTests : IDisposable
     public async Task Restore_RefusedPart_ThrowsTheUploadExceptionWithStatusPartAndOffset()
     {
         var (command, bot, _) = NewRestore();
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Throws(new TusUploadException("Upload of part 3 of 70 (offset 104857600) was refused: 413.",
                 HttpStatusCode.RequestEntityTooLarge, 3, 70, 104857600, 52428800));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-w"]);
@@ -185,14 +187,14 @@ public sealed class TusUploadCommandTests : IDisposable
     public async Task Restore_PassesTheProgressOfTheUploadToTheLog()
     {
         var (command, bot, _, logger) = NewRestoreWithLogger();
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
-            .Invokes((string _, string _, string _, string? _, Action<double>? progress, CancellationToken _) =>
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
+            .Invokes((string _, string _, string _, string? _, bool _, Action<double>? progress, CancellationToken _, bool _) =>
             {
                 progress?.Invoke(0.5);
                 progress?.Invoke(1);
             })
-            .Returns("tus-1");
+            .Returns(new JobResponseDto("job-1"));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file]);
 
         await command.Execute();
@@ -258,8 +260,8 @@ public sealed class TusUploadCommandTests : IDisposable
         var bot = FakeBot();
         var options = Options.Create(new BotServiceClientOptions());
         var logger = new RecordingLogger<RestoreTenant>();
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "parent" }), bot,
-            A.Fake<IAuthenticationService>(), options, A.Fake<ITenantClient>());
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
+            A.Fake<IAuthenticationService>(), options);
         return (command, bot, options, logger);
     }
 
@@ -267,19 +269,18 @@ public sealed class TusUploadCommandTests : IDisposable
     {
         var bot = FakeBot();
         var options = Options.Create(new BotServiceClientOptions());
+        // The context tenant is the parent: the import of acme uses the job API (AB#10948).
         var command = new ImportArchiveData(new RecordingLogger<ImportArchiveData>(),
-            Options.Create(new OctoToolOptions { TenantId = "parent" }), bot, A.Fake<IAuthenticationService>(), options, A.Fake<ITenantClient>());
+            Options.Create(new OctoToolOptions { TenantId = "parent" }), bot, A.Fake<IAuthenticationService>(), options,
+            A.Fake<ITenantClient>());
         return (command, bot, options);
     }
 
     private static IBotServicesClient FakeBot()
     {
         var bot = A.Fake<IBotServicesClient>();
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
-            .Returns("tus-1");
-        A.CallTo(() => bot.StartRestoreFromUploadAsync(A<string>._, A<string>._, A<string>._, A<string?>._, A<bool>._,
-                A<bool>._))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Returns(new JobResponseDto("job-1"));
         A.CallTo(() => bot.UploadArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
                 A<Action<double>?>._, A<CancellationToken>._))

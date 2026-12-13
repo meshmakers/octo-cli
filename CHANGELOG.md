@@ -128,18 +128,17 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ### Changed
 
-- AB#10948 (Feature AB#5706): `Restore`, `ExportArchiveData` and `ImportArchiveData` run, for the tenant of the context,
-  through the asynchronous CK methods `System.Bot/TenantRepository.Restore-1`, `ExportArchiveData-1` and
-  `ImportArchiveData-1` and no longer poll the deprecated bot job API `system/v1/jobs`: the command prints the operation
-  id and, while it waits, the progress; without `-w` `Restore` and `ImportArchiveData` end after the start (read the
-  operation with `GetOperation -id <id>`). The file is uploaded once; the job API is used, from the same upload, when the
-  service lacks the method, for another tenant (`-tid <child>`) and with `Restore --override-foreign-ownership`. Downloads
-  (`Dump`, `DownloadDump`, `ExportArchiveData`, `ExportRtByQuery`, `ExportRtByDeepGraph`) use the tenant route
-  `{tenantId}/v1/jobs/download` (octo-sdk). A command that still calls the deprecated job API (job types without an
-  operation handle: `ImportCk`, `ImportRt`, the runtime-model exports, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`,
-  `ReprotectSecrets`, `RestoreSecretSweepDump`; AB#10950) logs one deprecation warning per endpoint. **Requires octo-sdk
-  with AB#10948.** Known limitation until AB#10950: `Restore -w` through the method reports counts of failed archives,
-  secrets to re-enter and whether ClearCache is needed, not the archive ids, not-checked rollups or warning texts.
+- AB#10948 (Feature AB#5706): `ExportArchiveData` and `ImportArchiveData` run, for the tenant of the context, through the
+  asynchronous CK methods `System.Bot/TenantRepository.ExportArchiveData-1` and `ImportArchiveData-1` and no longer poll
+  the deprecated bot job API `system/v1/jobs`: the command prints the operation id and, while it waits, the progress;
+  without `-w` `ImportArchiveData` ends after the start (read the operation with `GetOperation -id <id>`). The file is
+  uploaded once; the job API is used, from the same upload, when the service lacks the method and for another tenant
+  (`-tid <child>`). Downloads (`Dump`, `DownloadDump`, `ExportArchiveData`, `ExportRtByQuery`, `ExportRtByDeepGraph`) use
+  the tenant route `{tenantId}/v1/jobs/download` (octo-sdk). A command that still calls the deprecated job API logs one
+  deprecation warning per endpoint: `Restore` (stays on the job API until Restore-1 reports failed archives, not-checked
+  rollups and warnings, AB#10950) and the job types without an operation handle (`ImportCk`, `ImportRt`, the runtime-model
+  exports, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`; AB#10950).
+  **Requires octo-sdk with AB#10948.**
 
 - **AB#10849 (Feature AB#10091) — `SetKnowledgePageStatus` calls the knowledge curator channel of the AI service.**
   Since System.Ai 4.23.0 a person no longer writes a knowledge page through GraphQL. The command now calls

@@ -10,7 +10,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands;
 
 /// <summary>
 ///     AB#10948: runs a job of the bot service through an asynchronous CK method of <c>System.Bot/TenantRepository</c>
-///     (<c>Restore-1</c>, <c>ExportArchiveData-1</c>, <c>ImportArchiveData-1</c>; <c>Dump-1</c> since AB#8446) instead of
+///     (<c>ExportArchiveData-1</c>, <c>ImportArchiveData-1</c>; <c>Dump-1</c> since AB#8446 with its own client) instead of
 ///     the deprecated job API <c>system/v1/jobs</c>: the call returns an operation handle, the wait reads
 ///     <c>runtime.operations</c> through the tenant client. The command falls back to the job API only when the method is
 ///     not available (<see cref="CkMethodFallback.IsMethodUnavailable" />) or the tenant is not the tenant of the

@@ -6,7 +6,6 @@ using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
-using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -252,17 +251,13 @@ public sealed class RestoreOutcomeTests : IDisposable
     private (RestoreTenant Command, RecordingLogger<RestoreTenant> Logger) NewRestore(JobDto finishedJob)
     {
         var bot = A.Fake<IBotServicesClient>();
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
-            .Returns("tus-1");
-        A.CallTo(() => bot.StartRestoreFromUploadAsync(A<string>._, A<string>._, A<string>._, A<string?>._, A<bool>._,
-                A<bool>._))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Returns(new JobResponseDto("job-1"));
         A.CallTo(() => bot.GetImportJobStatus("job-1")).Returns(finishedJob);
         var logger = new RecordingLogger<RestoreTenant>();
-        // The context tenant is the parent: the restore of acme uses the job API, whose outcome these tests check.
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "parent" }), bot,
-            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()), A.Fake<ITenantClient>());
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
+            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-w"]);
         return (command, logger);
     }

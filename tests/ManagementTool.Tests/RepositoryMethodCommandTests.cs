@@ -2,7 +2,6 @@ using System.Text.Json;
 using FakeItEasy;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool;
-using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.TimeSeries;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Sdk.ServiceClient;
@@ -15,11 +14,11 @@ using Microsoft.Extensions.Options;
 namespace ManagementTool.Tests;
 
 /// <summary>
-///     AB#10948: <c>Restore</c>, <c>ExportArchiveData</c> and <c>ImportArchiveData</c> run through the asynchronous CK methods
-///     <c>System.Bot/TenantRepository.Restore-1</c>, <c>ExportArchiveData-1</c> and <c>ImportArchiveData-1</c> in the tenant of
-///     the context and never read the deprecated job status <c>system/v1/jobs</c> then; they fall back to the job API when
-///     the service lacks the method (without uploading again), for another tenant and (restore) with
-///     <c>--override-foreign-ownership</c>. A job command that still reads the job status logs one deprecation warning.
+///     AB#10948: <c>ExportArchiveData</c> and <c>ImportArchiveData</c> run through the asynchronous CK methods
+///     <c>System.Bot/TenantRepository.ExportArchiveData-1</c> and <c>ImportArchiveData-1</c> in the tenant of the context and
+///     never read the deprecated job status <c>system/v1/jobs</c> then; they fall back to the job API when the service lacks
+///     the method (without uploading again) and for another tenant. <c>Restore</c> stays on the job API until Restore-1
+///     reports what the job does (AB#10950). A job command that still reads the job status logs one deprecation warning.
 ///     The commands run with the real SDK <see cref="TenantClient" /> against a local listener; the answers have the shape
 ///     of the recorded dump answers (<see cref="DumpMethodCommandTests" />).
 /// </summary>
@@ -38,12 +37,8 @@ public sealed class RepositoryMethodCommandTests : IDisposable
     {
         File.WriteAllText(_file, "backup");
         A.CallTo(() => _bot.ServiceUri).Returns(new Uri("https://bots.example/system/v1"));
-        A.CallTo(() => _bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-            A<Action<double>?>._, A<CancellationToken>._)).Returns(TusFileId);
         A.CallTo(() => _bot.UploadArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
             A<Action<double>?>._, A<CancellationToken>._)).Returns(TusFileId);
-        A.CallTo(() => _bot.StartRestoreFromUploadAsync(A<string>._, A<string>._, A<string>._, A<string?>._, A<bool>._,
-            A<bool>._)).Returns(new JobResponseDto("legacy-job"));
         A.CallTo(() => _bot.StartImportArchiveDataFromUploadAsync(A<string>._, A<string>._, A<string>._,
             A<ArchiveImportMode>._)).Returns(new JobResponseDto("legacy-job"));
         A.CallTo(() => _bot.StartExportArchiveDataAsync(A<string>._, A<string>._, A<DateTime?>._, A<DateTime?>._))
@@ -55,142 +50,6 @@ public sealed class RepositoryMethodCommandTests : IDisposable
     {
         _service.Dispose();
         File.Delete(_file);
-    }
-
-    // ── Restore ─────────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Restore_InTheContextTenant_WithWait_RunsTheMethod_AndNeverReadsTheJobStatus()
-    {
-        _service.RespondInOrder(Accepted("restore"), Running("Restore-1"),
-            Succeeded("Restore-1", """{"jobId":"6b00000000000000000000aa","archiveCount":2,"failedArchiveCount":0,"secretsToReEnterCount":0,"clearCacheRequired":false}"""));
-        var logger = new RecordingLogger<RestoreTenant>();
-
-        await Restore(logger, "-tid", "Customer", "-db", "customer_db", "-f", _file, "-rad", "-w").Execute();
-
-        A.CallTo(() => _bot.UploadRestoreFileWithTusAsync("customer", "customer_db", _file, null, A<Action<double>?>._,
-            A<CancellationToken>._)).MustHaveHappenedOnceExactly();
-        AssertNoJobApi();
-        Assert.Equal(3, _service.Bodies.Count);
-        Assert.Contains("restore(input: $input", Query(_service.Bodies[0]), StringComparison.Ordinal);
-        var variables = Variables(_service.Bodies[0]);
-        Assert.Contains($"\"tusFileId\":\"{TusFileId}\"", variables, StringComparison.Ordinal);
-        Assert.Contains("\"databaseName\":\"customer_db\"", variables, StringComparison.Ordinal);
-        Assert.Contains("\"restoreArchiveData\":true", variables, StringComparison.Ordinal);
-        Assert.All(_service.Paths, p => Assert.Equal("/tenants/customer/GraphQL", p));
-        var messages = logger.Entries.Select(e => e.Message).ToList();
-        Assert.Contains($"Restore operation '{OperationId}' accepted (System.Bot/TenantRepository.Restore-1)", messages);
-        Assert.Contains(messages, m => m.Contains("2 archive(s), 0 failed", StringComparison.Ordinal));
-        Assert.Contains("Tenant 'customer' (database 'customer_db') restored", messages);
-        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
-    }
-
-    [Fact]
-    public async Task Restore_InTheContextTenant_WithoutWait_StartsTheMethod_AndReadsNothing()
-    {
-        _service.RespondInOrder(Accepted("restore"));
-        var logger = new RecordingLogger<RestoreTenant>();
-
-        await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file).Execute();
-
-        Assert.Single(_service.Bodies);
-        AssertNoJobApi();
-        Assert.Contains(logger.Entries, e => e.Message.Contains($"runs as operation '{OperationId}'", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Restore_ThroughTheMethod_FailedArchives_EndsWithAnError()
-    {
-        _service.RespondInOrder(Accepted("restore"),
-            Succeeded("Restore-1", """{"jobId":"6b00000000000000000000aa","archiveCount":3,"failedArchiveCount":1,"secretsToReEnterCount":0}"""));
-
-        var e = await Assert.ThrowsAsync<ToolException>(() =>
-            Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
-                .Execute());
-
-        Assert.Equal(
-            "Tenant 'customer' (database 'customer_db') restored with 1 failed archive(s) of 3. The tenant is not fully restored.",
-            e.Message);
-    }
-
-    [Fact]
-    public async Task Restore_ThroughTheMethod_ClearCacheAndSecrets_AreWarningsThatSayWhatToDo()
-    {
-        _service.RespondInOrder(Accepted("restore"),
-            Succeeded("Restore-1", """{"jobId":"6b00000000000000000000aa","archiveCount":0,"failedArchiveCount":0,"secretsToReEnterCount":2,"clearCacheRequired":true}"""));
-        var logger = new RecordingLogger<RestoreTenant>();
-
-        await Restore(logger, "-tid", "customer", "-db", "customer_db", "-f", _file, "-w").Execute();
-
-        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
-        Assert.Contains(warnings, w => w.EndsWith("run ClearCache for the tenant", StringComparison.Ordinal));
-        Assert.Contains(warnings, w => w.StartsWith("2 secret(s)", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Restore_DeclaredErrorOfTheOperation_IsReportedWithItsCode()
-    {
-        _service.RespondInOrder(Accepted("restore"), Failed("Restore-1", "RESTORE_FAILED", ("jobId", JobId)));
-
-        var e = await Assert.ThrowsAsync<ServiceClientException>(() =>
-            Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
-                .Execute());
-
-        Assert.StartsWith("RESTORE_FAILED: The restore job failed", e.Message, StringComparison.Ordinal);
-        Assert.EndsWith($"(jobId={JobId})", e.Message, StringComparison.Ordinal);
-        AssertNoJobApi();
-    }
-
-    [Fact]
-    public async Task Restore_MethodNotAvailable_FallsBackToTheJobApi_WithoutUploadingAgain()
-    {
-        _service.RespondInOrder(MethodError("restore", "METHOD_HANDLER_NOT_AVAILABLE"));
-
-        await Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
-            .Execute();
-
-        A.CallTo(() => _bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-            A<Action<double>?>._, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
-        A.CallTo(() => _bot.StartRestoreFromUploadAsync("customer", TusFileId, "customer_db", null, false, false))
-            .MustHaveHappenedOnceExactly();
-        A.CallTo(() => _bot.GetImportJobStatus("legacy-job")).MustHaveHappened();
-    }
-
-    [Fact]
-    public async Task Restore_Forbidden_IsThrown_WithoutFallback()
-    {
-        _service.RespondInOrder(MethodError("restore", "METHOD_FORBIDDEN"));
-
-        var e = await Assert.ThrowsAsync<CkMethodCallException>(() =>
-            Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-w")
-                .Execute());
-
-        Assert.Equal("METHOD_FORBIDDEN", e.Code);
-        AssertNoJobApi();
-    }
-
-    [Fact]
-    public async Task Restore_OverrideForeignOwnership_UsesTheJobApi_WithoutAMethodCall()
-    {
-        await Restore(new RecordingLogger<RestoreTenant>(), "-tid", "customer", "-db", "customer_db", "-f", _file, "-ofo")
-            .Execute();
-
-        Assert.Empty(_service.Bodies);
-        A.CallTo(() => _bot.StartRestoreFromUploadAsync("customer", TusFileId, "customer_db", null, false, true))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    [Fact]
-    public async Task Restore_AnotherTenant_UsesTheJobApi_WithoutAMethodCall()
-    {
-        var logger = new RecordingLogger<RestoreTenant>();
-
-        await Restore(logger, "-tid", "child", "-db", "child_db", "-f", _file).Execute();
-
-        Assert.Empty(_service.Bodies);
-        A.CallTo(() => _bot.StartRestoreFromUploadAsync("child", TusFileId, "child_db", null, false, false))
-            .MustHaveHappenedOnceExactly();
-        Assert.Contains(logger.Entries, e => e.Message.Contains("is not the tenant of the context", StringComparison.Ordinal));
     }
 
     // ── ExportArchiveData ───────────────────────────────────────────────────
@@ -291,8 +150,8 @@ public sealed class RepositoryMethodCommandTests : IDisposable
     [Fact]
     public async Task JobCommand_LogsOneWarningPerDeprecatedEndpoint()
     {
-        var logger = new RecordingLogger<RestoreTenant>();
-        var command = Restore(logger, "-tid", "child", "-db", "child_db", "-f", _file, "-w");
+        var logger = new RecordingLogger<ExportArchiveData>();
+        var command = Export(logger, "-tid", "child", "-aid", "a1", "-o", "export.zip");
         await command.PreValidate();
         var status = new BotDeprecatedEndpointEventArgs("GET system/v1/jobs", "polling");
         var download = new BotDeprecatedEndpointEventArgs("GET system/v1/jobs/download", "fallback");
@@ -308,24 +167,6 @@ public sealed class RepositoryMethodCommandTests : IDisposable
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
-
-    private void AssertNoJobApi()
-    {
-        A.CallTo(() => _bot.StartRestoreFromUploadAsync(A<string>._, A<string>._, A<string>._, A<string?>._, A<bool>._,
-            A<bool>._)).MustNotHaveHappened();
-        A.CallTo(() => _bot.GetImportJobStatus(A<string>._)).MustNotHaveHappened();
-    }
-
-    private RestoreTenant Restore(RecordingLogger<RestoreTenant> logger, params string[] args)
-    {
-        var command = new RestoreTenant(logger, Options(), _bot, _auth,
-            Microsoft.Extensions.Options.Options.Create(new BotServiceClientOptions()), TenantClient())
-        {
-            TimeProvider = new ImmediateTimeProvider()
-        };
-        command.CommandArgumentValue.ParseLayer(args);
-        return command;
-    }
 
     private ExportArchiveData Export(RecordingLogger<ExportArchiveData> logger, params string[] args)
     {

@@ -6,7 +6,6 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
-using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Options;
 
@@ -88,18 +87,14 @@ public sealed class RestoreOutcomeContractTests : IDisposable
         var real = new BotServicesClient(new BotServiceClientOptions { EndpointUri = server.BaseUrl },
             A.Fake<IBotServiceClientAccessToken>());
         var bot = A.Fake<IBotServicesClient>();
-        A.CallTo(() => bot.UploadRestoreFileWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
-                A<Action<double>?>._, A<CancellationToken>._))
-            .Returns("tus-1");
-        A.CallTo(() => bot.StartRestoreFromUploadAsync(A<string>._, A<string>._, A<string>._, A<string?>._, A<bool>._,
-                A<bool>._))
+        A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
+                A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Returns(new JobResponseDto("job-1"));
         A.CallTo(() => bot.GetImportJobStatus(A<string>._)).ReturnsLazily((string id) => real.GetImportJobStatus(id));
 
         var logger = new RecordingLogger<RestoreTenant>();
-        // The context tenant is the parent: the restore of acme uses the job API, whose outcome these tests check.
-        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "parent" }), bot,
-            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()), A.Fake<ITenantClient>());
+        var command = new RestoreTenant(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), bot,
+            A.Fake<IAuthenticationService>(), Options.Create(new BotServiceClientOptions()));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-db", "db", "-f", _file, "-w"]);
         await Task.CompletedTask;
         return (command, logger);
