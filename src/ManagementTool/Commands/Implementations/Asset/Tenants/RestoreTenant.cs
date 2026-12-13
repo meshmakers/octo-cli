@@ -1,13 +1,23 @@
+using GraphQlDtos.DataTransferObjects.System.Bot.v3;
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 
+/// <summary>
+///     Restores a tenant from a dump file. AB#10948: the file is uploaded to the tenant's tus endpoint; in the tenant of
+///     the context the restore then runs through the asynchronous CK method <c>System.Bot/TenantRepository.Restore-1</c>
+///     (operation handle, progress from <c>runtime.operations</c>). It falls back to the job API (as before) when the
+///     service lacks the method, for another tenant and with <c>--override-foreign-ownership</c> (the method has no such
+///     parameter); the upload is not repeated.
+/// </summary>
 internal class RestoreTenant : JobWithWaitOctoCommand
 {
     private readonly IArgument _databaseArg;
@@ -18,10 +28,11 @@ internal class RestoreTenant : JobWithWaitOctoCommand
     private readonly IArgument _partSizeArg;
     private readonly IArgument _overrideForeignOwnershipArg;
     private readonly IOptions<BotServiceClientOptions> _botOptions;
+    private readonly ITenantClient _tenantClient;
 
     public RestoreTenant(ILogger<RestoreTenant> logger, IOptions<OctoToolOptions> options,
         IBotServicesClient botServicesClient, IAuthenticationService authenticationService,
-        IOptions<BotServiceClientOptions> botOptions)
+        IOptions<BotServiceClientOptions> botOptions, ITenantClient tenantClient)
         : base(logger, Constants.BotServicesGroup, "Restore", "Restore a tenant from a dump file",
             options, botServicesClient,
             authenticationService)
@@ -42,7 +53,11 @@ internal class RestoreTenant : JobWithWaitOctoCommand
             ["Deliberately overwrite a tenant database that records another OctoMesh instance on the same MongoDB server as its owner while no instance registers it any more (refused without this flag). The service logs the override. A database another instance still registers, and another instance's system database, are refused even with this flag."],
             false, 0);
         _botOptions = botOptions;
+        _tenantClient = tenantClient;
     }
+
+    /// <summary>The time provider of the wait for the restore operation (tests).</summary>
+    internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
     public override CommandDocumentation? GetDocumentation() =>
         new(
@@ -85,6 +100,12 @@ internal class RestoreTenant : JobWithWaitOctoCommand
                 "\"Database name '...' is not available.\"; the owner is in the server log only (AB#8672). " +
                 "Detach the tenant in the owning instance first or choose another database name; --override-foreign-ownership overwrites a database whose recorded owner no longer registers it and is logged by the service. " +
                 "A database another instance still registers, and another instance's system database, are never overwritten.",
+                "For the tenant of the context the restore runs as the asynchronous CK method System.Bot/TenantRepository.Restore-1: " +
+                "the command prints the operation id; with --wait it prints the progress and the result (archives, failed archives, " +
+                "secrets to re-enter, whether ClearCache is needed). Without --wait read the operation later with GetOperation -id <id>.",
+                "The command uses the job API instead (as in earlier versions) when the asset repository or the bot service does not " +
+                "offer the restore method yet, for a tenant other than the tenant of the context and with --override-foreign-ownership; " +
+                "the job status read it then makes is deprecated and the command logs a warning.",
             ]
         );
 
@@ -129,12 +150,19 @@ internal class RestoreTenant : JobWithWaitOctoCommand
         }
 
         var progress = new UploadProgressLogger(Logger, new FileInfo(filePath).Length);
-        var response = await ServiceClient.RestoreRepositoryWithTusAsync(tenantId, databaseName, filePath, oldDatabaseName,
-            restoreArchiveData: restoreArchiveData,
-            progressCallback: progress.Report,
-            cancellationToken: CancellationToken.None,
-            overrideForeignOwnership: overrideForeignOwnership);
-        Logger.LogInformation("Upload complete. Restore job with id \'{Id}\' has been started", response.JobId);
+        var tusFileId = await ServiceClient.UploadRestoreFileWithTusAsync(tenantId, databaseName, filePath,
+            oldDatabaseName, progress.Report, CancellationToken.None);
+        Logger.LogInformation("Upload complete (upload id \'{TusFileId}\')", tusFileId);
+
+        if (!overrideForeignOwnership &&
+            await TryRestoreThroughMethodAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData))
+        {
+            return;
+        }
+
+        var response = await ServiceClient.StartRestoreFromUploadAsync(tenantId, tusFileId, databaseName,
+            oldDatabaseName, restoreArchiveData, overrideForeignOwnership);
+        Logger.LogInformation("Restore job with id \'{Id}\' has been started", response.JobId);
         await WaitForJob(response.JobId);
 
         // The job succeeded, but archives may have failed or rollups may be unchecked: that is not a plain "restored"
@@ -148,5 +176,51 @@ internal class RestoreTenant : JobWithWaitOctoCommand
         Logger.LogInformation(
             "Tenant \'{TenantId}\' (database \'{DatabaseName}\') at \'{ServiceClientServiceUri}\' restored", tenantId,
             databaseName, ServiceClient.ServiceUri);
+    }
+
+    internal static string? DescribeDeclaredError(string code) => code switch
+    {
+        RtTenantRepositoryMethodClient.RestoreErrors.UploadNotFound =>
+            "No complete, non-empty upload with this id exists for the tenant.",
+        RtTenantRepositoryMethodClient.RestoreErrors.RestoreFailed =>
+            "The restore job failed; GetOperation shows the job id, the bot service log its error.",
+        RtTenantRepositoryMethodClient.RestoreErrors.RestoreInterrupted =>
+            "The restore job was interrupted (the bot service stopped while it ran) and is not started again; the tenant database may be partly restored.",
+        _ => null
+    };
+
+    /// <summary>
+    ///     Runs the restore through the CK method. Returns <c>false</c> when the job API has to be used (another tenant,
+    ///     or the method is not available); throws when the restore failed or did not restore every archive.
+    /// </summary>
+    private async Task<bool> TryRestoreThroughMethodAsync(string tenantId, string databaseName, string tusFileId,
+        string? oldDatabaseName, bool restoreArchiveData)
+    {
+        var runner = new TenantRepositoryMethodRunner(Logger, _tenantClient, AuthenticationService, TimeProvider);
+        if (!runner.CanRunFor(tenantId, Options.Value.TenantId, "restore"))
+        {
+            return false;
+        }
+
+        var handle = await runner.TryStartAsync(RtTenantRepositoryMethodClient.RestoreMethodId, "restore",
+            client => client.RestoreAsync(tusFileId, databaseName, oldDatabaseName,
+                restoreArchiveData ? true : null),
+            DescribeDeclaredError);
+        if (handle == null)
+        {
+            return false;
+        }
+
+        if (!CommandArgumentValue.IsArgumentUsed(_waitForJobArg))
+        {
+            Logger.LogInformation(
+                "Restore of tenant \'{TenantId}\' runs as operation \'{OperationId}\'; read it with GetOperation and this id",
+                tenantId, handle.OperationId);
+            return true;
+        }
+
+        var result = await runner.WaitAsync(handle, "restore", DescribeDeclaredError);
+        RestoreOutcome.ThrowIfNotFullyRestored(Logger, tenantId, databaseName, result);
+        return true;
     }
 }

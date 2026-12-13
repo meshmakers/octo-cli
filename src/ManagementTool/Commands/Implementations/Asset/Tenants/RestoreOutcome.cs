@@ -1,3 +1,4 @@
+using GraphQlDtos.DataTransferObjects.System.Bot.v3;
 using Meshmakers.Octo.Communication.Contracts.DataTransferObjects;
 using Microsoft.Extensions.Logging;
 
@@ -75,6 +76,48 @@ internal static class RestoreOutcome
         }
 
         throw new ToolException(message + ". The tenant is not fully restored.");
+    }
+
+    /// <summary>
+    ///     AB#10948: the end of a restore that ran through <c>System.Bot/TenantRepository.Restore-1</c>. The method result
+    ///     carries counts only: failed archives end the command with an error, a needed ClearCache and secrets to re-enter
+    ///     are warnings that say what to do. Without failed archives the plain "restored" line follows.
+    /// </summary>
+    /// <remarks>
+    ///     The result of Restore-1 (System.Bot 3.8) names neither the failed archives nor the rollups that could not be
+    ///     checked; the job API reports those. Recorded as a gap for the operation handles of the bot jobs (AB#10950).
+    /// </remarks>
+    public static void ThrowIfNotFullyRestored(ILogger logger, string tenantId, string databaseName,
+        RtRepositoryRestoreResultRecordDto? result)
+    {
+        var archives = result?.ArchiveCount ?? 0;
+        var failed = result?.FailedArchiveCount ?? 0;
+        var secrets = result?.SecretsToReEnterCount ?? 0;
+        logger.LogInformation(
+            "Restore result of tenant '{TenantId}': job '{JobId}', {ArchiveCount} archive(s), {FailedArchiveCount} failed, {SecretsToReEnterCount} secret(s) to re-enter",
+            tenantId, result?.JobId, archives, failed, secrets);
+
+        if (result?.ClearCacheRequired == true)
+        {
+            logger.LogWarning(
+                "The services may not have set the restored tenant '{TenantId}' up: run ClearCache for the tenant",
+                tenantId);
+        }
+
+        if (secrets > 0)
+        {
+            logger.LogWarning(
+                "{SecretsToReEnterCount} secret(s) of tenant '{TenantId}' could not be read after the restore and must be entered again; SecretStatus names them",
+                secrets, tenantId);
+        }
+
+        if (failed > 0)
+        {
+            throw new ToolException(
+                $"Tenant '{tenantId}' (database '{databaseName}') restored with {failed} failed archive(s) of {archives}. The tenant is not fully restored.");
+        }
+
+        logger.LogInformation("Tenant '{TenantId}' (database '{DatabaseName}') restored", tenantId, databaseName);
     }
 
     private static bool IsReconcileFailed(JobNotCheckedRollupDto rollup) =>
