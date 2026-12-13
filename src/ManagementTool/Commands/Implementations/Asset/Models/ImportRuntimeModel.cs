@@ -72,6 +72,11 @@ internal class ImportRuntimeModel : JobWithWaitOctoCommand
             ],
             Notes:
             [
+                "For the tenant of the context the file is uploaded to the tus route of the bot service and imported by the asynchronous CK method "
+                + "System.Bot/TenantRepository.ImportRt-1: without -w the command prints the operation id, with -w the progress. "
+                + "The method always requires the role DataModelManagement or TenantManagement and a user token: a client-credentials token "
+                + "is refused with CALLER_IDENTITY_REQUIRED.",
+                "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called.",
                 "### Replaced create\n\n" +
                 "An import cannot create an entity of a type whose static CK method declares replacesGenericCreate " +
                 "(or of a type derived from it): only the method may create it, exactly as the generic create of the " +

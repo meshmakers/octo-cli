@@ -53,6 +53,12 @@ internal class FixAllCommand : JobWithWaitOctoCommand
                     new CodeSampleArgument(_yesArg),
                 ],
                     description: "Non-interactive (for CI/CD)"),
+            ],
+            Notes:
+            [
+                "For the tenant of the context the models are imported by the asynchronous CK method System.Bot/TenantRepository.ImportFromCatalog-1 "
+                + "and the command reads the progress through the operation handle.",
+                "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called."
             ]
         );
 

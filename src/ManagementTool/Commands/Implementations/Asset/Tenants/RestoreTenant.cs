@@ -87,6 +87,11 @@ internal class RestoreTenant : JobWithWaitOctoCommand
                 "The backup is uploaded in parts of 50 MiB (change with --part-size-mib), so a backup of several GB passes the body limit of the ingress; an interrupted upload resumes from the server's offset.",
                 "When the upload is refused, the command reports the HTTP status, the part number and the offset of the failed part, and no restore job is started.",
                 "The target tenant's archive schemas must match those in the backup; mismatched archives are skipped and reported.",
+                "For the tenant of the context the restore runs as the asynchronous CK method System.Bot/TenantRepository.Restore-1: without -w the "
+                + "command prints the operation id, with -w it reports failed archives, rollups that could not be checked and warnings as through "
+                + "the job API, with the same exit codes. While the tenant's database is replaced, the answer \"Tenant '<id>' does not exist.\" "
+                + "(HTTP 404) is read through for at most 10 minutes; the final state comes only from the operation. The job API is used from "
+                + "the same upload when the bot service does not offer the method yet, and for another tenant (-tid).",
                 "With --wait the command prints each warning of the finished job, each naming what is still to do (for example " +
                 "\"run ClearCache for the tenant\" when the services were not told about the restored tenant). A restore with such " +
                 "warnings only exits with 0; failed archives or rollups that could not be checked exit non-zero.",

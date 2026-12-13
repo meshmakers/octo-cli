@@ -88,7 +88,12 @@ internal class ImportConstructionKitModel : JobWithWaitOctoCommand
             ],
             Notes:
             [
-                $"{ServiceManagedModelHelp.ServiceManagedImportRefusal}"
+                $"{ServiceManagedModelHelp.ServiceManagedImportRefusal}",
+                "For the tenant of the context the file is uploaded to the tus route of the bot service and imported by the asynchronous CK method "
+                + "System.Bot/TenantRepository.ImportCk-1: without -w the command prints the operation id, with -w the progress and the imported model ids. "
+                + "A refusal of the tenant upgrade guard prints the same blocker list as the REST import; a source draft that does not compile "
+                + "(CK_MODEL_COMPILE_FAILED) prints one line per finding.",
+                "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called."
             ]
         );
 

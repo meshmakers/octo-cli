@@ -78,7 +78,11 @@ internal class ImportFromCatalogCommand : JobWithWaitOctoCommand
             ],
             Notes:
             [
-                $"{ServiceManagedModelHelp.ServiceManagedCatalogSkip}"
+                $"{ServiceManagedModelHelp.ServiceManagedCatalogSkip}",
+                "For the tenant of the context the models are imported by the asynchronous CK method System.Bot/TenantRepository.ImportFromCatalog-1: "
+                + "without -w the command prints the operation id, with -w the progress and the imported model ids. A refusal of the tenant "
+                + "upgrade guard prints the same blocker list as the REST import.",
+                "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called."
             ]
         );
 
