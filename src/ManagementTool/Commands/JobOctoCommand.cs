@@ -26,12 +26,39 @@ internal abstract class JobOctoCommand(
     /// <summary>The job as last read by <see cref="WaitForJob" /> when it succeeded; <c>null</c> before or without a wait.</summary>
     protected JobDto? LastCompletedJob { get; private set; }
 
+    private readonly HashSet<string> _reportedDeprecatedEndpoints = new(StringComparer.Ordinal);
+    private bool _deprecationSubscribed;
+
     public override async Task PreValidate()
     {
         Logger.LogInformation("Service URI: {ServiceClientServiceUri}", ServiceClient.ServiceUri);
         Logger.LogInformation("Default Tenant: {TenantId}", Options.Value.TenantId);
 
+        SubscribeToDeprecationWarnings();
         await AuthenticationService.EnsureAuthenticated(ServiceClient.AccessToken);
+    }
+
+    /// <summary>
+    ///     AB#10948: logs one warning per deprecated bot endpoint the command calls (the job status
+    ///     <c>GET system/v1/jobs</c> of a job type without an operation handle, or a download that fell back to
+    ///     <c>system/v1/jobs/download</c>). Subscribed in <see cref="PreValidate" />, i.e. only by the command that runs:
+    ///     every command is constructed at startup and shares the singleton bot client.
+    /// </summary>
+    internal void SubscribeToDeprecationWarnings()
+    {
+        if (_deprecationSubscribed)
+        {
+            return;
+        }
+
+        _deprecationSubscribed = true;
+        ServiceClient.DeprecatedEndpointUsed += (_, e) =>
+        {
+            if (_reportedDeprecatedEndpoints.Add(e.Endpoint))
+            {
+                Logger.LogWarning("{Deprecation}", e.ToString());
+            }
+        };
     }
 
     protected async Task DownloadJobResultAsync(string tenantId, string id, string filePath)

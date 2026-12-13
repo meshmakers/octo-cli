@@ -141,7 +141,8 @@ SDK's `CkOperationsClient` (`octo-sdk/docs/method-clients.md`, "Asynchronous met
   `JobOctoCommand.DownloadWithCurrentTokenAsync`. The wait honours `retryAfterSeconds` (1-30 s), no `Thread.Sleep`.
 - **Download with a current token** (`JobOctoCommand.DownloadWithCurrentTokenAsync`, used by `Dump`, `DownloadDump`,
   `ExportArchiveData` and the runtime model exports): the wait refreshes only the tenant client's token, while the
-  download (`IBotServicesClient.DownloadDumpToFileAsync`) sends the bot client's token. So the bot client's current token
+  download (`IBotServicesClient.DownloadDumpToFileAsync`, tenant route `{tenantId}/v1/jobs/download` since AB#10948) sends
+  the bot client's token. So the bot client's current token
   is applied right before the download request (`EnsureAuthenticated` refreshes it only when it is about to expire); a
   `401 Unauthorized` applies the current token once more and retries the download once (a warning says so); a second 401
   or any other status is thrown. A token the server revoked before it expired is not refreshed, so the retry fails again. Without this a dump longer than the token lifetime
@@ -171,6 +172,36 @@ SDK's `CkOperationsClient` (`octo-sdk/docs/method-clients.md`, "Asynchronous met
 - Tests: `DumpMethodCommandTests` (also the token refresh before the download, the 401 retry and `DownloadDump`; real SDK `TenantClient` against a local listener with answers recorded on a shared test environment;
   every sent document validated against `Fixtures/asset-repo-schema.test-2-system-bot-3.7.json.gz` with
   `AssetRepositoryGraphQlSchema.ValidateAgainstSystemBotAsync`).
+
+## ExportArchiveData and ImportArchiveData through the operation handle (AB#10948)
+
+The bot job API `system/v1/jobs` is deprecated (REST wave `BotJobs1`). `ExportArchiveData` and `ImportArchiveData` run, for
+the tenant of the context, the asynchronous CK methods `System.Bot/TenantRepository.ExportArchiveData-1` and
+`ImportArchiveData-1` (System.Bot 3.8, the generated `RtTenantRepositoryMethodClient` of GraphQlDtos) through
+`Commands/TenantRepositoryMethodRunner.cs` (start, `CkOperationsClient` wait with `OperationProgressLogger`, token refresh
+before every read), the same way as `Dump`:
+
+- **Upload once.** `ImportArchiveData` uploads the file first (`UploadArchiveDataWithTusAsync`, tenant tus route) and passes
+  the tus file id to the method; when the job API has to be used it starts the job from the same upload
+  (`StartImportArchiveDataFromUploadAsync`), never a second upload.
+- **Without `-w`** `ImportArchiveData` prints the operation id and ends (read it with `GetOperation -id <id>`);
+  `ExportArchiveData` always waits and downloads the result's `JobId` (tenant download route, octo-sdk).
+- **Fallback to the job API** (`CkMethodFallback`): a method the service does not offer (validation error or
+  `METHOD_HANDLER_NOT_AVAILABLE`) and a tenant other than the context's (`-tid <child>`: the method runs only with a token of
+  its own tenant, so parent-tenant administration of a child stays on the job API). `METHOD_FORBIDDEN` and other refusals
+  are thrown.
+- **`Restore` stays on the job API** until `Restore-1` reports what the job API reports (failed archives with their reason,
+  not-checked rollups, the job's warnings; AB#10950): its result has counts only, and the command must not print less than
+  before. Its behaviour is unchanged; its job status read is deprecated and logs the warning below.
+- **Deprecation warning.** `JobOctoCommand.PreValidate` subscribes to `IBotServicesClient.DeprecatedEndpointUsed` and logs
+  one warning per deprecated endpoint the command calls (`GET system/v1/jobs` of a job type without an operation handle,
+  or a download that fell back to `system/v1/jobs/download`). Only the running command subscribes: every command is
+  constructed at startup and shares the singleton bot client.
+- **Still on the job API** (no operation handle yet, AB#10950): `Restore`, `ImportCk`, `ImportRt`, `ExportRtByQuery`,
+  `ExportRtByDeepGraph`, `RunFixupScripts`, `FixAll`, `ImportFromCatalog`, `ReprotectSecrets`, `RestoreSecretSweepDump`.
+- Tests: `RepositoryMethodCommandTests` (method path without job API, without `-w`, declared error, fallback without a second
+  upload, another tenant, mode mapping, one warning per deprecated endpoint); `TusUploadCommandTests` covers the job API
+  path of `ImportArchiveData` (context tenant `parent`).
 
 ## Create with a blueprint
 

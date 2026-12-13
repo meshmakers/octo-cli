@@ -6,6 +6,7 @@ using Meshmakers.Octo.Frontend.ManagementTool.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.TimeSeries;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
 using Meshmakers.Octo.Sdk.ServiceClient.BotServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -49,8 +50,8 @@ public sealed class TusUploadCommandTests : IDisposable
     {
         var logger = new RecordingLogger<ImportArchiveData>();
         var options = Options.Create(new BotServiceClientOptions { EndpointUri = "https://bots.example.com/" });
-        var command = new ImportArchiveData(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), FakeBot(),
-            A.Fake<IAuthenticationService>(), options);
+        var command = new ImportArchiveData(logger, Options.Create(new OctoToolOptions { TenantId = "parent" }), FakeBot(),
+            A.Fake<IAuthenticationService>(), options, A.Fake<ITenantClient>());
         command.CommandArgumentValue.ParseLayer(["-tid", "smoke-ab7658", "-aid", "a1", "-i", _zip]);
 
         await command.Execute();
@@ -172,8 +173,8 @@ public sealed class TusUploadCommandTests : IDisposable
     public async Task ImportArchiveData_RefusedPart_ThrowsTheUploadException()
     {
         var (command, bot, _) = NewImport();
-        A.CallTo(() => bot.StartImportArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
-                A<ArchiveImportMode>._, A<Action<double>?>._, A<CancellationToken>._))
+        A.CallTo(() => bot.UploadArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
+                A<Action<double>?>._, A<CancellationToken>._))
             .Throws(new TusUploadException("refused", HttpStatusCode.RequestEntityTooLarge, 1, 2, 0, 52428800));
         command.CommandArgumentValue.ParseLayer(["-tid", "acme", "-aid", "a1", "-i", _zip]);
 
@@ -268,8 +269,10 @@ public sealed class TusUploadCommandTests : IDisposable
     {
         var bot = FakeBot();
         var options = Options.Create(new BotServiceClientOptions());
+        // The context tenant is the parent: the import of acme uses the job API (AB#10948).
         var command = new ImportArchiveData(new RecordingLogger<ImportArchiveData>(),
-            Options.Create(new OctoToolOptions { TenantId = "acme" }), bot, A.Fake<IAuthenticationService>(), options);
+            Options.Create(new OctoToolOptions { TenantId = "parent" }), bot, A.Fake<IAuthenticationService>(), options,
+            A.Fake<ITenantClient>());
         return (command, bot, options);
     }
 
@@ -279,8 +282,11 @@ public sealed class TusUploadCommandTests : IDisposable
         A.CallTo(() => bot.RestoreRepositoryWithTusAsync(A<string>._, A<string>._, A<string>._, A<string?>._,
                 A<bool>._, A<Action<double>?>._, A<CancellationToken>._, A<bool>._))
             .Returns(new JobResponseDto("job-1"));
-        A.CallTo(() => bot.StartImportArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
-                A<ArchiveImportMode>._, A<Action<double>?>._, A<CancellationToken>._))
+        A.CallTo(() => bot.UploadArchiveDataWithTusAsync(A<string>._, A<string>._, A<string>._,
+                A<Action<double>?>._, A<CancellationToken>._))
+            .Returns("tus-1");
+        A.CallTo(() => bot.StartImportArchiveDataFromUploadAsync(A<string>._, A<string>._, A<string>._,
+                A<ArchiveImportMode>._))
             .Returns(new JobResponseDto("job-1"));
         return bot;
     }
