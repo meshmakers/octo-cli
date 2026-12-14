@@ -73,10 +73,17 @@ internal class ImportRuntimeModel : JobWithWaitOctoCommand
             Notes:
             [
                 "For the tenant of the context the file is uploaded to the tus route of the bot service and imported by the asynchronous CK method "
-                + "System.Bot/TenantRepository.ImportRt-1: without -w the command prints the operation id, with -w the progress. "
-                + "The method always requires the role DataModelManagement or TenantManagement and a user token: a client-credentials token "
-                + "is refused with CALLER_IDENTITY_REQUIRED.",
+                + "System.Bot/TenantRepository.ImportRt-1: without -w the command prints the operation id, with -w the progress.",
                 "The command uses the REST import and the job API instead (as in earlier versions) when the bot service does not offer the method yet; it then logs one warning per deprecated endpoint it called.",
+                "### Required role\n\n" +
+                "The import needs the tenant role DataModelManagement or TenantManagement and a user token. The method " +
+                "ImportRt-1 always enforces the role, and it refuses a token without a user (a client-credentials token) with " +
+                "CALLER_IDENTITY_REQUIRED before anything is queued. The REST import (fallback) checks the same roles in the mode " +
+                "of the installation's default writer rule: in Enforce a caller without one of them gets 403 with the code " +
+                "ImportRtRoleRequired, in AuditOnly (the default) the call is only logged. The import job then judges every " +
+                "entity of the file by the caller's write rules and the " +
+                "[default writer roles](../../../../identityService/users-and-roles.md#default-writer-roles); in Enforce one " +
+                "refused entity fails the whole file before the first write (message 178).",
                 "### Replaced create\n\n" +
                 "An import cannot create an entity of a type whose static CK method declares replacesGenericCreate " +
                 "(or of a type derived from it): only the method may create it, exactly as the generic create of the " +
