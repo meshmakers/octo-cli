@@ -4,6 +4,13 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#8620 Fix: `BackfillRollup -w` exits with 0 only when the backfill job ends `Completed` (or the backfill is a no-op
+  because the source archive holds no data). It used to exit with 0 in every case but an exception. Now a job that ended
+  `Failed` exits with **-6**, a wait that timed out (30 minutes, or the operation lost its outcome before it named a job)
+  with **-7**, and a job that is no longer listed or ended without a job snapshot with **-8** (Linux and macOS shells show
+  250, 249 and 248, as for every negative octo-cli exit code). **Behaviour change for
+  scripts** that call `BackfillRollup -w` and ignored a failed backfill. Without `-w` nothing changes. The codes are in
+  the command's help notes and the generated command reference.
 - AB#10950 Fix: a `CK_SERVICE_MANAGED_MODEL` refusal of `ImportCk-1` / `ImportFromCatalog-1` prints the line of the REST 403
   ("Service-managed CK models cannot be imported: <message>") instead of the coded method error. Found on the lane stack.
 - AB#10950 Fix: `ImportCk` and `ImportRt` choose the import methods by capability, before the upload: only a tenant

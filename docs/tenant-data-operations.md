@@ -97,6 +97,18 @@ and repair (`ValidateRollups`, `RepairRollups`, `GetRollupRepairStatus`), `Enabl
   waiting on the operation. With `-w` it follows the operation (30 minutes) and prints the final job line; when the
   operation ends as `METHOD_OUTCOME_UNKNOWN` (the asset repository restarted, the queued work goes on) the wait continues on
   the job list (`PollUntilTerminalAsync`), with the stream data client's token refreshed before every poll.
+- **BackfillRollup exit codes.** Without `-w` the command exits with 0 once the backfill is queued (also when it already
+  ended, whatever its state). With `-w` it exits with 0 only when the job ends `Completed` (or the backfill is the no-op of
+  a source archive without data); otherwise it ends through `CommandExitException` with a code of its own, so scripts can
+  tell the cases apart: `-6` the job ended `Failed` (or in another state than `Completed`; the final job line is printed
+  first), `-7` the wait timed out after 30 minutes or the operation lost its outcome before it named a job (the job may
+  still run; the message names `ListRecomputeJobs`), `-8` the followed job is no longer listed for the rollup or the
+  operation ended without a job snapshot. Other errors keep the general codes (`-3` refused call, `-4` authentication).
+  Like all octo-cli exit codes they are negative: Linux and macOS shells report them modulo 256 (`-6` = 250, `-7` = 249,
+  `-8` = 248); Windows reports the negative value.
+  The codes are constants of `BackfillRollupCommand` (`ExitCodeJobFailed`, `ExitCodeWaitTimedOut`,
+  `ExitCodeJobNotFound`) and are listed in its help notes. Tests: `RecomputeBackfillMethodCommandTests` (`ExitCode_*`,
+  through the real `Runner`).
 - **Archive type query.** A tenant without the archive query (no stream data, or no System.StreamData) ends the command with
   the same version message as a missing method (exit -3), before any write; another error of that query (authorization,
   server error) is reported as it is (`Reading the type of archive '<id>' failed: …`, exit -3).

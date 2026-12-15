@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using Meshmakers.Common.CommandLineParser.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.TimeSeries;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
@@ -190,7 +191,7 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Backfill_WithWait_FailedJob_PrintsTheFailedJobLine()
+    public async Task Backfill_WithWait_FailedJob_PrintsTheFailedJobLine_AndEndsWithJobFailed()
     {
         _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8908fa75fad21127ffb6"),
             Recorded("operation-recompute-failed"));
@@ -200,10 +201,216 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
         ]);
         var logger = new RecordingLogger<BackfillRollupCommand>();
 
-        await Backfill(logger, "-id", RollupRtId, "-w").Execute();
+        var ex = await Assert.ThrowsAsync<CommandExitException>(() => Backfill(logger, "-id", RollupRtId, "-w").Execute());
 
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, ex.ExitCode);
+        Assert.Equal("Backfill job 6b0a8908fa75fad21127ffb6 ended with state Failed: source gone", ex.Message);
         Assert.Contains(logger.Entries, e => e.Message ==
             "Backfill job 6b0a8908fa75fad21127ffb6: state=Failed, rows=n/a, windows=n/a, duration=7ms, lastProgress=n/a, error=source gone");
+    }
+
+    // ---- Exit codes of -w through the real Runner: 0 only for a Completed job (or the no-op), distinct codes otherwise.
+
+    [Fact]
+    public async Task ExitCode_WithWait_CompletedJob_IsZero()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffbb"),
+            Recorded("operation-recompute-succeeded"));
+
+        var (exitCode, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(0, exitCode);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_FailedJob_IsJobFailed()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8908fa75fad21127ffb6"),
+            Recorded("operation-recompute-failed"));
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync("acme", RollupRtId)).Returns(
+        [
+            new RollupRecomputeJobInfoDto("6b0a8908fa75fad21127ffb6", "Failed", null, null, null, null, 7, "source gone")
+        ]);
+
+        var (exitCode, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(-6, exitCode);
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, exitCode);
+        Assert.Contains("ended with state Failed: source gone", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_JobFollowedInTheJobListEndsFailed_IsJobFailed()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost")));
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync("acme", RollupRtId)).Returns(
+        [
+            new RollupRecomputeJobInfoDto("6b0a8911fa75fad21127ffc5", "Failed", 1, 1, null, null, 50, "disk full")
+        ]);
+
+        var (exitCode, _) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, exitCode);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_FailedBeforeTheFirstRead_IsJobFailed_WithoutWaitZero()
+    {
+        // The backfill ended Failed before the first operation read: with -w the job failed, without -w nothing changes.
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync("acme", RollupRtId)).Returns(
+        [
+            new RollupRecomputeJobInfoDto("6b0a8908fa75fad21127ffb6", "Failed", null, null, null, null, 7, "source gone")
+        ]);
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Recorded("operation-recompute-failed"),
+            Recorded("rollup-backfill-from-source2-accepted"), Recorded("operation-recompute-failed"));
+
+        var (withWait, _) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+        var (withoutWait, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId));
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, withWait);
+        Assert.Equal(0, withoutWait);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_OperationStillRunningAfterTheWait_IsWaitTimedOut()
+    {
+        _service.RespondInOrder([Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),
+            .. Enumerable.Repeat(Running("6b0a8911fa75fad21127ffc5"), 20)]);
+        var command = Backfill(new RecordingLogger<BackfillRollupCommand>(), "-id", RollupRtId, "-w");
+        command.PollInterval = TimeSpan.FromSeconds(5);
+        command.WaitTimeout = TimeSpan.FromSeconds(12);
+
+        var (exitCode, errors) = await RunThroughRunner(command);
+
+        Assert.Equal(-7, exitCode);
+        Assert.Equal(BackfillRollupCommand.ExitCodeWaitTimedOut, exitCode);
+        var error = Assert.Single(errors).Message;
+        Assert.StartsWith("Timed out after", error, StringComparison.Ordinal);
+        Assert.Contains("waiting for backfill job 6b0a8911fa75fad21127ffc5", error, StringComparison.Ordinal);
+        Assert.Contains($"ListRecomputeJobs -id {RollupRtId}", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_JobStillRunningInTheJobListAfterTheWait_IsWaitTimedOut()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost")));
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync("acme", RollupRtId)).Returns(
+        [
+            new RollupRecomputeJobInfoDto("6b0a8911fa75fad21127ffc5", "Running", 1, 1, null, null, null, null)
+        ]);
+        var command = Backfill(new RecordingLogger<BackfillRollupCommand>(), "-id", RollupRtId, "-w");
+        command.PollInterval = TimeSpan.FromSeconds(5);
+        command.WaitTimeout = TimeSpan.FromSeconds(30);
+
+        var (exitCode, errors) = await RunThroughRunner(command);
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeWaitTimedOut, exitCode);
+        Assert.Contains("waiting for backfill job 6b0a8911fa75fad21127ffc5", Assert.Single(errors).Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_OutcomeLostBeforeAJobWasNamed_IsWaitTimedOut()
+    {
+        _service.RespondInOrder([Recorded("rollup-backfill-from-source2-accepted"), .. Enumerable.Repeat(Running(null), 3),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost"))]);
+        var command = Backfill(new RecordingLogger<BackfillRollupCommand>(), "-id", RollupRtId, "-w");
+        command.QueuedTimeout = TimeSpan.FromSeconds(12);
+
+        var (exitCode, errors) = await RunThroughRunner(command);
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeWaitTimedOut, exitCode);
+        Assert.Contains("ended without an outcome (METHOD_OUTCOME_UNKNOWN", Assert.Single(errors).Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_JobNoLongerListed_IsJobNotFound()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost")));
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync("acme", RollupRtId)).Returns([]);
+
+        var (exitCode, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(-8, exitCode);
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobNotFound, exitCode);
+        Assert.Equal($"Backfill job 6b0a8911fa75fad21127ffc5 is no longer listed for rollup '{RollupRtId}'; its end is unknown.",
+            Assert.Single(errors).Message);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_OperationEndsWithoutAJobSnapshot_IsJobNotFound()
+    {
+        // The operation succeeded after it had named a job, but returned no job.
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),
+            Recorded("operation-backfill-succeeded"));
+
+        var (exitCode, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobNotFound, exitCode);
+        Assert.Contains("no job snapshot was returned", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_NoOp_IsZero_AndWithoutWait_QueuedIsZero()
+    {
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Recorded("operation-backfill-succeeded"),
+            Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"));
+
+        var (noOp, _) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+        var (queued, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId));
+
+        Assert.Equal(0, noOp);
+        Assert.Equal(0, queued);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public void ExitCodes_AreDistinct_AndDocumentedInTheHelp()
+    {
+        int[] codes = [BackfillRollupCommand.ExitCodeJobFailed, BackfillRollupCommand.ExitCodeWaitTimedOut,
+            BackfillRollupCommand.ExitCodeJobNotFound];
+        // Distinct from each other and from the general exit codes of the Runner (-1 to -5, -99, -100).
+        Assert.Equal(codes.Length, codes.Distinct().Count());
+        Assert.DoesNotContain(codes, c => c is >= -5 and <= 0 or -99 or -100);
+
+        var command = Backfill(new RecordingLogger<BackfillRollupCommand>(), "-id", RollupRtId);
+        var notes = string.Join(" ", command.GetDocumentation()!.Notes!);
+        Assert.Contains($"{BackfillRollupCommand.ExitCodeJobFailed} = the job ended Failed", notes, StringComparison.Ordinal);
+        Assert.Contains($"{BackfillRollupCommand.ExitCodeWaitTimedOut} = the wait timed out", notes, StringComparison.Ordinal);
+        Assert.Contains($"{BackfillRollupCommand.ExitCodeJobNotFound} = the job is no longer listed", notes, StringComparison.Ordinal);
+        // The unsigned form a Linux or macOS shell shows (exit status modulo 256).
+        Assert.Contains($"-6 as {BackfillRollupCommand.ExitCodeJobFailed & 0xFF}, -7 as {BackfillRollupCommand.ExitCodeWaitTimedOut & 0xFF}, -8 as {BackfillRollupCommand.ExitCodeJobNotFound & 0xFF}",
+            notes, StringComparison.Ordinal);
+        Assert.Contains("-6 (job failed), -7 (wait timed out) or -8 (job not found)", command.CommandArgumentValue.Description,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs the command through the real <see cref="Runner" />, which turns its outcome into the exit code.</summary>
+    private static async Task<(int ExitCode, List<LogEntry> Errors)> RunThroughRunner(BackfillRollupCommand command)
+    {
+        var parser = A.Fake<ICommandParser>();
+        A.CallTo(() => parser.ParseAndValidateAsync(A<string?>._)).ReturnsLazily(() => command.Execute());
+        var contexts = A.Fake<IContextManager>();
+        A.CallTo(() => contexts.GetEffectiveContextName()).Returns("test");
+        var logger = new RecordingLogger<Runner>();
+
+        var exitCode = await new Runner(logger, parser, contexts, ContextSelection.None).DoActionAsync();
+        return (exitCode, logger.Entries.Where(e => e.Level >= LogLevel.Error).ToList());
     }
 
     [Fact]
@@ -263,11 +470,12 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
         var command = Backfill(logger, "-id", RollupRtId, "-w");
         command.QueuedTimeout = TimeSpan.FromSeconds(12);
 
-        await command.Execute();
+        var ex = await Assert.ThrowsAsync<CommandExitException>(command.Execute);
 
-        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning &&
-                                             e.Message.Contains("ended without an outcome (METHOD_OUTCOME_UNKNOWN", StringComparison.Ordinal) &&
-                                             e.Message.Contains("ae9db76d1e4e47ea8beb3b81e7811ccb", StringComparison.Ordinal));
+        Assert.Equal(BackfillRollupCommand.ExitCodeWaitTimedOut, ex.ExitCode);
+        Assert.Contains("ended without an outcome (METHOD_OUTCOME_UNKNOWN", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("ae9db76d1e4e47ea8beb3b81e7811ccb", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("may still run in the background", ex.Message, StringComparison.Ordinal);
         A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync(A<string>._, A<string>._)).MustNotHaveHappened();
     }
 
