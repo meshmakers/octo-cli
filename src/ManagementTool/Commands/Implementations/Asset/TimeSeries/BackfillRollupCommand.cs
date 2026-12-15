@@ -15,7 +15,18 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
     // AB#4286: the backfill is a durable background job — the command returns the Pending job id at once instead of
     // blocking for minutes. --wait lets a user opt into following the job to completion.
     private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan PollTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>Exit code of <c>-w</c> when the backfill job ended in a state other than <c>Completed</c> (e.g. <c>Failed</c>).</summary>
+    public const int ExitCodeJobFailed = -6;
+
+    /// <summary>
+    ///     Exit code of <c>-w</c> when the wait ended before the end of the job was seen: the wait timeout elapsed, or the
+    ///     operation lost its outcome before it named a job. The job may still run in the background.
+    /// </summary>
+    public const int ExitCodeWaitTimedOut = -7;
+
+    /// <summary>Exit code of <c>-w</c> when the followed job is no longer listed, or ended without a job snapshot.</summary>
+    public const int ExitCodeJobNotFound = -8;
 
     private readonly ArchiveMethodCall _methods;
     private readonly IArgument _rollupRtIdArg;
@@ -25,21 +36,43 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         IOptions<OctoToolOptions> options, IStreamDataServicesClient serviceClient, ITenantClient tenantClient,
         IAuthenticationService authenticationService) : base(logger, Constants.AssetRepositoryServicesGroup,
         "BackfillRollup",
-        "Queues a durable background backfill that populates / resets a rollup over the ENTIRE history of its source archive without supplying a timestamp (AB#4269 / AB#4286). Resolves the source archive's earliest timestamp and enqueues a recompute of [sourceMin, now); the heavy work runs in the background so it is never cancelled by a client timeout. Returns the Pending job id immediately. Use -w/--wait to poll until the job completes. A no-op when the source archive holds no data.",
+        "Queues a durable background backfill that populates / resets a rollup over the ENTIRE history of its source archive without supplying a timestamp (AB#4269 / AB#4286). Resolves the source archive's earliest timestamp and enqueues a recompute of [sourceMin, now); the heavy work runs in the background so it is never cancelled by a client timeout. Returns the Pending job id immediately. Use -w/--wait to poll until the job completes; with -w the command exits with 0 only when the job ends Completed (or the backfill is a no-op), otherwise with -6 (job failed), -7 (wait timed out) or -8 (job not found); Linux and macOS shells show them as 250, 249 and 248. A no-op when the source archive holds no data.",
         options, serviceClient, authenticationService)
     {
         _methods = new ArchiveMethodCall(tenantClient, authenticationService, logger);
         _rollupRtIdArg = CommandArgumentValue.AddArgument("id", "identifier",
             ["Runtime id of the CkRollupArchive to backfill from its source"], true, 1);
         _waitArg = CommandArgumentValue.AddArgument("w", "wait",
-            ["Poll the recompute job until it completes (or fails) instead of returning immediately"], false, 0);
+            ["Poll the recompute job until it completes (or fails) instead of returning immediately; exits non-zero unless the job ends Completed"], false, 0);
     }
+
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [new CodeSampleArgument(_rollupRtIdArg, "69fda707d47638c68edc7fea")],
+                    description: "Queue a whole-history backfill and return the job id at once"),
+                new CodeSample(
+                    arguments: [new CodeSampleArgument(_rollupRtIdArg, "69fda707d47638c68edc7fea"), new CodeSampleArgument(_waitArg)],
+                    description: "Queue the backfill and wait until the job ended; the exit code says how it ended")
+            ],
+            Notes:
+            [
+                "Without -w the command exits with 0 once the backfill is queued; follow the job with ListRecomputeJobs -id <rollupRtId>.",
+                "Exit codes with -w: 0 = the job ended Completed, or the backfill was a no-op because the source archive holds no data; -6 = the job ended Failed (or in another state than Completed); -7 = the wait timed out after 30 minutes, or the operation lost its outcome before it named a job, and the job may still run in the background; -8 = the job is no longer listed for the rollup, or ended without a job snapshot.",
+                "Like every exit code of octo-cli the codes are negative; shells on Linux and macOS report them modulo 256: -6 as 250, -7 as 249, -8 as 248 (Windows reports -6, -7, -8).",
+                "Other errors keep the general exit codes of octo-cli (e.g. -3 for a refused call, -4 for authentication).",
+                "The tenant is the tenant of the active context."
+            ]);
 
     /// <summary>The delay between two reads of the operation or the job list (tests shorten it).</summary>
     internal TimeSpan PollInterval { get; set; } = DefaultPollInterval;
 
     /// <summary>How long the command waits for the operation to name its queued job before it gives up on the id.</summary>
     internal TimeSpan QueuedTimeout { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long <c>-w</c> waits for the job to end (tests shorten it).</summary>
+    internal TimeSpan WaitTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>The clock of the waits (tests).</summary>
     internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
@@ -83,6 +116,11 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         {
             // The backfill ended before the first read: no "runs in the background", the final job line at once.
             LogJob(queued.Final);
+            if (wait)
+            {
+                EnsureCompleted(queued.Final);
+            }
+
             return;
         }
 
@@ -176,12 +214,12 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         CkOperationHandle<RtRecomputeJobInfoRecordDto?> handle, string? jobRtId)
     {
         Logger.LogInformation("Waiting for backfill job {RtId} to complete (poll every {Interval}s, timeout {Timeout}min)...",
-            jobRtId ?? handle.OperationId, (int)PollInterval.TotalSeconds, (int)PollTimeout.TotalMinutes);
+            jobRtId ?? handle.OperationId, (int)PollInterval.TotalSeconds, (int)WaitTimeout.TotalMinutes);
 
         RollupRecomputeJobInfoDto? job;
         try
         {
-            var result = await _methods.WaitForJobAsync(handle, PollTimeout, TimeProvider, PollInterval);
+            var result = await _methods.WaitForJobAsync(handle, WaitTimeout, TimeProvider, PollInterval);
             job = result.IsSuccess
                 ? result.Value is null ? null : ArchiveMethodCall.ToJobInfo(result.Value)
                 : await ArchiveMethodCall.FailedJobAsync(ServiceClient, tenantId, rollupRtId, result.Error!,
@@ -189,20 +227,15 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         }
         catch (CkOperationWaitTimeoutException)
         {
-            Logger.LogWarning(
-                "Timed out after {Timeout}min waiting for backfill job {RtId}; it may still be running in the "
-                + "background. Check with 'ListRecomputeJobs -id <rollupRtId>'.",
-                (int)PollTimeout.TotalMinutes, jobRtId ?? handle.OperationId);
-            return;
+            throw WaitTimedOut(rollupRtId, jobRtId ?? handle.OperationId);
         }
         catch (CkMethodCallException e) when (e.Code == ArchiveMethodCall.OutcomeUnknownCode && jobRtId is null)
         {
-            // Without a job id there is nothing to follow in the job list; the queued work goes on.
-            Logger.LogWarning(
-                "The backfill operation {OperationId} ended without an outcome ({Code}, asset repository restart?); the "
-                + "backfill may still run in the background. Check with 'ListRecomputeJobs -id <rollupRtId>'.",
-                handle.OperationId, e.Code);
-            return;
+            // Without a job id there is nothing to follow in the job list; the queued work goes on, its end is unknown.
+            throw new CommandExitException(ExitCodeWaitTimedOut,
+                $"The backfill operation {handle.OperationId} ended without an outcome ({e.Code}, asset repository "
+                + $"restart?) before it named a job; the backfill may still run in the background. Check with "
+                + $"'ListRecomputeJobs -id {rollupRtId}'.");
         }
         catch (CkMethodCallException e) when (e.Code == ArchiveMethodCall.OutcomeUnknownCode && jobRtId is not null)
         {
@@ -215,33 +248,42 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
                     await EnsureAuthenticatedAsync();
                     return await ServiceClient.ListRecomputeJobsForArchiveAsync(tenantId, rollupRtId);
                 },
-                jobRtId, () => DateTime.UtcNow, Task.Delay, PollInterval, PollTimeout);
-            switch (pollResult)
+                jobRtId, () => TimeProvider.GetUtcNow().UtcDateTime, d => Task.Delay(d, TimeProvider), PollInterval,
+                WaitTimeout);
+            job = pollResult switch
             {
-                case BackfillPollResult.Terminal when polled is not null:
-                    job = polled;
-                    break;
-                case BackfillPollResult.Vanished:
-                    Logger.LogWarning("Backfill job {RtId} no longer listed for rollup '{RollupRtId}'; stopping wait.",
-                        jobRtId, rollupRtId);
-                    return;
-                default:
-                    Logger.LogWarning(
-                        "Timed out after {Timeout}min waiting for backfill job {RtId}; it may still be running in the "
-                        + "background. Check with 'ListRecomputeJobs -id <rollupRtId>'.",
-                        (int)PollTimeout.TotalMinutes, jobRtId);
-                    return;
-            }
+                BackfillPollResult.Terminal when polled is not null => polled,
+                BackfillPollResult.Vanished => throw new CommandExitException(ExitCodeJobNotFound,
+                    $"Backfill job {jobRtId} is no longer listed for rollup '{rollupRtId}'; its end is unknown."),
+                _ => throw WaitTimedOut(rollupRtId, jobRtId)
+            };
         }
 
         if (job is null)
         {
-            Logger.LogWarning("Backfill job {RtId} reached a terminal state, but no job snapshot was returned.",
-                jobRtId ?? handle.OperationId);
-            return;
+            throw new CommandExitException(ExitCodeJobNotFound,
+                $"Backfill job {jobRtId ?? handle.OperationId} reached a terminal state, but no job snapshot was returned. "
+                + $"Check with 'ListRecomputeJobs -id {rollupRtId}'.");
         }
 
         LogJob(job);
+        EnsureCompleted(job);
+    }
+
+    private CommandExitException WaitTimedOut(string rollupRtId, string id) =>
+        new(ExitCodeWaitTimedOut,
+            $"Timed out after {(int)WaitTimeout.TotalMinutes}min waiting for backfill job {id}; it may still be running in "
+            + $"the background. Check with 'ListRecomputeJobs -id {rollupRtId}'.");
+
+    /// <summary>With <c>-w</c> only a job that ended <c>Completed</c> ends the command with exit code 0.</summary>
+    private static void EnsureCompleted(RollupRecomputeJobInfoDto job)
+    {
+        if (!job.State.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CommandExitException(ExitCodeJobFailed,
+                $"Backfill job {job.RtId} ended with state {job.State}"
+                + (job.ErrorReason is null ? "." : $": {job.ErrorReason}"));
+        }
     }
 
     private void LogJob(RollupRecomputeJobInfoDto job)

@@ -41,6 +41,12 @@ internal class Runner
 
             return 0;
         }
+        catch (CommandExitException ex)
+        {
+            // A command that documents its own exit codes (e.g. BackfillRollup -w: job failed, wait timed out, job not found).
+            _logger.LogError("{Message}", ex.Message);
+            return ex.ExitCode;
+        }
         catch (MandatoryArgumentsMissingException ex)
         {
             _logger.LogError("{Message}", ex.Message);

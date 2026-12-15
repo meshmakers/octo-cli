@@ -170,6 +170,8 @@ octo-cli -c ListRecomputeJobs -id <rollupRtId>                 # recent recomput
 # immediately (never cancelled by a client HTTP timeout; survives an asset-repo restart).
 octo-cli -c BackfillRollup -id <rollupRtId>                    # queue whole-history backfill, return job id
 octo-cli -c BackfillRollup -id <rollupRtId> -w                # queue, then poll the job until it completes
+# With -w: exit 0 = Completed (or no-op), -6 = job failed, -7 = wait timed out, -8 = job not found
+# (Linux/macOS shells show 250, 249, 248).
 
 # Ingested column — add an attribute column to an Activated archive; history kept, existing rows read null
 octo-cli -c AddArchiveColumn -id <archiveRtId> -p DischargingPower          # -x true to index it; idempotent
