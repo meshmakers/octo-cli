@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11136 Fix: `BackfillRollup -w` exits with the documented code also when the backfill operation fails before it named
+  its job: a lost outcome (`METHOD_OUTCOME_UNKNOWN`, the asset repository restarted) within the first minute exits with
+  **-7** (249 on Linux and macOS), a `STREAMDATA_RECOMPUTE_FAILED` without a job id with **-6** (250). Both exited with -3.
+  Without `-w` nothing changes.
 - AB#8620 Fix: `BackfillRollup -w` exits with 0 only when the backfill job ends `Completed` (or the backfill is a no-op
   because the source archive holds no data). It used to exit with 0 in every case but an exception. Now a job that ended
   `Failed` exits with **-6**, a wait that timed out (30 minutes, or the operation lost its outcome before it named a job)
