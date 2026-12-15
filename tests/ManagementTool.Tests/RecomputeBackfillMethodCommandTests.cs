@@ -334,6 +334,68 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExitCode_WithWait_OutcomeLostInTheFirstMinute_IsWaitTimedOut_WithoutWaitRefused()
+    {
+        // The asset repository restarted right after it accepted the call, before the operation named its job.
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost")),
+            Recorded("rollup-backfill-from-source2-accepted"),
+            Failed("METHOD_OUTCOME_UNKNOWN", ("reason", "handler-lost")));
+
+        var (withWait, waitErrors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+        var (withoutWait, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId));
+
+        Assert.Equal(-7, withWait);
+        Assert.Equal(BackfillRollupCommand.ExitCodeWaitTimedOut, withWait);
+        var error = Assert.Single(waitErrors).Message;
+        Assert.Contains("ended without an outcome (METHOD_OUTCOME_UNKNOWN", error, StringComparison.Ordinal);
+        Assert.Contains("before it named a job", error, StringComparison.Ordinal);
+        Assert.Contains($"ListRecomputeJobs -id {RollupRtId}", error, StringComparison.Ordinal);
+        // Without -w the command only queues the backfill: the failed call keeps the general exit code.
+        Assert.Equal(-3, withoutWait);
+        Assert.StartsWith("METHOD_OUTCOME_UNKNOWN", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_RecomputeFailedBeforeAJobWasNamed_IsJobFailed_WithoutWaitRefused()
+    {
+        // STREAMDATA_RECOMPUTE_FAILED without the jobRtId parameter: the backfill failed before a job was named.
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"),
+            Failed("STREAMDATA_RECOMPUTE_FAILED", ("reason", "source archive is not active")),
+            Recorded("rollup-backfill-from-source2-accepted"),
+            Failed("STREAMDATA_RECOMPUTE_FAILED", ("reason", "source archive is not active")));
+
+        var (withWait, waitErrors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+        var (withoutWait, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId));
+
+        Assert.Equal(-6, withWait);
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, withWait);
+        var error = Assert.Single(waitErrors).Message;
+        Assert.Contains("failed before it named a job: STREAMDATA_RECOMPUTE_FAILED", error, StringComparison.Ordinal);
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync(A<string>._, A<string>._)).MustNotHaveHappened();
+        Assert.Equal(-3, withoutWait);
+        Assert.StartsWith("STREAMDATA_RECOMPUTE_FAILED", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_OtherErrorBeforeAJobWasNamed_KeepsTheGeneralExitCode()
+    {
+        // Only a lost outcome and a failed recompute get the codes of -w; any other error stays a failed call.
+        _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"),
+            Failed("STREAMDATA_NOT_ENABLED", ("message", "Stream data is not enabled.")));
+
+        var (exitCode, errors) = await RunThroughRunner(Backfill(new RecordingLogger<BackfillRollupCommand>(),
+            "-id", RollupRtId, "-w"));
+
+        Assert.Equal(-3, exitCode);
+        Assert.StartsWith("STREAMDATA_NOT_ENABLED", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ExitCode_WithWait_JobNoLongerListed_IsJobNotFound()
     {
         _service.RespondInOrder(Recorded("rollup-backfill-from-source2-accepted"), Running("6b0a8911fa75fad21127ffc5"),

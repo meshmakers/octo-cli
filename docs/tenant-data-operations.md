@@ -101,9 +101,12 @@ and repair (`ValidateRollups`, `RepairRollups`, `GetRollupRepairStatus`), `Enabl
   ended, whatever its state). With `-w` it exits with 0 only when the job ends `Completed` (or the backfill is the no-op of
   a source archive without data); otherwise it ends through `CommandExitException` with a code of its own, so scripts can
   tell the cases apart: `-6` the job ended `Failed` (or in another state than `Completed`; the final job line is printed
-  first), `-7` the wait timed out after 30 minutes or the operation lost its outcome before it named a job (the job may
-  still run; the message names `ListRecomputeJobs`), `-8` the followed job is no longer listed for the rollup or the
-  operation ended without a job snapshot. Other errors keep the general codes (`-3` refused call, `-4` authentication).
+  first), or the operation failed with `STREAMDATA_RECOMPUTE_FAILED` before it named a job (no `jobRtId` parameter);
+  `-7` the wait timed out after 30 minutes or the operation lost its outcome (`METHOD_OUTCOME_UNKNOWN`) before it named a
+  job, within the first minute as well as later (the job may still run; the message names `ListRecomputeJobs`); `-8` the
+  followed job is no longer listed for the rollup or the operation ended without a job snapshot. Other errors keep the
+  general codes (`-3` refused call, `-4` authentication); without `-w` an operation that fails before it named a job is
+  such an error (`-3`).
   Like all octo-cli exit codes they are negative: Linux and macOS shells report them modulo 256 (`-6` = 250, `-7` = 249,
   `-8` = 248); Windows reports the negative value.
   The codes are constants of `BackfillRollupCommand` (`ExitCodeJobFailed`, `ExitCodeWaitTimedOut`,
