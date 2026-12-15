@@ -375,10 +375,27 @@ public sealed class RecomputeBackfillMethodCommandTests : IDisposable
         Assert.Equal(-6, withWait);
         Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, withWait);
         var error = Assert.Single(waitErrors).Message;
-        Assert.Contains("failed before it named a job: STREAMDATA_RECOMPUTE_FAILED", error, StringComparison.Ordinal);
+        Assert.Contains("failed without naming a job: STREAMDATA_RECOMPUTE_FAILED", error, StringComparison.Ordinal);
         A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync(A<string>._, A<string>._)).MustNotHaveHappened();
         Assert.Equal(-3, withoutWait);
         Assert.StartsWith("STREAMDATA_RECOMPUTE_FAILED", Assert.Single(errors).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExitCode_WithWait_RecomputeFailedWithoutAJobAfterTheFirstMinute_IsJobFailed()
+    {
+        // No job named within the queued timeout; the operation then fails without a jobRtId parameter.
+        _service.RespondInOrder([Recorded("rollup-backfill-from-source2-accepted"), .. Enumerable.Repeat(Running(null), 3),
+            Failed("STREAMDATA_RECOMPUTE_FAILED", ("reason", "source archive is not active"))]);
+        var command = Backfill(new RecordingLogger<BackfillRollupCommand>(), "-id", RollupRtId, "-w");
+        command.QueuedTimeout = TimeSpan.FromSeconds(12);
+
+        var (exitCode, errors) = await RunThroughRunner(command);
+
+        Assert.Equal(BackfillRollupCommand.ExitCodeJobFailed, exitCode);
+        Assert.Contains("failed without naming a job: STREAMDATA_RECOMPUTE_FAILED", Assert.Single(errors).Message,
+            StringComparison.Ordinal);
+        A.CallTo(() => _streamData.ListRecomputeJobsForArchiveAsync(A<string>._, A<string>._)).MustNotHaveHappened();
     }
 
     [Fact]

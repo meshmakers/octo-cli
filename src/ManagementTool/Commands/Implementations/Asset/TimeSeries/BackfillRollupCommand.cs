@@ -59,7 +59,7 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
             Notes:
             [
                 "Without -w the command exits with 0 once the backfill is queued; follow the job with ListRecomputeJobs -id <rollupRtId>.",
-                "Exit codes with -w: 0 = the job ended Completed, or the backfill was a no-op because the source archive holds no data; -6 = the job ended Failed (or in another state than Completed), or the recompute failed before a job was named; -7 = the wait timed out after 30 minutes, or the operation lost its outcome before it named a job (also within the first minute), and the job may still run in the background; -8 = the job is no longer listed for the rollup, or ended without a job snapshot.",
+                "Exit codes with -w: 0 = the job ended Completed, or the backfill was a no-op because the source archive holds no data; -6 = the job ended Failed (or in another state than Completed), or the recompute failed without naming a job; -7 = the wait timed out after 30 minutes, or the operation lost its outcome before it named a job (also within the first minute), and the job may still run in the background; -8 = the job is no longer listed for the rollup, or ended without a job snapshot.",
                 "Like every exit code of octo-cli the codes are negative; shells on Linux and macOS report them modulo 256: -6 as 250, -7 as 249, -8 as 248 (Windows reports -6, -7, -8).",
                 "Other errors keep the general exit codes of octo-cli (e.g. -3 for a refused call, -4 for authentication); without -w an operation that fails before it named a job is such an error.",
                 "The tenant is the tenant of the active context."
@@ -205,9 +205,7 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
             if (wait && operation.Error?.Code == ArchiveMethodCall.RecomputeFailedCode)
             {
                 // The recompute failed before a job was named: the backfill did not complete.
-                throw new CommandExitException(ExitCodeJobFailed,
-                    $"The backfill operation {handle.OperationId} failed before it named a job: "
-                    + CkMethodErrorText.Format(operation.Error));
+                throw RecomputeFailedWithoutJob(handle, operation.Error);
             }
 
             throw new ServiceClientException(operation.Error is null
@@ -236,6 +234,13 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         try
         {
             var result = await _methods.WaitForJobAsync(handle, WaitTimeout, TimeProvider, PollInterval);
+            if (!result.IsSuccess && result.Error!.Code == ArchiveMethodCall.RecomputeFailedCode
+                                  && string.IsNullOrEmpty(result.Error.Parameters.GetValueOrDefault("jobRtId")))
+            {
+                // The recompute failed, and its error names no job to print: the backfill did not complete.
+                throw RecomputeFailedWithoutJob(handle, result.Error);
+            }
+
             job = result.IsSuccess
                 ? result.Value is null ? null : ArchiveMethodCall.ToJobInfo(result.Value)
                 : await ArchiveMethodCall.FailedJobAsync(ServiceClient, tenantId, rollupRtId, result.Error!,
@@ -282,6 +287,11 @@ public class BackfillRollupCommand : ServiceClientOctoCommand<IStreamDataService
         LogJob(job);
         EnsureCompleted(job);
     }
+
+    private static CommandExitException RecomputeFailedWithoutJob(
+        CkOperationHandle<RtRecomputeJobInfoRecordDto?> handle, CkMethodError error) =>
+        new(ExitCodeJobFailed,
+            $"The backfill operation {handle.OperationId} failed without naming a job: {CkMethodErrorText.Format(error)}");
 
     private static CommandExitException OutcomeLostBeforeJob(CkOperationHandle<RtRecomputeJobInfoRecordDto?> handle,
         string rollupRtId) =>
