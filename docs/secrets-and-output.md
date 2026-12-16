@@ -93,3 +93,34 @@ wins:
 standard output (the banner and the log lines go to standard output too), so the output can be piped straight into the
 enrolment on the machine, which takes the one line that is a code; no log line and no error text names it. The code is valid at most 15 minutes and enrols once; the AI service
 stores only its hash. `RevokeAgentHost` prints no credential.
+
+## Agent host secret: EnrolAgentHost, SendAgentHostHeartbeat
+
+The host side of the agent host channel keeps one invariant: the one-time code and the host secret exist only on standard
+input or a hidden prompt (code), in the operating system's credential store (machine) or in the client file the operator
+mounts (container, read only) - never in an argument, the environment of a child process, standard output or error, a log
+line, the settings file or an exception text.
+
+- `EnrolAgentHost` refuses `--code <value>` (exit -1) and reads the code with `AgentHostCodeInput` from standard input
+  (exactly one line must be a code, so the output of `CreateAgentHostCode` can be piped in) or a hidden prompt. It checks
+  the settings folder and the credential store **before** it reads the single-use code.
+- macOS: `MacKeychainAgentHostSecretStore` passes the secret to `/usr/bin/security -i` on standard input, deletes an
+  existing item first and never adds `-A` or `-T`. `AgentHostProcessRunner` starts every child with an environment of
+  PATH and HOME only. Without a supported store (`UnsupportedAgentHostSecretStore`) enrolment is refused; there is no
+  plain-text fallback. `-k Pc` is refused (exit -1) on every platform until the Windows store exists (AB#11178).
+- The Keychain account is `<tenant>/<workstation>/<hash>`, the hash taken over the context name and the identity
+  service URL, so two contexts with the same tenant and workstation never share an item; the item carries its context
+  as comment, and enrolment is refused (before the code is read) when an item of another context holds the account.
+- **Residual:** the item's access list trusts `/usr/bin/security`, which created it. Any process of the same macOS user
+  can therefore read the secret with `security find-generic-password -w` without a prompt. The Keychain protects the
+  secret at rest and from other users, not from code that already runs as the host's user; treat the host user account
+  as the trust boundary.
+- Container: `AgentHostClientFile` reads `{clientId, clientSecret}` on every call, refuses a file readable by group or
+  others (Unix) and copies nothing.
+- `AgentHostChannel` never follows a redirect, sends only to the origin of the configured AI and identity services, binds
+  the discovered token endpoint to the identity service's origin, allows plain http only to a loopback host, and prints a
+  service's `detail` only when it is plain text without a run of 20 or more base64url characters.
+- No host command reads a secret from an environment variable.
+- Tests: `AgentHostEnrolmentTests` (through `Runner` with the console and file layouts of `nlog.config`: every refusal of a
+  stub that echoes the issued code, secret and token leaves none of them in standard output, standard error, the log lines
+  or the log file), `AgentHostKeychainTests`.

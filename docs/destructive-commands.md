@@ -45,6 +45,7 @@ deleting rows: a verb that makes an existing credential stop working belongs in 
 | `RotateAdapterServiceAccountSecret` | `rotate the pipeline service account secret of adapter '{adapterRtId}' in tenant '{tenantId}'? The current secret stops working immediately, and the adapter's pipelines / data flows must be redeployed afterwards` |
 | `RevokeAiCredentials` | `revoke AI credential lease for tenant '{tenantId}'? New sessions will fail until a fresh subscription is registered` |
 | `RevokeAgentHost` | `revoke agent host '{workstation}' in tenant '{tenantId}'? It stays revoked` |
+| `RemoveAgentHost` | `remove agent host '{workstation}' of context '{context}' from this machine?` (local only: deletes the host secret from the OS store and the settings file; the tenant side stays until `RevokeAgentHost`) |
 
 **`{parent scope}`** expands to `parent tenant '<tenant>' at '<scheme://host:port>'` via
 `ServiceClientOctoCommand.ParentScopeDescription`. Commands that act on a **child** tenant name it,

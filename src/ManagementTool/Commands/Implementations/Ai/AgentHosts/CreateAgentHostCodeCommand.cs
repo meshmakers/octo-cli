@@ -13,7 +13,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.Ag
 ///     Creates a one-time enrolment code for a workstation of the signed-in owner (AI service agent host channel). The
 ///     code is printed exactly once on standard output, as a line of its own (the banner and the log lines go to
 ///     standard output too), and never logged; the machine enrols with it
-///     (octo-claude-pm <c>agent_host.py enrol</c>, which reads it from standard input).
+///     (<c>EnrolAgentHost</c>, which reads it from standard input or a hidden prompt).
 /// </summary>
 internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServicesClient>
 {
@@ -50,7 +50,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
             ],
             Notes:
             [
-                "The code is printed once as a line of its own; pipe the output into the enrolment (agent_host.py enrol takes the one line that is a code) instead of copying it.",
+                "The code is printed once as a line of its own; pipe the output into EnrolAgentHost on that machine (it takes the one line that is a code) instead of copying it.",
                 "Calls <AiServiceUrl of the context>/<tenant>/v1/agentHosts/enrolmentCodes with your token."
             ]);
 
