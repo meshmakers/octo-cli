@@ -189,17 +189,24 @@ public sealed class AgentHostEnrolmentTests : IDisposable
             "{\"workstationId\":\"wl-65f0c0ffee0000000000abcd\",\"enrolmentState\":\"Enrolled\"}");
         _console.IsInputRedirected = false; // no terminal answers: a prompt would fail
 
-        var enrol = await RunAsync(Enrol("-k", "Container", "--client-file", file, "--host-id", HostId));
+        var enrol = await RunAsync(Enrol("-k", "Container", "--client-file", file, "--host-id", HostId,
+            "--plugin-version", "0.54.1"));
 
         Assert.Equal(0, enrol.ExitCode);
         Assert.Equal(0, _console.StandardInputReads);
         Assert.Empty(_console.Prompts);
         var enrolRequest = Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/enrol");
         Assert.Equal("Bearer " + _token, enrolRequest.Authorization);
+        // body of the AB#11114 contract (comment 6771620): hostKind, hostId, osFamily, capabilities, pluginVersion
         var body = JsonNode.Parse(enrolRequest.Body)!;
         Assert.Equal("Container", body["hostKind"]!.GetValue<string>());
         Assert.Equal(HostId, body["hostId"]!.GetValue<string>());
+        Assert.Equal("MacOs", body["osFamily"]!.GetValue<string>());
+        Assert.Equal(["dotnet"], body["capabilities"]!.AsArray().Select(c => c!.GetValue<string>()).ToArray());
+        Assert.Equal("0.54.1", body["pluginVersion"]!.GetValue<string>());
         Assert.Null(body["code"]);
+        Assert.Null(body["workstationId"]);
+        Assert.Null(body["clientSecret"]);
 
         // the file changes (secret rotated on redeploy): the next call reads the new one
         File.WriteAllText(file, JsonSerializer.Serialize(new { clientId = "agent-host-workload-2", clientSecret = _containerSecret + "x" }));
@@ -255,6 +262,32 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         Assert.Contains(AgentHostClientFile.PermissionRule, line);
         Assert.Empty(_stub.Requests);
         AssertNowhere(run, _containerSecret);
+    }
+
+    [Theory]
+    [InlineData(UnixFileMode.UserRead)]
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite)]
+    public async Task Container_ClientFileReadableByTheOwnerOnly_IsAccepted(UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var file = ClientFile("agent-host-workload-1", _containerSecret, mode);
+        _stub.EnrolAnswer = (HttpStatusCode.OK,
+            "{\"workstationId\":\"wl-65f0c0ffee0000000000abcd\",\"enrolmentState\":\"Enrolled\"}");
+
+        var enrol = await RunAsync(Enrol("-k", "Container", "--client-file", file, "--host-id", HostId));
+        var beat = await RunAsync(Heartbeat());
+
+        Assert.Equal(0, enrol.ExitCode);
+        Assert.Equal(0, beat.ExitCode);
+        Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/enrol");
+        Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/heartbeat");
+        Assert.Equal(mode, File.GetUnixFileMode(file)); // read only, never rewritten or re-permissioned
+        AssertNowhere(enrol, _containerSecret, _token);
+        AssertNowhere(beat, _containerSecret, _token);
     }
 
     // ------------------------------------------------------------------ abuse case: no secret from the environment

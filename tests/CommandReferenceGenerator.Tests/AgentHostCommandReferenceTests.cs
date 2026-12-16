@@ -1,0 +1,73 @@
+using Meshmakers.Octo.Frontend.CommandReferenceGenerator;
+
+namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
+
+/// <summary>
+///     The four host-side agent host commands (AB#11177) get a page each in the generated command reference, in the
+///     group "AI Services": the CI step <c>devops-build/createCommandReference.ps1</c> writes them to
+///     <c>bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/&lt;Verb&gt;.md</c>.
+///     Runs the generator's extraction and rendering on the real command source, with the constants collected as
+///     Program.cs collects them (Constants.cs one level above Commands/ and every command file).
+/// </summary>
+public class AgentHostCommandReferenceTests
+{
+    public static TheoryData<string> Verbs =>
+        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost" };
+
+    [Theory]
+    [MemberData(nameof(Verbs))]
+    public void HostCommand_IsRenderedIntoTheAiServicesGroup(string verb)
+    {
+        var command = Extract(verb);
+
+        Assert.Equal("ai-services", GroupSlugger.Slug(command.Group));
+        Assert.Equal(verb, FilenameResolver.Resolve(command));
+        var markdown = MarkdownRenderer.Render(command);
+        Assert.Contains(verb, markdown);
+        Assert.False(string.IsNullOrWhiteSpace(command.Description));
+    }
+
+    [Fact]
+    public void EnrolAgentHost_Reference_DocumentsTheContainerOptions_AndThatTheCodeIsNeverAnArgument()
+    {
+        var markdown = MarkdownRenderer.Render(Extract("EnrolAgentHost"));
+
+        Assert.Contains("client-file", markdown);
+        Assert.Contains("host-id", markdown);
+        Assert.Contains("Container", markdown);
+        Assert.Contains("Refused: the one-time code is read from standard input or a hidden prompt only", markdown);
+    }
+
+    private static CommandDescriptor Extract(string verb)
+    {
+        var managementTool = Path.Combine(RepoRoot(), "src", "ManagementTool");
+        var commands = Path.Combine(managementTool, "Commands");
+        var constants = new Dictionary<string, string>();
+        foreach (var path in Directory.GetFiles(managementTool, "*.cs", SearchOption.TopDirectoryOnly)
+                     .Concat(Directory.GetFiles(commands, "*.cs", SearchOption.AllDirectories)))
+        {
+            foreach (var kv in RoslynExtractor.CollectConstants(File.ReadAllText(path)))
+            {
+                constants[kv.Key] = kv.Value;
+            }
+        }
+
+        var folder = Path.Combine(commands, "Implementations", "Ai", "AgentHosts");
+        var found = Directory.GetFiles(folder, "*.cs")
+            .SelectMany(path => RoslynExtractor.Extract(File.ReadAllText(path), path, constants))
+            .Where(c => c.Verb == verb);
+        return Assert.Single(found);
+    }
+
+    private static string RepoRoot()
+    {
+        var root = AppContext.BaseDirectory;
+        while (root != null && !File.Exists(Path.Combine(root, "Octo.Cli.sln")))
+        {
+            root = Directory.GetParent(root)?.FullName;
+        }
+
+        Assert.NotNull(root);
+        return root!;
+    }
+}

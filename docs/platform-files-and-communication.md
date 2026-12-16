@@ -238,6 +238,16 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   result line (status: the settings JSON), log lines go to standard error. Exit codes: 0 ok, -1 invalid argument, -2
   context incomplete, -3 the AI service refused, -4 the identity service refused the host client, -5 any other refusal,
   **-9 not enrolled**; never 2.
+- **Server-side prerequisites (deployment, not octo-cli).** Enrolment works only when the target environment has both:
+  1. **ai-services** `AgentHosts:AllowedHosts` admits the host (entries `<tenant>/<workstation>/<owner>`, e.g.
+     `acme/wks-1/jdoe`, the form used on the lane stack); without it the AI service refuses the enrolment.
+  2. **identity-services** `Identity:ClientProvisioning:AllowedClientIdPrefixes` contains `agent-host-`: the AI service
+     provisions the host client `agent-host-<workstation>` through the identity service. Without the prefix the
+     provisioner step is refused with `METHOD_FORBIDDEN` and the enrolment ends with HTTP **502** (seen on the lane stack
+     of AB#11177). The Helm values of every cluster that runs agent hosts need both (AB#11114, AB#11118).
+- **Command reference.** The four pages are generated, not committed: the CI step `devops-build/createCommandReference.ps1`
+  writes them to `bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/<Verb>.md`
+  (`AgentHostCommandReferenceTests` renders them from the command source).
 
 ## Agent commands: CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents
 

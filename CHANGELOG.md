@@ -12,7 +12,9 @@ All notable changes to octo-cli are listed here. Newest first.
   <path> --host-id <workload id>`: the client file is read on every call, refused when group or others can read it, and
   never copied. Calls go only to the configured AI and identity services, over https (plain http only to this machine),
   never through a redirect. Standard output holds only the result line; exit codes 0, -1, -2, -3, -4, -5 and the new
-  **-9 not enrolled**. `RemoveContext` refuses while a host is enrolled for the context.
+  **-9 not enrolled**. `RemoveContext` refuses while a host is enrolled for the context. Deployments need ai-services
+  `AgentHosts:AllowedHosts` and the identity `ClientProvisioning` prefix `agent-host-` (without it enrolment fails with
+  502); see `docs/platform-files-and-communication.md`.
 
 - AB#11136 Fix: `BackfillRollup -w` exits with the documented code also when the backfill operation fails before it named
   its job: a lost outcome (`METHOD_OUTCOME_UNKNOWN`, the asset repository restarted) within the first minute exits with
