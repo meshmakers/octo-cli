@@ -16,7 +16,10 @@ public static class MachineReadableOutput
 {
     /// <summary>Names of the commands (the value of <c>-c</c>) whose standard output is machine readable.</summary>
     public static readonly IReadOnlyList<string> CommandNames =
-        ["GraphQl", "GetOperation", "ListOperations", "GetClientRoles"];
+        [
+            "GraphQl", "GetOperation", "ListOperations", "GetClientRoles", "EnrolAgentHost", "SendAgentHostHeartbeat",
+            "GetAgentHostStatus", "RemoveAgentHost"
+        ];
 
     private static readonly string[] CommandTerms = ["-c", "--c", "/c", "-command", "--command", "/command"];
 

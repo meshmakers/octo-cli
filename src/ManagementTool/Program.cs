@@ -5,6 +5,7 @@ using Meshmakers.Octo.Communication.Contracts;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.Agents;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.ClaudeCredentials;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Blueprints;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.CkModelLibraries;
@@ -330,6 +331,17 @@ internal static class Program
         services.AddTransient<ICommand, SetKnowledgePageStatusCommand>();
         services.AddSingleton<IMcpToolClient, McpToolClient>(_ => new McpToolClient());
         services.AddSingleton<IAgentHostClient, AgentHostClient>(_ => new AgentHostClient());
+        // The host's own side of the agent host channel (enrol, heartbeat): settings next to contexts.json, the secret
+        // only in the operating system's credential store (no plain-text fallback) or the container's client file.
+        services.AddSingleton<IAgentHostSettingsStore>(sp =>
+            new AgentHostSettingsStore(sp.GetRequiredService<IContextManager>()));
+        services.AddSingleton<IAgentHostProcessRunner, AgentHostProcessRunner>();
+        services.AddSingleton<IAgentHostSecretStore>(sp => OperatingSystem.IsMacOS()
+            ? new MacKeychainAgentHostSecretStore(sp.GetRequiredService<IAgentHostProcessRunner>())
+            : new UnsupportedAgentHostSecretStore());
+        services.AddSingleton<IAgentHostChannel>(_ => new AgentHostChannel());
+        services.AddSingleton<IAgentHostMachine, AgentHostMachine>();
+        services.AddSingleton<AgentHostService>();
         services.AddTransient<ICommand, ListKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, AdoptKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, CreateAgentCommand>();
@@ -508,6 +520,10 @@ internal static class Program
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.CreateAgentHostCodeCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RevokeAgentHostCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SetAgentHostTranscriptPublishingCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.EnrolAgentHostCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SendAgentHostHeartbeatCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.GetAgentHostStatusCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RemoveAgentHostCommand>();
 
         // Communication - Adapters
         services.AddTransient<ICommand, GetAdaptersCommand>();

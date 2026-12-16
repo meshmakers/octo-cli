@@ -217,6 +217,28 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
+## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
+
+These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,
+`SetAgentHostTranscriptPublishing`) uses the signed-in user's token.
+
+- **One host per context.** `AgentHostService` binds the context's AI service URL, identity service URL and tenant at
+  enrolment and writes the non-secret settings to `agent-hosts/<context>.json` next to `contexts.json` (mode 0600).
+  `RemoveContext` refuses while a host is enrolled for the context.
+- **Machine (Mac).** `EnrolAgentHost -w wks-1` redeems the one-time code (anonymous `POST {tenant}/v1/agentHosts/enrol`) and
+  keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account `<tenant>/<workstation>`);
+  `--keychain` selects a separate keychain file (a local test stack). `-k Pc` is refused until a Windows store exists.
+- **Container.** `EnrolAgentHost -k Container --client-file <path> --host-id <workload rtId>` takes a client-credentials
+  token of the per-workload client in the mounted file and calls `POST {tenant}/v1/agentHosts/enrol` with
+  `{hostKind: "Container", hostId, osFamily, capabilities, pluginVersion}`; the AI service answers with the host's
+  `workstationId`. Nothing is stored but the path. The Secret volume must give the file mode 0400 or 0600.
+- **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
+  `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Output and exit codes.** The four commands are in `MachineReadableOutput.CommandNames`: standard output holds only the
+  result line (status: the settings JSON), log lines go to standard error. Exit codes: 0 ok, -1 invalid argument, -2
+  context incomplete, -3 the AI service refused, -4 the identity service refused the host client, -5 any other refusal,
+  **-9 not enrolled**; never 2.
+
 ## Agent commands: CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents
 
 `Ai/Agents/*AgentCommand.cs`, `GetAgentsCommand.cs`, shared part `AgentMcp.cs`.
