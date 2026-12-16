@@ -4,6 +4,22 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11177 New: the host side of the agent host channel in octo-cli, in the AI Services group: `EnrolAgentHost`,
+  `SendAgentHostHeartbeat`, `GetAgentHostStatus` and `RemoveAgentHost`. One host per context; no user sign-in needed. A
+  Mac enrols with the owner's one-time code from standard input or a hidden prompt (never an argument) and keeps the host
+  secret only in the macOS Keychain (secret passed to `security` on standard input, child environment PATH and HOME only);
+  without a supported credential store enrolment is refused, and `--kind Pc` is refused (exit -1) until the Windows
+  store exists (AB#11178). The Keychain account is bound to tenant, workstation and a hash of context name and identity
+  URL, so two contexts never share an item; enrolment is refused when an item of another context holds the account. A container enrols with `--kind Container --client-file
+  <path> --host-id <workload id>`: the client file is read on every call, must be owner-only, no group or other
+  permission bits (e.g. 0400 or 0600), and is never copied. Calls go only to the configured AI and identity services,
+  over https (plain http only to this machine), never through a redirect. Standard output holds only the result line; exit codes 0, -1, -2, -3, -4, -5 and the new
+  **-9 not enrolled**. `RemoveContext` refuses while a host is enrolled for the context; `RemoveAgentHost` removes a
+  settings file that holds no valid settings after its confirmation. A settings file that cannot be written after the
+  enrolment (exit -5, with the revoke hint) and a JSON answer of a service that is no object (exit -3, -4 or -5) end
+  with a one-line refusal, never a stack trace. Deployments need ai-services
+  `AgentHosts:AllowedHosts` and the identity `ClientProvisioning` prefix `agent-host-` (without it enrolment fails with
+  502); see `docs/platform-files-and-communication.md`.
 - AB#11118 New: `DeployWorkload`, `UndeployWorkload` and `UpdateWorkloadChartVersion` handle an `AgentHostWorkload`
   (System.Communication 4.29.0) through its own CK method client; before, such a workload was refused as an unknown type. Their
   help texts name AgentHost (host client rotated on deploy, EnableAi first; revoked on undeploy). GraphQlDtos imports

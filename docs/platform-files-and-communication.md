@@ -217,6 +217,44 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
+## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
+
+These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,
+`SetAgentHostTranscriptPublishing`) uses the signed-in user's token.
+
+- **One host per context.** `AgentHostService` binds the context's AI service URL, identity service URL and tenant at
+  enrolment and writes the non-secret settings to `agent-hosts/<context>.json` next to `contexts.json` (mode 0600).
+  `RemoveContext` refuses while a host is enrolled for the context (a context name that cannot name a settings file has
+  no host and is removed as before). `RemoveAgentHost` also removes a settings file that holds no valid settings, after
+  its confirmation (`-y`); the Keychain item of that host may then remain.
+- **Machine (Mac).** `EnrolAgentHost -w wks-1` redeems the one-time code (anonymous `POST {tenant}/v1/agentHosts/enrol`) and
+  keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account
+  `<tenant>/<workstation>/<hash of context name and identity URL>`, the context as item comment, so contexts never share
+  an item); `--keychain` selects a separate keychain file (a local test stack). `-k Pc` is refused with exit -1 until a
+  Windows store exists (AB#11178).
+- **Container.** `EnrolAgentHost -k Container --client-file <path> --host-id <workload rtId>` takes a client-credentials
+  token of the per-workload client in the mounted file and calls `POST {tenant}/v1/agentHosts/enrol` with
+  `{hostKind: "Container", hostId, osFamily, capabilities, pluginVersion}`; the AI service answers with the host's
+  `workstationId`. Nothing is stored but the path. The client file must be owner-only, no group or other permission
+  bits (e.g. 0400 or 0600; a Secret volume with `defaultMode: 0400` and no fsGroup on that mount); a file with any
+  group or other bit is refused.
+- **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
+  `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Output and exit codes.** The four commands are in `MachineReadableOutput.CommandNames`: standard output holds only the
+  result line (status: the settings JSON), log lines go to standard error. Exit codes: 0 ok, -1 invalid argument, -2
+  context incomplete, -3 the AI service refused, -4 the identity service refused the host client, -5 any other refusal,
+  **-9 not enrolled**; never 2.
+- **Server-side prerequisites (deployment, not octo-cli).** Enrolment works only when the target environment has both:
+  1. **ai-services** `AgentHosts:AllowedHosts` admits the host (entries `<tenant>/<workstation>/<owner>`, e.g.
+     `acme/wks-1/jdoe`, the form used on the lane stack); without it the AI service refuses the enrolment.
+  2. **identity-services** `Identity:ClientProvisioning:AllowedClientIdPrefixes` contains `agent-host-`: the AI service
+     provisions the host client `agent-host-<workstation>` through the identity service. Without the prefix the
+     provisioner step is refused with `METHOD_FORBIDDEN` and the enrolment ends with HTTP **502** (seen on the lane stack
+     of AB#11177). The Helm values of every cluster that runs agent hosts need both (AB#11114, AB#11118).
+- **Command reference.** The four pages are generated, not committed: the CI step `devops-build/createCommandReference.ps1`
+  writes them to `bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/<Verb>.md`
+  (`AgentHostCommandReferenceTests` renders them from the command source).
+
 ## Agent commands: CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents
 
 `Ai/Agents/*AgentCommand.cs`, `GetAgentsCommand.cs`, shared part `AgentMcp.cs`.
