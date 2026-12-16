@@ -241,6 +241,9 @@ public class CommunicationWave3MethodCommandTests
     [InlineData("System.Communication/Adapter-2", "Adapter")]
     [InlineData("System.Communication/AdapterPool-2", "AdapterPool")]
     [InlineData("System.Communication/Application-3", "Application")]
+    [InlineData("System.Communication/AgentHostWorkload-1", "AgentHost")]
+    [InlineData("System.Communication/AgentHostWorkload", "AgentHost")]
+    [InlineData("System.Ai/AgentHost-1", null)]
     [InlineData("System.Communication/Pipeline-1", null)]
     [InlineData("System.Communication/Adapter-", null)]
     [InlineData("Other.Model/Adapter-1", null)]
@@ -386,7 +389,7 @@ public class CommunicationWave3MethodCommandTests
         var ex = await Assert.ThrowsAsync<ServiceClientException>(() =>
             Create(typeof(UpdateWorkloadChartVersionCommand), ["-id", WorkloadRtId, "-cv", "1.2.3"]).Execute());
 
-        Assert.Contains("no Adapter, AdapterPool or Application", ex.Message);
+        Assert.Contains("no Adapter, AdapterPool, Application or AgentHostWorkload", ex.Message);
         Assert.Empty(_requests);
     }
 
