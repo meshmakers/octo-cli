@@ -231,7 +231,9 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
 - **Container.** `EnrolAgentHost -k Container --client-file <path> --host-id <workload rtId>` takes a client-credentials
   token of the per-workload client in the mounted file and calls `POST {tenant}/v1/agentHosts/enrol` with
   `{hostKind: "Container", hostId, osFamily, capabilities, pluginVersion}`; the AI service answers with the host's
-  `workstationId`. Nothing is stored but the path. The Secret volume must give the file mode 0400 or 0600.
+  `workstationId`. Nothing is stored but the path. The client file must be owner-only, no group or other permission
+  bits (e.g. 0400 or 0600; a Secret volume with `defaultMode: 0400` and no fsGroup on that mount); a file with any
+  group or other bit is refused.
 - **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
   `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
 - **Output and exit codes.** The four commands are in `MachineReadableOutput.CommandNames`: standard output holds only the

@@ -9,9 +9,9 @@ All notable changes to octo-cli are listed here. Newest first.
   Mac enrols with the owner's one-time code from standard input or a hidden prompt (never an argument) and keeps the host
   secret only in the macOS Keychain (secret passed to `security` on standard input, child environment PATH and HOME only);
   without a supported credential store enrolment is refused. A container enrols with `--kind Container --client-file
-  <path> --host-id <workload id>`: the client file is read on every call, refused when group or others can read it, and
-  never copied. Calls go only to the configured AI and identity services, over https (plain http only to this machine),
-  never through a redirect. Standard output holds only the result line; exit codes 0, -1, -2, -3, -4, -5 and the new
+  <path> --host-id <workload id>`: the client file is read on every call, must be owner-only, no group or other
+  permission bits (e.g. 0400 or 0600), and is never copied. Calls go only to the configured AI and identity services,
+  over https (plain http only to this machine), never through a redirect. Standard output holds only the result line; exit codes 0, -1, -2, -3, -4, -5 and the new
   **-9 not enrolled**. `RemoveContext` refuses while a host is enrolled for the context. Deployments need ai-services
   `AgentHosts:AllowedHosts` and the identity `ClientProvisioning` prefix `agent-host-` (without it enrolment fails with
   502); see `docs/platform-files-and-communication.md`.
