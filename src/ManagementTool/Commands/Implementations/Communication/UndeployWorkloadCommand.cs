@@ -20,7 +20,8 @@ internal class UndeployWorkloadCommand : ServiceClientOctoCommand<ICommunication
         IAuthenticationService authenticationService,
         IConfirmationService confirmationService)
         : base(logger, Constants.CommunicationServicesGroup, "UndeployWorkload",
-            "Undeploys one workload (Adapter or Application) through its parent deployment site. Destructive — the operator helm-uninstalls the chart.",
+            "Undeploys one workload (Adapter, Application or AgentHost) through its parent deployment site. " +
+            "Destructive — the operator helm-uninstalls the chart. An AgentHost's host client is revoked first.",
             options, communicationServicesClient, authenticationService)
     {
         _methods = new CommunicationMethodCall(tenantClient, authenticationService, logger);
