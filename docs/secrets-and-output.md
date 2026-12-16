@@ -107,7 +107,14 @@ line, the settings file or an exception text.
 - macOS: `MacKeychainAgentHostSecretStore` passes the secret to `/usr/bin/security -i` on standard input, deletes an
   existing item first and never adds `-A` or `-T`. `AgentHostProcessRunner` starts every child with an environment of
   PATH and HOME only. Without a supported store (`UnsupportedAgentHostSecretStore`) enrolment is refused; there is no
-  plain-text fallback.
+  plain-text fallback. `-k Pc` is refused (exit -1) on every platform until the Windows store exists (AB#11178).
+- The Keychain account is `<tenant>/<workstation>/<hash>`, the hash taken over the context name and the identity
+  service URL, so two contexts with the same tenant and workstation never share an item; the item carries its context
+  as comment, and enrolment is refused (before the code is read) when an item of another context holds the account.
+- **Residual:** the item's access list trusts `/usr/bin/security`, which created it. Any process of the same macOS user
+  can therefore read the secret with `security find-generic-password -w` without a prompt. The Keychain protects the
+  secret at rest and from other users, not from code that already runs as the host's user; treat the host user account
+  as the trust boundary.
 - Container: `AgentHostClientFile` reads `{clientId, clientSecret}` on every call, refuses a file readable by group or
   others (Unix) and copies nothing.
 - `AgentHostChannel` never follows a redirect, sends only to the origin of the configured AI and identity services, binds

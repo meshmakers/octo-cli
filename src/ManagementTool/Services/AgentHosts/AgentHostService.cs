@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
@@ -30,8 +32,20 @@ public sealed class AgentHostService(
     /// <summary>Exit code when no host is enrolled for the context.</summary>
     public const int NotEnrolledExitCode = -9;
 
-    /// <summary>The account of a machine's secret in the credential store.</summary>
-    public static string Account(AgentHostSettings settings) => $"{settings.TenantId}/{settings.WorkstationId}";
+    /// <summary>
+    ///     The account of a machine's secret in the credential store: tenant, workstation and a hash of the context name
+    ///     (lower case, as its settings file) and the identity service URL, so two contexts with the same tenant and
+    ///     workstation never share an item.
+    /// </summary>
+    public static string Account(string contextName, AgentHostSettings settings)
+    {
+        var binding = Encoding.UTF8.GetBytes(contextName.ToLowerInvariant() + "\n" + settings.IdentityServiceUrl);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(binding))[..16];
+        return $"{settings.TenantId}/{settings.WorkstationId}/{hash}";
+    }
+
+    /// <summary>The owner mark of a machine's credential-store item: the context it belongs to.</summary>
+    public static string Owner(string contextName) => $"octo-cli context {contextName.ToLowerInvariant()}";
 
     /// <summary>
     ///     Enrols this machine (Mac): checks the target, the settings folder and the credential store, then reads the code
@@ -43,6 +57,12 @@ public sealed class AgentHostService(
         if (kind == AgentHostKind.Container)
         {
             throw new ArgumentException("Use EnrolContainerAsync for a container host.", nameof(kind));
+        }
+
+        if (kind == AgentHostKind.Pc)
+        {
+            throw new CommandExitException(-1,
+                "--kind Pc is not supported yet: there is no Windows credential store for the host secret (AB#11178); nothing was enrolled.");
         }
 
         var (ai, identity, tenant) = CheckTarget(target);
@@ -60,6 +80,15 @@ public sealed class AgentHostService(
         RefuseWhenEnrolled(target.ContextName);
         settingsStore.EnsureWritable(target.ContextName);
         await secretStore.EnsureWritableAsync(draft.Keychain, cancellationToken);
+        var account = Account(target.ContextName, draft);
+        var owner = Owner(target.ContextName);
+        var existingOwner = await secretStore.OwnerAsync(account, draft.Keychain, cancellationToken);
+        if (existingOwner != null && existingOwner != owner)
+        {
+            throw new ToolException(
+                $"{secretStore.Name} holds an item of another context under this host's account; nothing was enrolled. "
+                + "Run RemoveAgentHost in the context it belongs to, or enrol under another workstation id.");
+        }
 
         var code = readCode();
         var body = new JsonObject
@@ -77,7 +106,7 @@ public sealed class AgentHostService(
 
         try
         {
-            await secretStore.StoreAsync(Account(draft), secret, draft.Keychain, cancellationToken);
+            await secretStore.StoreAsync(account, secret, owner, draft.Keychain, cancellationToken);
         }
         catch (ToolException e)
         {
@@ -86,18 +115,9 @@ public sealed class AgentHostService(
                 + "(RevokeAgentHost) and enrol again under a new workstation id.");
         }
 
-        var settings = draft with { ClientId = clientId };
-        try
-        {
-            settingsStore.Save(target.ContextName, settings);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new ToolException(
-                $"The settings file could not be written ({e.GetType().Name}). The host is enrolled and its secret is in "
-                + $"{secretStore.Name}, but this machine cannot use it: ask the owner to revoke {workstationId} "
-                + "(RevokeAgentHost), run RemoveAgentHost and enrol again under a new workstation id.");
-        }
+        SaveEnrolled(target.ContextName, draft with { ClientId = clientId },
+            $"The host is enrolled and its secret is in {secretStore.Name}, but this machine cannot use it: ask the owner "
+            + $"to revoke {workstationId} (RevokeAgentHost), run RemoveAgentHost and enrol again under a new workstation id.");
 
         return $"enrolled {workstationId} in {tenant} as {clientId}; secret stored in {secretStore.Name} only";
     }
@@ -133,11 +153,13 @@ public sealed class AgentHostService(
             throw new ToolException("The AI service answered the container enrolment without a valid workstation id.");
         }
 
-        settingsStore.Save(target.ContextName, new AgentHostSettings
-        {
-            Kind = AgentHostKind.Container, AiServiceUrl = ai.ToString(), IdentityServiceUrl = identity.ToString(),
-            TenantId = tenant, WorkstationId = workstation, HostId = hostId, ClientFile = clientFile
-        });
+        SaveEnrolled(target.ContextName, new AgentHostSettings
+            {
+                Kind = AgentHostKind.Container, AiServiceUrl = ai.ToString(), IdentityServiceUrl = identity.ToString(),
+                TenantId = tenant, WorkstationId = workstation, HostId = hostId, ClientFile = clientFile
+            },
+            $"The container host {workstation} is enrolled in the tenant, but this machine cannot use it: ask the owner "
+            + $"to revoke {workstation} (RevokeAgentHost) and enrol again once the settings folder can be written.");
         return $"enrolled container host {workstation} ({hostId}) in {tenant}; client read from {clientFile}, nothing stored";
     }
 
@@ -163,7 +185,7 @@ public sealed class AgentHostService(
             }
 
             clientId = settings.ClientId ?? throw NotEnrolled(contextName, "no client id in the settings");
-            secret = await secretStore.ReadAsync(Account(settings), settings.Keychain, cancellationToken)
+            secret = await secretStore.ReadAsync(Account(contextName, settings), settings.Keychain, cancellationToken)
                      ?? throw NotEnrolled(contextName, $"no item in {secretStore.Name}");
         }
 
@@ -191,13 +213,40 @@ public sealed class AgentHostService(
         var item = "no store item (container)";
         if (settings.Kind != AgentHostKind.Container)
         {
-            var removed = await secretStore.DeleteAsync(Account(settings), settings.Keychain, cancellationToken);
+            var removed = await secretStore.DeleteAsync(Account(contextName, settings), settings.Keychain,
+                cancellationToken);
             item = removed ? $"item in {secretStore.Name} removed" : $"no item in {secretStore.Name}";
         }
 
         settingsStore.Delete(contextName);
         return $"removed {settings.WorkstationId} from this machine: {item}, settings removed; "
                + "the tenant side stays until RevokeAgentHost";
+    }
+
+    /// <summary>
+    ///     Removes a settings file that cannot be read as valid settings (RemoveAgentHost after its confirmation). The
+    ///     credential-store item cannot be named without valid settings, so it may stay.
+    /// </summary>
+    public string RemoveInvalidSettings(string contextName)
+    {
+        settingsStore.Delete(contextName);
+        return $"removed the invalid agent host settings of context '{contextName}' from this machine; a credential-store "
+               + $"item of the host (service {MacKeychainAgentHostSecretStore.ServiceName}) may remain, and the tenant side "
+               + "stays until RevokeAgentHost";
+    }
+
+    private void SaveEnrolled(string contextName, AgentHostSettings settings, string hint)
+    {
+        try
+        {
+            settingsStore.Save(contextName, settings);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // any failure after the code was redeemed: a refusal with the way out, never a stack trace
+            var reason = e is ToolException ? e.Message : $"{e.GetType().Name}.";
+            throw new ToolException($"The settings file could not be written: {reason} {hint}");
+        }
     }
 
     private async Task<string> TokenAsync(Uri identity, string clientId, string secret, string tenant,

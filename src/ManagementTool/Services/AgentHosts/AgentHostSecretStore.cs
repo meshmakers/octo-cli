@@ -18,8 +18,18 @@ public interface IAgentHostSecretStore
     /// <exception cref="ToolException">No supported store, or it cannot be written.</exception>
     Task EnsureWritableAsync(string? keychain, CancellationToken cancellationToken = default);
 
-    /// <summary>Stores the secret under <paramref name="account" />, replacing an item that exists.</summary>
-    Task StoreAsync(string account, string secret, string? keychain, CancellationToken cancellationToken = default);
+    /// <summary>
+    ///     Stores the secret under <paramref name="account" />, marked with <paramref name="owner" /> (the context it
+    ///     belongs to), replacing an item that exists.
+    /// </summary>
+    Task StoreAsync(string account, string secret, string owner, string? keychain,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The owner mark of the item under <paramref name="account" /> (empty when it has none), or null when there is no
+    ///     item. Reads attributes only, never the secret.
+    /// </summary>
+    Task<string?> OwnerAsync(string account, string? keychain, CancellationToken cancellationToken = default);
 
     /// <summary>The secret, or null when there is no item.</summary>
     Task<string?> ReadAsync(string account, string? keychain, CancellationToken cancellationToken = default);
@@ -44,8 +54,12 @@ public sealed class UnsupportedAgentHostSecretStore : IAgentHostSecretStore
         throw new ToolException(Refusal);
 
     /// <inheritdoc />
-    public Task StoreAsync(string account, string secret, string? keychain,
+    public Task StoreAsync(string account, string secret, string owner, string? keychain,
         CancellationToken cancellationToken = default) => throw new ToolException(Refusal);
+
+    /// <inheritdoc />
+    public Task<string?> OwnerAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
+        throw new ToolException(Refusal);
 
     /// <inheritdoc />
     public Task<string?> ReadAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
@@ -137,7 +151,7 @@ public sealed partial class MacKeychainAgentHostSecretStore(IAgentHostProcessRun
     }
 
     /// <inheritdoc />
-    public async Task StoreAsync(string account, string secret, string? keychain,
+    public async Task StoreAsync(string account, string secret, string owner, string? keychain,
         CancellationToken cancellationToken = default)
     {
         if (!AgentHostValues.MachineSecret().IsMatch(secret))
@@ -146,11 +160,16 @@ public sealed partial class MacKeychainAgentHostSecretStore(IAgentHostProcessRun
         }
 
         CheckAccount(account);
+        if (!OwnerPattern().IsMatch(owner))
+        {
+            throw new ToolException("Invalid keychain item owner.");
+        }
+
         keychain = CheckKeychain(keychain);
         await DeleteAsync(account, keychain, cancellationToken);
         var target = keychain != null ? $" \"{keychain}\"" : string.Empty;
         var command =
-            $"add-generic-password -s {ServiceName} -a \"{account}\" -l \"OctoMesh agent host\" -w \"{secret}\"{target}\n";
+            $"add-generic-password -s {ServiceName} -a \"{account}\" -l \"OctoMesh agent host\" -j \"{owner}\" -w \"{secret}\"{target}\n";
         var result = await runner.RunAsync(SecurityTool, ["-i"], command, cancellationToken);
         if (result.ExitCode != 0 || !await ExistsAsync(account, keychain, cancellationToken))
         {
@@ -199,6 +218,29 @@ public sealed partial class MacKeychainAgentHostSecretStore(IAgentHostProcessRun
         };
     }
 
+    /// <inheritdoc />
+    public async Task<string?> OwnerAsync(string account, string? keychain,
+        CancellationToken cancellationToken = default)
+    {
+        CheckAccount(account);
+        keychain = CheckKeychain(keychain);
+        // attributes only, never -w or -g: the secret is not read here
+        var result = await runner.RunAsync(SecurityTool,
+            ["find-generic-password", "-s", ServiceName, "-a", account, .. Target(keychain)], null, cancellationToken);
+        if (result.ExitCode == ItemNotFoundExitCode)
+        {
+            return null;
+        }
+
+        if (result.ExitCode != 0)
+        {
+            throw new ToolException($"Reading the Keychain item failed (exit {result.ExitCode}).");
+        }
+
+        var comment = CommentAttribute().Match(result.StandardOutput);
+        return comment.Success ? comment.Groups[1].Value : string.Empty;
+    }
+
     private async Task<bool> ExistsAsync(string account, string? keychain, CancellationToken cancellationToken)
     {
         // attributes only, never -w: the secret is not read here
@@ -217,8 +259,15 @@ public sealed partial class MacKeychainAgentHostSecretStore(IAgentHostProcessRun
         }
     }
 
-    [GeneratedRegex("^[a-z0-9_/-]{3,100}$")]
+    [GeneratedRegex("^[a-z0-9_/-]{3,140}$")]
     private static partial Regex AccountPattern();
+
+    [GeneratedRegex("^octo-cli context [a-z0-9][a-z0-9._-]{0,63}$")]
+    private static partial Regex OwnerPattern();
+
+    // the comment attribute in the attribute listing of find-generic-password:  "icmt"<blob>="octo-cli context lane"
+    [GeneratedRegex("^\\s*\"icmt\"<blob>=\"([^\"\\r\\n]*)\"\\s*$", RegexOptions.Multiline)]
+    private static partial Regex CommentAttribute();
 
     [GeneratedRegex("[\"\\\\\\x00-\\x1f\\x7f]|\\s-")]
     private static partial Regex UnsafeKeychainCharacters();

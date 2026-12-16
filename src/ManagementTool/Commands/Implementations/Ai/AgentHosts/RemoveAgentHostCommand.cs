@@ -45,13 +45,33 @@ internal class RemoveAgentHostCommand : Command<OctoToolOptions>
             Notes:
             [
                 "Local only: the host stays enrolled in the tenant until its owner runs RevokeAgentHost.",
-                "When the Keychain item cannot be removed (locked keychain), the settings are kept so the command can run again. Exit code -9 when no host is enrolled for the context."
+                "When the Keychain item cannot be removed (locked keychain), the settings are kept so the command can run again. Exit code -9 when no host is enrolled for the context.",
+                "A settings file that holds no valid settings is removed after the confirmation (or with -y); a Keychain item of that host may then remain under the service octo-cli.agent-host."
             ]);
 
     public override async Task Execute()
     {
         var contextName = AgentHostContext.Name(_contextManager);
-        var settings = _service.Status(contextName);
+        AgentHostSettings settings;
+        try
+        {
+            settings = _service.Status(contextName);
+        }
+        catch (InvalidAgentHostSettingsException e)
+        {
+            // a corrupt file must not block RemoveAgentHost and with it RemoveContext
+            Logger.LogWarning("{Message}", e.Message);
+            if (!CommandArgumentValue.IsArgumentUsed(_yesArg) &&
+                !_confirmationService.Confirm(
+                    $"remove the invalid agent host settings of context '{contextName}' from this machine?"))
+            {
+                throw ToolException.OperationCancelledByUser();
+            }
+
+            _consoleService.WriteLine(_service.RemoveInvalidSettings(contextName));
+            return;
+        }
+
         if (!CommandArgumentValue.IsArgumentUsed(_yesArg) &&
             !_confirmationService.Confirm(
                 $"remove agent host '{settings.WorkstationId}' of context '{contextName}' from this machine?"))

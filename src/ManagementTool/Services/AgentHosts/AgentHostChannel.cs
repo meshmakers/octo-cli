@@ -72,7 +72,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             throw new ToolException($"The identity discovery failed (HTTP {(int)status}).");
         }
 
-        var tokenUrl = node?["token_endpoint"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var tokenUrl = Member(node, "token_endpoint");
         var tokenEndpoint = AgentHostRules.CheckUrl(tokenUrl, "The token endpoint of the identity service");
         if (!AgentHostRules.SameOrigin(tokenEndpoint, identityServiceUrl))
         {
@@ -105,9 +105,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         var (status, node) = await SendAsync(request, identityServiceUrl, "the identity service", cancellationToken);
-        var token = status == HttpStatusCode.OK && node?["access_token"] is JsonValue v && v.TryGetValue<string>(out var s)
-            ? s
-            : null;
+        var token = status == HttpStatusCode.OK ? Member(node, "access_token") : null;
         if (string.IsNullOrEmpty(token))
         {
             throw new CommandExitException(AuthenticationExitCode,
@@ -139,10 +137,17 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             return answer;
         }
 
-        var detail = AgentHostValues.Safe(node?["detail"] is JsonValue d && d.TryGetValue<string>(out var t) ? t : null);
+        var detail = AgentHostValues.Safe(Member(node, "detail"));
         throw new CommandExitException(ServiceExitCode,
             $"The AI service refused {what} (HTTP {(int)status})" + (detail != null ? $": {detail}" : "."));
     }
+
+    /// <summary>
+    ///     A string member of a JSON object answer, or null - also when the answer is an array, a number or a string
+    ///     (indexing those by name would throw and end in a stack trace).
+    /// </summary>
+    private static string? Member(JsonNode? node, string name) =>
+        node is JsonObject o && o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private async Task<(HttpStatusCode Status, JsonNode? Node)> SendAsync(HttpRequestMessage request, Uri configured,
         string service, CancellationToken cancellationToken)
@@ -176,9 +181,12 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
             try
             {
-                return (response.StatusCode, string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text));
+                var node = string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+                // an object is materialised lazily: a duplicate member would throw later, at the first read
+                _ = (node as JsonObject)?.Count;
+                return (response.StatusCode, node);
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
             {
                 return (response.StatusCode, null);
             }

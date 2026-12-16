@@ -224,10 +224,14 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
 
 - **One host per context.** `AgentHostService` binds the context's AI service URL, identity service URL and tenant at
   enrolment and writes the non-secret settings to `agent-hosts/<context>.json` next to `contexts.json` (mode 0600).
-  `RemoveContext` refuses while a host is enrolled for the context.
+  `RemoveContext` refuses while a host is enrolled for the context (a context name that cannot name a settings file has
+  no host and is removed as before). `RemoveAgentHost` also removes a settings file that holds no valid settings, after
+  its confirmation (`-y`); the Keychain item of that host may then remain.
 - **Machine (Mac).** `EnrolAgentHost -w wks-1` redeems the one-time code (anonymous `POST {tenant}/v1/agentHosts/enrol`) and
-  keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account `<tenant>/<workstation>`);
-  `--keychain` selects a separate keychain file (a local test stack). `-k Pc` is refused until a Windows store exists.
+  keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account
+  `<tenant>/<workstation>/<hash of context name and identity URL>`, the context as item comment, so contexts never share
+  an item); `--keychain` selects a separate keychain file (a local test stack). `-k Pc` is refused with exit -1 until a
+  Windows store exists (AB#11178).
 - **Container.** `EnrolAgentHost -k Container --client-file <path> --host-id <workload rtId>` takes a client-credentials
   token of the per-workload client in the mounted file and calls `POST {tenant}/v1/agentHosts/enrol` with
   `{hostKind: "Container", hostId, osFamily, capabilities, pluginVersion}`; the AI service answers with the host's

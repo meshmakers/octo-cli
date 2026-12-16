@@ -111,6 +111,13 @@ public static partial class AgentHostValues
         detail != null && SafeDetail().IsMatch(detail) && !SecretLike().IsMatch(detail) ? detail : null;
 }
 
+/// <summary>
+///     The settings file of a context exists but holds no valid settings. RemoveAgentHost removes such a file after its
+///     confirmation; every other command is refused.
+/// </summary>
+public sealed class InvalidAgentHostSettingsException(string path, string reason)
+    : ToolException($"The agent host settings file {path} is not valid ({reason.TrimEnd('.')}); run RemoveAgentHost to remove it, then enrol again.");
+
 /// <summary>Reads, writes and deletes the settings file of the host bound to an octo-cli context.</summary>
 public interface IAgentHostSettingsStore
 {
@@ -118,7 +125,8 @@ public interface IAgentHostSettingsStore
     string PathFor(string contextName);
 
     /// <summary>The settings, or null when no host is enrolled for the context.</summary>
-    /// <exception cref="ToolException">The file exists but is unreadable or invalid.</exception>
+    /// <exception cref="InvalidAgentHostSettingsException">The file exists but holds no valid settings.</exception>
+    /// <exception cref="ToolException">The file exists but is unreadable.</exception>
     AgentHostSettings? Load(string contextName);
 
     /// <summary>Checks that the settings folder can be written (before a single-use code is spent).</summary>
@@ -200,10 +208,18 @@ public sealed class AgentHostSettingsStore : IAgentHostSettingsStore
 
         if (settings == null)
         {
-            throw new ToolException($"The agent host settings file {path} is not valid; remove the host and enrol again.");
+            throw new InvalidAgentHostSettingsException(path, "it is not a settings document");
         }
 
-        AgentHostRules.CheckSettings(settings);
+        try
+        {
+            AgentHostRules.CheckSettings(settings);
+        }
+        catch (ToolException e)
+        {
+            throw new InvalidAgentHostSettingsException(path, e.Message);
+        }
+
         return settings;
     }
 

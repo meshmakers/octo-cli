@@ -38,8 +38,8 @@ internal class RemoveContextCommand : Command<OctoToolOptions>
         }
 
         // The host secret of an enrolled agent host is keyed to this context; removing the context alone would leave
-        // it orphaned in the credential store.
-        if (_agentHostSettings?.Load(name) is { } host)
+        // it orphaned in the credential store. A name that cannot name a settings file has no host enrolled.
+        if (AgentHostValues.ContextName().IsMatch(name) && _agentHostSettings?.Load(name) is { } host)
         {
             throw new ToolException(
                 $"An agent host ({host.WorkstationId}) is enrolled for context '{name}'; run RemoveAgentHost --context {name} first.");

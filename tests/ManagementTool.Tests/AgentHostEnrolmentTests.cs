@@ -54,6 +54,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
     private readonly FakeSecretConsole _console = new() { IsInputRedirected = true };
     private readonly IConfirmationService _confirm = A.Fake<IConfirmationService>();
     private readonly AgentHostSettingsStore _settings;
+    private string _activeContext = Context;
 
     public AgentHostEnrolmentTests()
     {
@@ -90,7 +91,11 @@ public sealed class AgentHostEnrolmentTests : IDisposable
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(["enrolled wks-1 in acme as agent-host-wks-1; secret stored in the test store only"], run.StdoutLines);
-        Assert.Equal(_secret, _store.Items[$"{Tenant}/wks-1"]);
+        var item = Assert.Single(_store.Items);
+        Assert.Equal(_secret, item.Value);
+        Assert.Equal(AgentHostService.Account(Context, _settings.Load(Context)!), item.Key);
+        Assert.StartsWith($"{Tenant}/wks-1/", item.Key);
+        Assert.Equal("octo-cli context lane", _store.Owners[item.Key]);
         var enrol = Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/enrol");
         Assert.Null(enrol.Authorization);
         var body = JsonNode.Parse(enrol.Body)!;
@@ -171,12 +176,89 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         _console.StandardInput = _code + "\n";
         var store = new UnsupportedAgentHostSecretStore();
 
-        var run = await RunAsync(Enrol(store, "-w", "wks-1", "-k", "Pc"));
+        var run = await RunAsync(Enrol(store, "-w", "wks-1", "-k", "Mac"));
 
         Assert.Equal(-5, run.ExitCode);
         Assert.Contains("never written to a file", run.All);
         Assert.Empty(_stub.Requests);
         Assert.False(File.Exists(_settings.PathFor(Context)));
+    }
+
+    [Fact]
+    public async Task Enrol_KindPc_IsRefusedWithMinusOne_EvenWithTheMacStore_BeforeAnythingHappens()
+    {
+        _console.StandardInput = _code + "\n";
+        var runner = new RecordingProcessRunner();
+
+        var run = await RunAsync(Enrol(new MacKeychainAgentHostSecretStore(runner), "-w", "wks-1", "-k", "Pc"));
+
+        Assert.Equal(-1, run.ExitCode);
+        Assert.Contains("AB#11178", run.All);
+        Assert.Empty(runner.Calls); // no Keychain call at all
+        Assert.Equal(0, _console.StandardInputReads);
+        Assert.Empty(_stub.Requests);
+        Assert.False(File.Exists(_settings.PathFor(Context)));
+    }
+
+    // ------------------------------------------------------------------ two contexts never share a Keychain item
+
+    [Fact]
+    public async Task TwoContexts_SameTenantAndWorkstation_KeepSeparateItems_AndEachUsesAndRemovesOnlyItsOwn()
+    {
+        await EnrolMachineAsync();
+        var secretB = Canary43();
+        _stub.EnrolAnswer = (HttpStatusCode.Created,
+            $"{{\"workstationId\":\"wks-1\",\"clientId\":\"agent-host-wks-1\",\"clientSecret\":\"{secretB}\"}}");
+        _activeContext = "lane-b";
+        await EnrolMachineAsync();
+
+        Assert.Equal(2, _store.Items.Count);
+        var accountA = AgentHostService.Account(Context, _settings.Load(Context)!);
+        var accountB = AgentHostService.Account("lane-b", _settings.Load("lane-b")!);
+        Assert.NotEqual(accountA, accountB);
+        Assert.Equal(_secret, _store.Items[accountA]);
+        Assert.Equal(secretB, _store.Items[accountB]);
+
+        _activeContext = Context;
+        Assert.Equal(0, (await RunAsync(Heartbeat())).ExitCode);
+        var token = Assert.Single(_stub.Requests, r => r.Path == "/connect/token");
+        Assert.Contains("client_secret=" + _secret, token.Body);
+        Assert.DoesNotContain(secretB, token.Body);
+
+        Assert.Equal(0, (await RunAsync(Remove("-y"))).ExitCode);
+        Assert.False(_store.Items.ContainsKey(accountA));
+        Assert.Equal(secretB, _store.Items[accountB]);
+        Assert.True(File.Exists(_settings.PathFor("lane-b")));
+    }
+
+    [Fact]
+    public async Task Enrol_WhenAnItemOfAnotherContextHoldsTheAccount_IsRefusedBeforeTheCodeIsRead()
+    {
+        var account = AgentHostService.Account(Context, MachineSettings());
+        _store.Items[account] = "planted-" + Guid.NewGuid().ToString("N");
+        _store.Owners[account] = "octo-cli context other";
+        _console.StandardInput = _code + "\n";
+
+        var run = await RunAsync(Enrol("-w", "wks-1"));
+
+        Assert.Equal(-5, run.ExitCode);
+        Assert.Contains("another context", run.All);
+        Assert.Equal(0, _console.StandardInputReads);
+        Assert.Empty(_stub.Requests);
+        Assert.Equal("octo-cli context other", _store.Owners[account]);
+        Assert.False(File.Exists(_settings.PathFor(Context)));
+    }
+
+    [Fact]
+    public async Task Enrol_WhenALeftoverItemOfTheSameContextHoldsTheAccount_ReplacesIt()
+    {
+        var account = AgentHostService.Account(Context, MachineSettings());
+        _store.Items[account] = "leftover-" + Guid.NewGuid().ToString("N");
+        _store.Owners[account] = "octo-cli context lane";
+
+        await EnrolMachineAsync();
+
+        Assert.Equal(_secret, Assert.Single(_store.Items).Value);
     }
 
     // ------------------------------------------------------------------ criterion 2: container, non-interactive
@@ -501,6 +583,58 @@ public sealed class AgentHostEnrolmentTests : IDisposable
     }
 
     [Fact]
+    public async Task Remove_InvalidSettingsFile_IsRemovedAfterConfirmation_ThenRemoveContextWorks()
+    {
+        var path = _settings.PathFor(Context);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "{ not json", TestContext.Current.CancellationToken);
+        A.CallTo(() => _confirm.Confirm(A<string>._)).Returns(false);
+
+        var declined = await RunAsync(Remove());
+
+        Assert.Equal(-5, declined.ExitCode);
+        Assert.True(File.Exists(path));
+        Assert.Equal(-5, (await RunAsync(Status())).ExitCode);
+        Assert.Equal(-5, (await RunAsync(RemoveContext(Context, out var refused))).ExitCode);
+        A.CallTo(() => refused.RemoveContext(A<string>._)).MustNotHaveHappened();
+
+        var run = await RunAsync(Remove("-y"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains("invalid agent host settings", Assert.Single(run.StdoutLines));
+        Assert.False(File.Exists(path));
+        Assert.Equal(0, (await RunAsync(RemoveContext(Context, out var contexts))).ExitCode);
+        A.CallTo(() => contexts.RemoveContext(Context)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Remove_SettingsBreakingARule_CountAsInvalid_AndAreRemoved()
+    {
+        await EnrolMachineAsync();
+        var path = _settings.PathFor(Context);
+        var text = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(path, text.Replace("\"acme\"", "\"Not A Tenant\""),
+            TestContext.Current.CancellationToken);
+
+        var run = await RunAsync(Remove("-y"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("my context")]
+    [InlineData(".dot-first")]
+    [InlineData("ctx/with/slash")]
+    public async Task RemoveContext_WithANameThatCannotNameASettingsFile_IsRemoved(string name)
+    {
+        var run = await RunAsync(RemoveContext(name, out var contexts));
+
+        Assert.Equal(0, run.ExitCode);
+        A.CallTo(() => contexts.RemoveContext(name)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
     public async Task RemoveContext_WhileAHostIsEnrolled_IsRefused()
     {
         await EnrolMachineAsync();
@@ -520,7 +654,114 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         A.CallTo(() => contexts.RemoveContext(A<string>._)).MustNotHaveHappened();
     }
 
+    // ------------------------------------------------------------------ unexpected failures: one line, no stack trace
+
+    [Theory]
+    [InlineData("machine")]
+    [InlineData("container")]
+    public async Task Enrol_WhenTheSettingsCannotBeSavedAfterTheCodeWasRedeemed_EndsWithMinusFiveAndTheRevokeHint(
+        string kind)
+    {
+        var failing = new FailingSaveSettingsStore(_settings);
+        var service = new AgentHostService(failing, _store, new AgentHostChannel(), new FakeMachine());
+        _console.StandardInput = _code + "\n";
+        string[] args = kind == "machine"
+            ? ["-w", "wks-1"]
+            : ["-k", "Container", "--client-file", ClientFile("agent-host-workload-1", _containerSecret), "--host-id", HostId];
+        if (kind == "container")
+        {
+            _stub.EnrolAnswer = (HttpStatusCode.OK, "{\"workstationId\":\"wl-65f0c0ffee0000000000abcd\"}");
+        }
+
+        var run = await RunAsync(l =>
+        {
+            var command = new EnrolAgentHostCommand(l.CreateLogger<EnrolAgentHostCommand>(), Options(), Contexts(),
+                service, new FakeMachine(), _console, new ConsoleService());
+            command.CommandArgumentValue.ParseLayer(args);
+            return command.Execute;
+        });
+
+        Assert.Equal(-5, run.ExitCode);
+        Assert.Contains("RevokeAgentHost", run.All);
+        Assert.DoesNotContain("Exception information", run.All);
+        Assert.DoesNotContain("   at ", run.All);
+        AssertNowhere(run, _code, _secret, _token, _containerSecret);
+    }
+
+    public static TheoryData<string, int> NonObjectAnswers => new()
+    {
+        { "discovery", -5 }, { "token", -4 }, { "enrolRefusal", -3 }, { "enrolSuccess", -3 }, { "heartbeat", -3 }
+    };
+
+    [Theory]
+    [MemberData(nameof(NonObjectAnswers))]
+    public async Task Abuse_AServiceAnswersJsonThatIsNoObject_EndsWithARefusal_NotAStackTrace(string where, int expected)
+    {
+        RunResult run;
+        switch (where)
+        {
+            case "discovery":
+                await EnrolMachineAsync();
+                _stub.DiscoveryAnswer = (HttpStatusCode.OK, "[\"token_endpoint\"]");
+                run = await RunAsync(Heartbeat());
+                break;
+            case "token":
+                await EnrolMachineAsync();
+                _stub.TokenAnswer = (HttpStatusCode.OK, "[1, 2]");
+                run = await RunAsync(Heartbeat());
+                break;
+            case "enrolRefusal":
+                _stub.EnrolAnswer = (HttpStatusCode.BadRequest, "[\"detail\"]");
+                _console.StandardInput = _code + "\n";
+                run = await RunAsync(Enrol("-w", "wks-1"));
+                break;
+            case "enrolSuccess":
+                _stub.EnrolAnswer = (HttpStatusCode.Created, "\"just a string\"");
+                _console.StandardInput = _code + "\n";
+                run = await RunAsync(Enrol("-w", "wks-1"));
+                break;
+            default:
+                await EnrolMachineAsync();
+                _stub.HeartbeatAnswer = (HttpStatusCode.OK, "{\"a\":1,\"a\":2}");
+                run = await RunAsync(Heartbeat());
+                break;
+        }
+
+        if (where == "heartbeat")
+        {
+            // duplicate members: refused as no answer (-3), or read last-wins where the runtime allows them - never -99
+            Assert.True(run.ExitCode is 0 or -3, $"exit {run.ExitCode}");
+        }
+        else
+        {
+            Assert.Equal(expected, run.ExitCode);
+        }
+
+        Assert.DoesNotContain("Exception information", run.All);
+        AssertNowhere(run, _code, _secret, _token);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private Func<ILoggerFactory, Func<Task>> RemoveContext(string name, out IContextManager contexts)
+    {
+        var manager = A.Fake<IContextManager>();
+        A.CallTo(() => manager.ListContexts()).Returns(new Dictionary<string, ContextEntry> { [name] = new() });
+        contexts = manager;
+        return l =>
+        {
+            var command = new RemoveContextCommand(l.CreateLogger<RemoveContextCommand>(),
+                Microsoft.Extensions.Options.Options.Create(new OctoToolOptions()), manager, _settings);
+            command.CommandArgumentValue.ParseLayer(["-n", name]);
+            return command.Execute;
+        };
+    }
+
+    private AgentHostSettings MachineSettings() => new()
+    {
+        Kind = AgentHostKind.Mac, AiServiceUrl = new Uri(_stub.BaseUrl).ToString(),
+        IdentityServiceUrl = new Uri(_stub.BaseUrl).ToString(), TenantId = Tenant, WorkstationId = "wks-1"
+    };
 
     private async Task EnrolMachineAsync()
     {
@@ -559,7 +800,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
     private IContextManager Contexts()
     {
         var contexts = A.Fake<IContextManager>();
-        A.CallTo(() => contexts.GetEffectiveContextName()).Returns(Context);
+        A.CallTo(() => contexts.GetEffectiveContextName()).ReturnsLazily(() => _activeContext);
         return contexts;
     }
 
@@ -679,6 +920,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
     private sealed class InMemorySecretStore : IAgentHostSecretStore
     {
         public Dictionary<string, string> Items { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> Owners { get; } = new(StringComparer.Ordinal);
         public bool Writable { get; set; } = true;
         public bool Deletable { get; set; } = true;
         public string Name => "the test store";
@@ -686,18 +928,45 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         public Task EnsureWritableAsync(string? keychain, CancellationToken cancellationToken = default) =>
             Writable ? Task.CompletedTask : throw new ToolException("The test store cannot be written.");
 
-        public Task StoreAsync(string account, string secret, string? keychain,
+        public Task StoreAsync(string account, string secret, string owner, string? keychain,
             CancellationToken cancellationToken = default)
         {
             Items[account] = secret;
+            Owners[account] = owner;
             return Task.CompletedTask;
         }
+
+        public Task<string?> OwnerAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Items.ContainsKey(account) ? Owners.GetValueOrDefault(account, string.Empty) : null);
 
         public Task<string?> ReadAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
             Task.FromResult(Items.GetValueOrDefault(account));
 
         public Task<bool> DeleteAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
             Deletable ? Task.FromResult(Items.Remove(account)) : throw new ToolException("The test store item could not be removed.");
+    }
+
+    private sealed class RecordingProcessRunner : IAgentHostProcessRunner
+    {
+        public List<string[]> Calls { get; } = [];
+
+        public Task<AgentHostProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments,
+            string? standardInput, CancellationToken cancellationToken = default)
+        {
+            Calls.Add(arguments.ToArray());
+            return Task.FromResult(new AgentHostProcessResult(0, ""));
+        }
+    }
+
+    /// <summary>The real settings store, but Save fails as an unexpected error would.</summary>
+    private sealed class FailingSaveSettingsStore(IAgentHostSettingsStore inner) : IAgentHostSettingsStore
+    {
+        public string PathFor(string contextName) => inner.PathFor(contextName);
+        public AgentHostSettings? Load(string contextName) => inner.Load(contextName);
+        public void EnsureWritable(string contextName) => inner.EnsureWritable(contextName);
+        public void Save(string contextName, AgentHostSettings settings) =>
+            throw new InvalidOperationException("simulated failure");
+        public bool Delete(string contextName) => inner.Delete(contextName);
     }
 
     private sealed record Recorded(string Method, string Path, string? Authorization, string Body);
@@ -722,6 +991,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         public string? TokenEndpoint { get; set; }
         public string? TokenRedirect { get; set; }
         public string? EnrolRedirect { get; set; }
+        public (HttpStatusCode Status, string Body)? DiscoveryAnswer { get; set; }
         public (HttpStatusCode Status, string Body) TokenAnswer { get; set; } = (HttpStatusCode.OK, "{}");
         public (HttpStatusCode Status, string Body) EnrolAnswer { get; set; } = (HttpStatusCode.OK, "{}");
         public (HttpStatusCode Status, string Body) HeartbeatAnswer { get; set; } = (HttpStatusCode.OK, "{}");
@@ -773,7 +1043,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
                 string? redirect = null;
                 (HttpStatusCode Status, string Body) answer = path switch
                 {
-                    "/.well-known/openid-configuration" => (HttpStatusCode.OK,
+                    "/.well-known/openid-configuration" => DiscoveryAnswer ?? (HttpStatusCode.OK,
                         JsonSerializer.Serialize(new { token_endpoint = TokenEndpoint ?? BaseUrl + "connect/token" })),
                     "/connect/token" => TokenAnswer,
                     "/acme/v1/agentHosts/enrol" => EnrolAnswer,

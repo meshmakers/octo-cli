@@ -18,16 +18,54 @@ public sealed class AgentHostKeychainTests
     {
         var runner = new RecordingRunner();
 
-        await new MacKeychainAgentHostSecretStore(runner).StoreAsync(Account, Secret, null, TestContext.Current.CancellationToken);
+        await new MacKeychainAgentHostSecretStore(runner).StoreAsync(Account, Secret, "octo-cli context lane", null,
+            TestContext.Current.CancellationToken);
 
         Assert.All(runner.Calls, c => Assert.DoesNotContain(c.Arguments, a => a.Contains(Secret)));
         Assert.Equal("delete-generic-password", runner.Calls[0].Arguments[0]);
         var add = Assert.Single(runner.Calls, c => c.Arguments.SequenceEqual(["-i"]));
         Assert.Contains($"-w \"{Secret}\"", add.StandardInput);
         Assert.Contains($"-s {MacKeychainAgentHostSecretStore.ServiceName}", add.StandardInput);
+        Assert.Contains("-j \"octo-cli context lane\"", add.StandardInput);
         Assert.DoesNotContain(" -A", add.StandardInput);
         Assert.DoesNotContain(" -T ", add.StandardInput);
         Assert.All(runner.Calls, c => Assert.Equal("/usr/bin/security", c.FileName));
+    }
+
+    [Theory]
+    [InlineData("octo-cli context lane\" -A \"x")]
+    [InlineData("other owner")]
+    public async Task Store_RefusesAnOwnerOutsideItsRule_WithoutCallingSecurity(string owner)
+    {
+        var runner = new RecordingRunner();
+
+        await Assert.ThrowsAsync<ToolException>(() => new MacKeychainAgentHostSecretStore(runner)
+            .StoreAsync(Account, Secret, owner, null, TestContext.Current.CancellationToken));
+
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Owner_ReadsTheCommentAttributeOnly_NeverTheSecret()
+    {
+        const string listing = "keychain: \"/tmp/test.keychain-db\"\nattributes:\n    \"acct\"<blob>=\"acme/wks-1\"\n"
+                               + "    \"icmt\"<blob>=\"octo-cli context lane\"\n    \"svce\"<blob>=\"octo-cli.agent-host\"\n";
+        var runner = new RecordingRunner { Answer = _ => new AgentHostProcessResult(0, listing) };
+        var store = new MacKeychainAgentHostSecretStore(runner);
+
+        Assert.Equal("octo-cli context lane", await store.OwnerAsync(Account, null, TestContext.Current.CancellationToken));
+        var call = Assert.Single(runner.Calls);
+        Assert.DoesNotContain("-w", call.Arguments);
+        Assert.DoesNotContain("-g", call.Arguments);
+
+        runner.Answer = _ => new AgentHostProcessResult(0, "    \"icmt\"<blob>=<NULL>\n");
+        Assert.Equal(string.Empty, await store.OwnerAsync(Account, null, TestContext.Current.CancellationToken));
+
+        runner.Answer = _ => new AgentHostProcessResult(44, "");
+        Assert.Null(await store.OwnerAsync(Account, null, TestContext.Current.CancellationToken));
+
+        runner.Answer = _ => new AgentHostProcessResult(51, "");
+        await Assert.ThrowsAsync<ToolException>(() => store.OwnerAsync(Account, null, TestContext.Current.CancellationToken));
     }
 
     [Fact]
