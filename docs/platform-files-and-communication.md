@@ -255,6 +255,43 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   writes them to `bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/<Verb>.md`
   (`AgentHostCommandReferenceTests` renders them from the command source).
 
+## Knowledge MCP server: ServeKnowledgeMcp
+
+`ServeKnowledgeMcp` is a stdio MCP server for Claude Code, Codex and other MCP clients in front of the MCP service of the
+context's tenant (`<McpServiceUrl>/<tenant>/mcp`). Invariant: the access and refresh token exist only in the octo-cli
+process (and octo-cli's own login of the context); the session that starts it never sees them; only the knowledge tools
+reach the service.
+
+- **Sign-in.** Without `--host` the token is the user's login of the context (`LogIn`), refreshed through
+  `AuthenticationService.EnsureAuthenticated` and exchanged for the context's tenant like every command
+  (`UserKnowledgeMcpTokenSource`); a 401 of the service renews it once and retries once. With `--host` it is a
+  client-credentials token of the agent host enrolled for the context (`AgentHostService.HostTokenAsync`, secret from the
+  Keychain or the client file only when a token is due), fetched again after 30 minutes or after a 401
+  (`HostKnowledgeMcpTokenSource`); the host must be enrolled in the context's tenant and the MCP service must be on the
+  host's cluster (`mcp.<cluster>` next to `ai.<cluster>`, or both on this machine).
+- **Policy** (`KnowledgeMcpPolicy`). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; no
+  batches. `tools/list` shows and `tools/call` reaches only `knowledge_search`, `knowledge_get`, `knowledge_context` and
+  `knowledge_upsert_page`, in exactly this spelling. A `tenantId` argument (any casing) other than the context's tenant
+  is refused. `knowledge_context` takes at most 20 repository names and `maxChars` 1000 to 16000 (an integer), and the
+  two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is
+  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, and passes only when
+  `knowledge_get` (over a second MCP session of the server, same token and claims) answers `NotFound` or a page whose
+  current status is `Draft`. Every refusal is a JSON-RPC error (`-32000`) and nothing is forwarded; a refused
+  notification is dropped.
+- **Where the token goes** (`KnowledgeMcpChannel`). Only to the tenant route built from the context's MCP service URL
+  (https, plain http only to a loopback host, no user info); no redirect is followed (a 3xx is a refusal); no cookies.
+  The host token's identity calls follow the agent host rules (token endpoint on the identity service's origin).
+- **Session claims** (`KnowledgeMcpClaims`). `X-Octo-Agent-Session-Id` (`--session-id`, else `CLAUDE_CODE_SESSION_ID`,
+  a UUID), `X-Octo-Agent-Type` (`--agent-type`, else `OCTO_AGENT_TYPE`, else `main`) and `X-Octo-Agent-Run-Target`
+  (`--run-target`, else `OCTO_AGENT_RUN_TARGET`, else `machine`); a value outside its pattern is not sent. The client
+  cannot add headers: it controls only the JSON-RPC body.
+- **Standard output.** The command is in `MachineReadableOutput.CommandNames` (banner and log lines to standard error),
+  and `KnowledgeMcpStdio` points `Console.Out` at standard error before serving, so standard output carries protocol
+  messages only. Error texts are fixed and name an HTTP status or an exception type, never a token or a response body.
+- **Exit codes.** 0 the client closed standard input; -1 an invalid argument; -2 no MCP service URL or tenant, a URL
+  that breaks the rule, a host of another tenant or cluster; -4 not logged in (without `--host`); -9 `--host` and no host
+  enrolled for the context. Never 2.
+
 ## Agent commands: CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents
 
 `Ai/Agents/*AgentCommand.cs`, `GetAgentsCommand.cs`, shared part `AgentMcp.cs`.

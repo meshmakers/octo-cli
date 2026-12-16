@@ -4,6 +4,17 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11181 New: `ServeKnowledgeMcp` (AI Services) runs a stdio MCP server for Claude Code and Codex in front of the MCP
+  service of the context's tenant, replacing the Python proxy of the agent tooling. Sign-in is the user's login of the
+  context, or with `--host` the client-credentials token of the agent host enrolled for the context; the token stays in
+  the octo-cli process and goes only to `<MCP service URL>/<tenant>/mcp` (https, plain http only to this machine, no
+  redirects). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; only `knowledge_search`,
+  `knowledge_get`, `knowledge_context` (at most 20 repositories, `maxChars` 1000-16000) and `knowledge_upsert_page`
+  (only Draft, only for a new page or a page whose current version is Draft) reach the service, never with another
+  `tenantId`; everything else is a JSON-RPC error and is never forwarded. Session claims (session id, agent type, run
+  target) are sent only when they match their patterns. Standard output carries protocol messages only; exit codes 0,
+  -1, -2, -4 and -9, never 2.
+
 - AB#11177 New: the host side of the agent host channel in octo-cli, in the AI Services group: `EnrolAgentHost`,
   `SendAgentHostHeartbeat`, `GetAgentHostStatus` and `RemoveAgentHost`. One host per context; no user sign-in needed. A
   Mac enrols with the owner's one-time code from standard input or a hidden prompt (never an argument) and keeps the host

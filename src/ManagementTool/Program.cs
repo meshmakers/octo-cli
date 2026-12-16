@@ -342,6 +342,7 @@ internal static class Program
         services.AddSingleton<IAgentHostChannel>(_ => new AgentHostChannel());
         services.AddSingleton<IAgentHostMachine, AgentHostMachine>();
         services.AddSingleton<AgentHostService>();
+        services.AddSingleton<Services.KnowledgeMcp.IKnowledgeMcpStdio, Services.KnowledgeMcp.KnowledgeMcpStdio>();
         services.AddTransient<ICommand, ListKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, AdoptKnowledgePlatformUpdatesCommand>();
         services.AddTransient<ICommand, CreateAgentCommand>();
@@ -524,6 +525,7 @@ internal static class Program
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SendAgentHostHeartbeatCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.GetAgentHostStatusCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RemoveAgentHostCommand>();
+        services.AddTransient<ICommand, ServeKnowledgeMcpCommand>();
 
         // Communication - Adapters
         services.AddTransient<ICommand, GetAdaptersCommand>();

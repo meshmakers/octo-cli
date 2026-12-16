@@ -18,7 +18,7 @@ public static class MachineReadableOutput
     public static readonly IReadOnlyList<string> CommandNames =
         [
             "GraphQl", "GetOperation", "ListOperations", "GetClientRoles", "EnrolAgentHost", "SendAgentHostHeartbeat",
-            "GetAgentHostStatus", "RemoveAgentHost"
+            "GetAgentHostStatus", "RemoveAgentHost", "ServeKnowledgeMcp"
         ];
 
     private static readonly string[] CommandTerms = ["-c", "--c", "/c", "-command", "--command", "/command"];

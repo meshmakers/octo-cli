@@ -3,7 +3,7 @@ using Meshmakers.Octo.Frontend.CommandReferenceGenerator;
 namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 
 /// <summary>
-///     The four host-side agent host commands (AB#11177) get a page each in the generated command reference, in the
+///     The four host-side agent host commands (AB#11177) and ServeKnowledgeMcp (AB#11181) get a page each in the generated command reference, in the
 ///     group "AI Services": the CI step <c>devops-build/createCommandReference.ps1</c> writes them to
 ///     <c>bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/&lt;Verb&gt;.md</c>.
 ///     Runs the generator's extraction and rendering on the real command source, with the constants collected as
@@ -12,7 +12,7 @@ namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 public class AgentHostCommandReferenceTests
 {
     public static TheoryData<string> Verbs =>
-        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost" };
+        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost", "ServeKnowledgeMcp" };
 
     [Theory]
     [MemberData(nameof(Verbs))]
@@ -38,6 +38,19 @@ public class AgentHostCommandReferenceTests
         Assert.Contains("Refused: the one-time code is read from standard input or a hidden prompt only", markdown);
     }
 
+    [Fact]
+    public void ServeKnowledgeMcp_Reference_DocumentsTheAllowedToolsAndTheCleanStandardOutput()
+    {
+        var command = Extract("ServeKnowledgeMcp");
+        var markdown = MarkdownRenderer.Render(command);
+
+        Assert.Contains("knowledge_upsert_page", command.Description);
+        Assert.Contains("--host", markdown);
+        Assert.Contains("never forwarded", markdown);
+        Assert.Contains("standard output carries protocol messages only", markdown);
+        Assert.Contains("Never 2.", markdown);
+    }
+
     private static CommandDescriptor Extract(string verb)
     {
         var managementTool = Path.Combine(RepoRoot(), "src", "ManagementTool");
@@ -52,8 +65,8 @@ public class AgentHostCommandReferenceTests
             }
         }
 
-        var folder = Path.Combine(commands, "Implementations", "Ai", "AgentHosts");
-        var found = Directory.GetFiles(folder, "*.cs")
+        var folder = Path.Combine(commands, "Implementations", "Ai");
+        var found = Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories)
             .SelectMany(path => RoslynExtractor.Extract(File.ReadAllText(path), path, constants))
             .Where(c => c.Verb == verb);
         return Assert.Single(found);
