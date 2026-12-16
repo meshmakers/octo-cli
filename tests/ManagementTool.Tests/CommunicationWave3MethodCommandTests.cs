@@ -223,6 +223,7 @@ public class CommunicationWave3MethodCommandTests
     [InlineData("System.Communication/AdapterPool-2", "systemCommunicationAdapterPools { deploy(")]
     [InlineData("System.Communication/Application-2", "systemCommunicationApplications { deploy(")]
     [InlineData("System.Communication/Application-17", "systemCommunicationApplications { deploy(")]
+    [InlineData("System.Communication/AgentHostWorkload-1", "systemCommunicationAgentHostWorkloads { deploy(")]
     public async Task DeployWorkload_UsesTheClientOfTheConcreteType_WhateverTheElementVersion(string ckTypeId,
         string field)
     {
@@ -233,6 +234,21 @@ public class CommunicationWave3MethodCommandTests
         var query = Assert.Single(_queries);
         Assert.Contains(WorkloadRtId, Variables(query), StringComparison.Ordinal);
         Assert.Contains(field, Assert.Single(_requests).Query, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("UndeployWorkload", "systemCommunicationAgentHostWorkloads { undeploy(")]
+    [InlineData("UpdateWorkloadChartVersion", "systemCommunicationAgentHostWorkloads { setChartVersion(")]
+    public async Task WorkloadCommand_AnAgentHostWorkload_UsesTheAgentHostClient(string name, string field)
+    {
+        _workloadCkTypeId = "System.Communication/AgentHostWorkload-1";
+
+        await Create(Cases[name].Command, Cases[name].Args).Execute();
+
+        var request = Assert.Single(_requests);
+        Assert.Contains(field, request.Query, StringComparison.Ordinal);
+        Assert.Contains(WorkloadRtId, Variables(request), StringComparison.Ordinal);
+        AssertNoRestWrite();
     }
 
     [Theory]
