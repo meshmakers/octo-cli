@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11225 New: a container agent host (`EnrolAgentHost -k Container`, `SendAgentHostHeartbeat` of a container host)
+  requests its client-credentials token with scope `octo_agent_host` instead of `octo_api`; the workload client holds only
+  that scope, which opens the agent host channel of the AI service and no other platform API. Machine hosts keep
+  `octo_api`. Needs identity-services with `System.Identity.Bootstrap` 1.17.0 and an ai-services that accepts the scope.
 - AB#11177 New: the host side of the agent host channel in octo-cli, in the AI Services group: `EnrolAgentHost`,
   `SendAgentHostHeartbeat`, `GetAgentHostStatus` and `RemoveAgentHost`. One host per context; no user sign-in needed. A
   Mac enrols with the owner's one-time code from standard input or a hidden prompt (never an argument) and keeps the host

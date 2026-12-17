@@ -139,7 +139,8 @@ public sealed class AgentHostService(
         RefuseWhenEnrolled(target.ContextName);
         settingsStore.EnsureWritable(target.ContextName);
         var credential = AgentHostClientFile.Read(clientFile);
-        var token = await TokenAsync(identity, credential.ClientId, credential.ClientSecret, tenant, cancellationToken);
+        var token = await TokenAsync(identity, credential.ClientId, credential.ClientSecret, tenant, AgentHostKind.Container,
+            cancellationToken);
         var body = new JsonObject
         {
             ["hostKind"] = "Container", ["hostId"] = hostId, ["osFamily"] = machine.OsFamily,
@@ -189,7 +190,7 @@ public sealed class AgentHostService(
                      ?? throw NotEnrolled(contextName, $"no item in {secretStore.Name}");
         }
 
-        var token = await TokenAsync(identity, clientId, secret, settings.TenantId, cancellationToken);
+        var token = await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
         var body = new JsonObject
         {
             ["pluginVersion"] = CheckVersion(pluginVersion), ["capabilities"] = Capabilities(),
@@ -250,10 +251,11 @@ public sealed class AgentHostService(
     }
 
     private async Task<string> TokenAsync(Uri identity, string clientId, string secret, string tenant,
-        CancellationToken cancellationToken)
+        AgentHostKind kind, CancellationToken cancellationToken)
     {
         var tokenEndpoint = await channel.DiscoverTokenEndpointAsync(identity, cancellationToken);
-        return await channel.RequestTokenAsync(identity, tokenEndpoint, clientId, secret, tenant, cancellationToken);
+        return await channel.RequestTokenAsync(identity, tokenEndpoint, clientId, secret, tenant,
+            AgentHostChannel.ScopeFor(kind), cancellationToken);
     }
 
     private AgentHostSettings LoadEnrolled(string contextName) =>

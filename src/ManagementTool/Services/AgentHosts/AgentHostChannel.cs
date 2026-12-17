@@ -21,11 +21,12 @@ public interface IAgentHostChannel
     Task<Uri> DiscoverTokenEndpointAsync(Uri identityServiceUrl, CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     A client-credentials access token of the host client for <paramref name="tenantId" />. The secret goes only into
-    ///     the body of the POST to <paramref name="tokenEndpoint" />. A refusal ends with exit code -4.
+    ///     A client-credentials access token of the host client for <paramref name="tenantId" /> with
+    ///     <paramref name="scope" /> (<see cref="AgentHostChannel.ScopeFor" />). The secret goes only into the body of the
+    ///     POST to <paramref name="tokenEndpoint" />. A refusal ends with exit code -4.
     /// </summary>
     Task<string> RequestTokenAsync(Uri identityServiceUrl, Uri tokenEndpoint, string clientId, string clientSecret,
-        string tenantId, CancellationToken cancellationToken = default);
+        string tenantId, string scope, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     POSTs <paramref name="body" /> to <c>{AiServiceUrl}/{tenant}/v1/agentHosts/{path}</c> (with the token when one is
@@ -44,6 +45,19 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
 
     /// <summary>Exit code of a refusal of the AI service (as every refused service call of octo-cli).</summary>
     public const int ServiceExitCode = -3;
+
+    /// <summary>Scope of a machine host client (<c>agent-host-*</c>); its narrowing is a later story.</summary>
+    public const string MachineHostScope = "octo_api";
+
+    /// <summary>
+    ///     Scope of a container host's workload client (<c>octo-agent-host-workload-*</c>, AB#11225): it opens only the
+    ///     agent host channel of the AI service, no other platform API.
+    /// </summary>
+    public const string ContainerHostScope = "octo_agent_host";
+
+    /// <summary>The scope a host of <paramref name="kind" /> requests its token with.</summary>
+    public static string ScopeFor(AgentHostKind kind) =>
+        kind == AgentHostKind.Container ? ContainerHostScope : MachineHostScope;
 
     private readonly HttpClient _httpClient;
 
@@ -85,7 +99,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
 
     /// <inheritdoc />
     public async Task<string> RequestTokenAsync(Uri identityServiceUrl, Uri tokenEndpoint, string clientId,
-        string clientSecret, string tenantId, CancellationToken cancellationToken = default)
+        string clientSecret, string tenantId, string scope, CancellationToken cancellationToken = default)
     {
         AgentHostRules.CheckUrl(tokenEndpoint.ToString(), "The token endpoint");
         if (!AgentHostRules.SameOrigin(tokenEndpoint, identityServiceUrl))
@@ -100,7 +114,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials", ["client_id"] = clientId, ["client_secret"] = clientSecret,
-                ["scope"] = "octo_api", ["acr_values"] = $"tenant:{tenantId}"
+                ["scope"] = scope, ["acr_values"] = $"tenant:{tenantId}"
             })
         };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));

@@ -127,6 +127,9 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         Assert.Contains("client_id=agent-host-wks-1", token.Body);
         Assert.Contains("client_secret=" + _secret, token.Body);
         Assert.Contains("acr_values=tenant%3Aacme", token.Body);
+        // AB#11225: a machine host keeps octo_api, only the container host's workload client is narrowed
+        Assert.Contains("scope=octo_api&", token.Body + "&");
+        Assert.DoesNotContain("octo_agent_host", token.Body);
         var heartbeat = Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/heartbeat");
         Assert.Equal("Bearer " + _token, heartbeat.Authorization);
         Assert.Equal("1.2.3", JsonNode.Parse(heartbeat.Body)!["pluginVersion"]!.GetValue<string>());
@@ -297,6 +300,14 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         Assert.Equal(0, beat.ExitCode);
         Assert.Equal(["heartbeat wl-65f0c0ffee0000000000abcd ok (Enrolled)"], beat.StdoutLines);
         Assert.Contains(_stub.Requests, r => r.Path == "/connect/token" && r.Body.Contains("client_id=agent-host-workload-2"));
+        // AB#11225: both token requests of the container host (enrol and heartbeat) ask for octo_agent_host only
+        var tokenRequests = _stub.Requests.Where(r => r.Path == "/connect/token").ToList();
+        Assert.Equal(2, tokenRequests.Count);
+        Assert.All(tokenRequests, r =>
+        {
+            Assert.Contains("scope=octo_agent_host&", r.Body + "&");
+            Assert.DoesNotContain("octo_api", r.Body);
+        });
         Assert.Empty(_store.Items);
         foreach (var path in Directory.EnumerateFiles(Path.Combine(_home, ".octo-cli"), "*", SearchOption.AllDirectories))
         {

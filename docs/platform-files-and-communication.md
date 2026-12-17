@@ -240,6 +240,10 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   group or other bit is refused.
 - **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
   `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Token scope.** A container host requests its token with scope `octo_agent_host` (AB#11225): the per-workload client
+  `octo-agent-host-workload-*` holds only that scope, which the AI service accepts on the agent host channel routes and
+  every other platform API refuses. It needs identity-services with `System.Identity.Bootstrap` 1.17.0 (the scope) and an
+  ai-services that accepts it. A machine host keeps scope `octo_api` until its own narrowing.
 - **Output and exit codes.** The four commands are in `MachineReadableOutput.CommandNames`: standard output holds only the
   result line (status: the settings JSON), log lines go to standard error. Exit codes: 0 ok, -1 invalid argument, -2
   context incomplete, -3 the AI service refused, -4 the identity service refused the host client, -5 any other refusal,
