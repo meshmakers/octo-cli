@@ -262,9 +262,17 @@ context's tenant (`<McpServiceUrl>/<tenant>/mcp`). Invariant: the access and ref
 process (and octo-cli's own login of the context); the session that starts it never sees them; only the knowledge tools
 reach the service.
 
-- **Sign-in.** Without `--host` the token is the user's login of the context (`LogIn`), refreshed through
-  `AuthenticationService.EnsureAuthenticated` and exchanged for the context's tenant like every command
-  (`UserKnowledgeMcpTokenSource`); a 401 of the service renews it once and retries once. With `--host` it is a
+- **Sign-in.** Without `--host` the token is the user's login of the context (`LogIn`), exchanged for the context's
+  tenant like every command (`AuthenticationService.TokenForContextTenantAsync`) and renewed by
+  `UserKnowledgeMcpTokenSource`; a 401 of the service renews it once and retries once. The proxy runs for hours while
+  other octo-cli processes use the same context and may rotate its refresh token, so before every renewal it reads the
+  context's login from `contexts.json` again under the context lock (`IContextManager.ReadStoredAuthentication`): tokens
+  another process stored are taken over instead of refreshing with a refresh token that was rotated away. It refreshes
+  only while the file still holds its own tokens, writes the result only over the refresh token it used
+  (`IContextManager.TryReplaceStoredAuthentication`, compared under the lock), and after a rejected refresh reads the
+  file once more before it asks for `LogIn`. It never takes the client-credentials fallback of
+  `AuthenticationService.EnsureAuthenticated` (`OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET`), so it never replaces the
+  context's interactive login; a context without a refresh token is not renewed by the proxy. With `--host` it is a
   client-credentials token of the agent host enrolled for the context (`AgentHostService.HostTokenAsync`, secret from the
   Keychain or the client file only when a token is due), fetched again after 30 minutes or after a 401
   (`HostKnowledgeMcpTokenSource`); the host must be enrolled in the context's tenant and the MCP service must be on the
@@ -274,9 +282,14 @@ reach the service.
   `knowledge_upsert_page`, in exactly this spelling. A `tenantId` argument (any casing) other than the context's tenant
   is refused. `knowledge_context` takes at most 20 repository names and `maxChars` 1000 to 16000 (an integer), and the
   two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is
-  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, and passes only when
-  `knowledge_get` (over a second MCP session of the server, same token and claims) answers `NotFound` or a page whose
-  current status is `Draft`. Every refusal is a JSON-RPC error (`-32000`) and nothing is forwarded; a refused
+  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, takes `slug` and
+  `expectedVersion` only in this spelling, and passes only when `knowledge_get` answers `NotFound` or a page whose
+  current status is `Draft`. That check runs over a second MCP session of the server with the same token but the claims
+  of `KnowledgeMcpClaims.ForPageCheck` (no session id, agent type `octo-cli-check`), so the server never records it as a
+  read of the session. A write that passes is pinned to what was checked: `expectedVersion` is set to the checked
+  Draft's `currentVersion` (a client value must equal it), or to 0 for a new page (a client value is refused there), so
+  the server refuses the write with `VersionConflict` when the page changed or was created between the check and the
+  write. Every refusal is a JSON-RPC error (`-32000`) and nothing is forwarded; a refused
   notification is dropped.
 - **Where the token goes** (`KnowledgeMcpChannel`). Only to the tenant route built from the context's MCP service URL
   (https, plain http only to a loopback host, no user info); no redirect is followed (a 3xx is a refusal); no cookies.

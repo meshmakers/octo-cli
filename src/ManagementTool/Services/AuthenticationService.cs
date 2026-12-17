@@ -118,6 +118,12 @@ public class AuthenticationService : IAuthenticationService
     /// </summary>
     private async Task ApplyAsync(IServiceClientAccessToken serviceClientAccessToken, string? accessToken)
     {
+        serviceClientAccessToken.AccessToken = await TokenForContextTenantAsync(accessToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> TokenForContextTenantAsync(string? accessToken)
+    {
         var tenantId = _contextManager.GetEffectiveContext()?.OctoToolOptions.TenantId;
         if (!string.IsNullOrWhiteSpace(tenantId) && !string.IsNullOrWhiteSpace(accessToken) &&
             AccessTokenInspector.IsIssuedForOtherTenant(accessToken, tenantId))
@@ -132,7 +138,7 @@ public class AuthenticationService : IAuthenticationService
             accessToken = await _tenantTokenProvider.GetAccessTokenAsync(tenantId, accessToken);
         }
 
-        serviceClientAccessToken.AccessToken = accessToken;
+        return accessToken;
     }
 
     // Turns a failed refresh-token exchange into an actionable error: name the context to re-login

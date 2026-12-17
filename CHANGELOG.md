@@ -10,10 +10,15 @@ All notable changes to octo-cli are listed here. Newest first.
   the octo-cli process and goes only to `<MCP service URL>/<tenant>/mcp` (https, plain http only to this machine, no
   redirects). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; only `knowledge_search`,
   `knowledge_get`, `knowledge_context` (at most 20 repositories, `maxChars` 1000-16000) and `knowledge_upsert_page`
-  (only Draft, only for a new page or a page whose current version is Draft) reach the service, never with another
-  `tenantId`; everything else is a JSON-RPC error and is never forwarded. Session claims (session id, agent type, run
-  target) are sent only when they match their patterns. Standard output carries protocol messages only; exit codes 0,
-  -1, -2, -4 and -9, never 2.
+  (only Draft, only for a new page or a page whose current version is Draft, pinned with `expectedVersion` to the checked
+  version so a change between check and write is refused; `slug` and `expectedVersion` only in this spelling) reach the
+  service, never with another `tenantId`; everything else is a JSON-RPC error and is never forwarded. The page check
+  before an upsert is sent without the session id and as agent type `octo-cli-check`, so it is not recorded as a read.
+  With the user login, the proxy reads the context's tokens from `contexts.json` again before every renewal and takes
+  over tokens another octo-cli process stored, writes a renewed login only over the refresh token it used, and never
+  uses the `OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET` fallback that would replace the interactive login. Session
+  claims (session id, agent type, run target) are sent only when they match their patterns. Standard output carries
+  protocol messages only; exit codes 0, -1, -2, -4 and -9, never 2.
 
 - AB#11177 New: the host side of the agent host channel in octo-cli, in the AI Services group: `EnrolAgentHost`,
   `SendAgentHostHeartbeat`, `GetAgentHostStatus` and `RemoveAgentHost`. One host per context; no user sign-in needed. A

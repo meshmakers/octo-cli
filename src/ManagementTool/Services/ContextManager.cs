@@ -274,6 +274,46 @@ public class ContextManager : IContextManager
         Mutate(configuration => configuration.Contexts[name] = entry);
     }
 
+    /// <inheritdoc />
+    public OctoToolAuthenticationOptions? ReadStoredAuthentication(string name)
+    {
+        EnsureDirectory();
+
+        using var fileLock = AcquireLock();
+
+        var stored = ReadFromFile().Contexts.GetValueOrDefault(name)?.Authentication;
+        return stored == null
+            ? null
+            : new OctoToolAuthenticationOptions
+            {
+                AccessToken = stored.AccessToken, RefreshToken = stored.RefreshToken,
+                AccessTokenExpiresAt = stored.AccessTokenExpiresAt
+            };
+    }
+
+    /// <inheritdoc />
+    public bool TryReplaceStoredAuthentication(string name, string? expectedRefreshToken, string? accessToken,
+        string? refreshToken, DateTime? expiresAt)
+    {
+        EnsureDirectory();
+
+        using var fileLock = AcquireLock();
+
+        var configuration = ReadFromFile();
+        if (!configuration.Contexts.TryGetValue(name, out var entry) ||
+            !string.Equals(entry.Authentication.RefreshToken, expectedRefreshToken, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        entry.Authentication.AccessToken = accessToken;
+        entry.Authentication.RefreshToken = refreshToken;
+        entry.Authentication.AccessTokenExpiresAt = expiresAt;
+        WriteAtomic(configuration);
+        _configuration = configuration;
+        return true;
+    }
+
     /// <summary>
     ///     Applies a mutation under a cross-process lock: the file is re-read first so changes
     ///     made by another octo-cli process since our own load are not lost, and the result is

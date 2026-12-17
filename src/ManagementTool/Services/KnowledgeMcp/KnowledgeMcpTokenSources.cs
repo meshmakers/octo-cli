@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 using Meshmakers.Octo.Sdk.ServiceClient;
+using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Frontend.ManagementTool.Services.KnowledgeMcp;
@@ -19,14 +20,26 @@ public interface IKnowledgeMcpTokenSource
 public sealed class KnowledgeMcpException(string message) : Exception(message);
 
 /// <summary>
-///     The user's own sign-in of the octo-cli context (<c>LogIn</c>): the token octo-cli already holds and refreshes,
-///     exchanged for the context's tenant when it was issued for another one (the same rule as every command).
+///     The user's own sign-in of the octo-cli context (<c>LogIn</c>), exchanged for the context's tenant when it was issued
+///     for another one (the same rule as every command). The proxy runs for hours while other octo-cli processes use the
+///     same context, so before it renews a token it reads the context's login from the file again (under the context
+///     lock): tokens another process stored are taken over instead of refreshing with a refresh token that was rotated
+///     away; it refreshes only while the file still holds its own tokens, stores the result only over them, and reads the
+///     file once more after a failed refresh. It never falls back to the client-credentials variables and never replaces
+///     the context's login with anything but a refresh of that login.
 /// </summary>
 public sealed class UserKnowledgeMcpTokenSource(
+    IAuthenticatorClient authenticatorClient,
     IAuthenticationService authenticationService,
-    IOptions<OctoToolAuthenticationOptions> authenticationOptions) : IKnowledgeMcpTokenSource
+    IContextManager contextManager,
+    IOptions<OctoToolAuthenticationOptions> authenticationOptions,
+    Func<DateTime>? now = null) : IKnowledgeMcpTokenSource
 {
+    private const string LogInAgain = "the login of the context has expired: run octo-cli -c LogIn for this context";
+    private const string NotLoggedIn = "not logged in: run octo-cli -c LogIn for this context";
+
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Func<DateTime> _now = now ?? (() => DateTime.Now);
 
     /// <inheritdoc />
     public async Task<string> TokenAsync(bool forceRefresh, CancellationToken cancellationToken = default)
@@ -34,33 +47,42 @@ public sealed class UserKnowledgeMcpTokenSource(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (string.IsNullOrEmpty(authenticationOptions.Value.AccessToken))
+            var login = authenticationOptions.Value;
+            if (string.IsNullOrEmpty(login.AccessToken))
             {
-                throw new KnowledgeMcpException("not logged in: run octo-cli -c LogIn for this context");
+                throw new KnowledgeMcpException(NotLoggedIn);
             }
 
-            if (forceRefresh)
+            if (!forceRefresh && !ExpiresSoon(login))
             {
-                // the service answered 401: let the next step renew the token through the refresh token (or the
-                // client-credentials variables), as it does for an expired one
-                authenticationOptions.Value.AccessTokenExpiresAt = DateTime.MinValue;
+                return await ForTenantAsync(login.AccessToken);
             }
 
-            var holder = new TokenHolder();
+            // after a 401 the token the service refused must not come back from the file
+            var refused = forceRefresh ? login.AccessToken : null;
+            if (TakeOverStored(refused))
+            {
+                return await ForTenantAsync(login.AccessToken!);
+            }
+
+            AuthenticationData renewed;
             try
             {
-                await authenticationService.EnsureAuthenticated(holder);
+                renewed = await RefreshAsync(login.RefreshToken);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (AuthenticationFailedException)
             {
-                throw new KnowledgeMcpException(e is ToolException
-                    ? "the login of the context has expired: run octo-cli -c LogIn for this context"
-                    : $"the login of the context could not be refreshed ({e.GetType().Name})");
+                // another process may have rotated the refresh token between our read and our refresh: read once more
+                if (TakeOverStored(refused))
+                {
+                    return await ForTenantAsync(login.AccessToken!);
+                }
+
+                throw new KnowledgeMcpException(LogInAgain);
             }
 
-            return string.IsNullOrEmpty(holder.AccessToken)
-                ? throw new KnowledgeMcpException("not logged in: run octo-cli -c LogIn for this context")
-                : holder.AccessToken;
+            Store(login.RefreshToken, renewed);
+            return await ForTenantAsync(renewed.AccessToken);
         }
         finally
         {
@@ -68,19 +90,108 @@ public sealed class UserKnowledgeMcpTokenSource(
         }
     }
 
-    private sealed class TokenHolder : IServiceClientAccessToken
+    private async Task<AuthenticationData> RefreshAsync(string? refreshToken)
     {
-        public string? AccessToken { get; set; }
-
-        // the interface asks for the event; nothing listens to it here
-        public event EventHandler? AccessTokenUpdated
+        if (string.IsNullOrEmpty(refreshToken))
         {
-            add { }
-            remove { }
+            // a client-credentials login of the context: renewing it would need the client-credentials variables, which
+            // the proxy never uses (they would replace the context's login)
+            throw new KnowledgeMcpException(LogInAgain);
         }
 
-        public override string ToString() => "<token>";
+        try
+        {
+            var renewed = await authenticatorClient.RefreshTokenAsync(refreshToken);
+            return string.IsNullOrEmpty(renewed.AccessToken) ? throw new KnowledgeMcpException(LogInAgain) : renewed;
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or AuthenticationFailedException
+                                       or KnowledgeMcpException))
+        {
+            throw new KnowledgeMcpException($"the login of the context could not be refreshed ({e.GetType().Name})");
+        }
     }
+
+    /// <summary>
+    ///     Takes over the tokens the context holds in the file when another process stored other ones than ours and they
+    ///     are usable (not <paramref name="refused" />, not about to expire). True when the in-memory login now holds them.
+    /// </summary>
+    private bool TakeOverStored(string? refused)
+    {
+        var name = contextManager.GetEffectiveContextName();
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        OctoToolAuthenticationOptions? stored;
+        try
+        {
+            stored = contextManager.ReadStoredAuthentication(name);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            stored = null;
+        }
+
+        var login = authenticationOptions.Value;
+        if (stored == null || string.IsNullOrEmpty(stored.AccessToken) ||
+            (string.Equals(stored.AccessToken, login.AccessToken, StringComparison.Ordinal) &&
+             string.Equals(stored.RefreshToken, login.RefreshToken, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        // the file holds another process's tokens: they are the current ones, also for a later refresh
+        login.AccessToken = stored.AccessToken;
+        login.RefreshToken = stored.RefreshToken;
+        login.AccessTokenExpiresAt = stored.AccessTokenExpiresAt;
+        return !string.Equals(stored.AccessToken, refused, StringComparison.Ordinal) && !ExpiresSoon(login);
+    }
+
+    /// <summary>Keeps the renewed tokens; writes them to the file only over the refresh token they were renewed from.</summary>
+    private void Store(string? renewedFrom, AuthenticationData renewed)
+    {
+        var login = authenticationOptions.Value;
+        login.AccessToken = renewed.AccessToken;
+        login.RefreshToken = renewed.RefreshToken;
+        login.AccessTokenExpiresAt = renewed.ExpiresAt;
+
+        var name = contextManager.GetEffectiveContextName();
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        try
+        {
+            contextManager.TryReplaceStoredAuthentication(name, renewedFrom, renewed.AccessToken, renewed.RefreshToken,
+                renewed.ExpiresAt);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            // the renewed token still serves this process; the file keeps what it holds
+        }
+    }
+
+    private async Task<string> ForTenantAsync(string? accessToken)
+    {
+        string? token;
+        try
+        {
+            token = await authenticationService.TokenForContextTenantAsync(accessToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new KnowledgeMcpException(
+                $"the login of the context could not be used for its tenant ({e.GetType().Name})");
+        }
+
+        return string.IsNullOrEmpty(token) ? throw new KnowledgeMcpException(NotLoggedIn) : token;
+    }
+
+    // the same rule as AuthenticationService: an unknown expiry counts as expired; local time, as the SDK sets it
+    private bool ExpiresSoon(OctoToolAuthenticationOptions login) =>
+        login.AccessTokenExpiresAt == null || login.AccessTokenExpiresAt.Value < _now().AddSeconds(30);
 }
 
 /// <summary>

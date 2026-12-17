@@ -15,7 +15,9 @@ public delegate Task<JsonNode?> KnowledgePageLookup(string slug, CancellationTok
 ///     <c>ping</c>, <c>tools/list</c>, <c>tools/call</c> and notifications; only the tools <c>knowledge_search</c>,
 ///     <c>knowledge_get</c>, <c>knowledge_context</c> and <c>knowledge_upsert_page</c>; never another tenant;
 ///     <c>knowledge_context</c> only within its budget; <c>knowledge_upsert_page</c> only as a Draft and only for a new page
-///     or one whose current version is Draft. Everything else is refused here and never reaches the server.
+///     or one whose current version is Draft. Everything else is refused here and never reaches the server. An upsert
+///     that passes is pinned to what was checked: <c>expectedVersion</c> is set to the checked Draft version (0 for a new
+///     page), so the server refuses the write when the page changed between the check and the write.
 /// </summary>
 public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLookup lookup)
 {
@@ -36,6 +38,12 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
     public const int ContextMaxRepositories = 20;
 
     private const int MaxDepth = 16;
+
+    /// <summary>The arguments of <c>knowledge_context</c> the policy checks, in their only accepted spelling.</summary>
+    private static readonly string[] ContextArguments = ["repositories", "maxChars"];
+
+    /// <summary>The arguments of <c>knowledge_upsert_page</c> the policy checks, in their only accepted spelling.</summary>
+    private static readonly string[] UpsertArguments = ["slug", "expectedVersion"];
 
     /// <summary>The tenant every call is bound to.</summary>
     public string TenantId { get; } = tenantId;
@@ -124,13 +132,9 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
 
     private static string? ContextRefusal(JsonObject arguments)
     {
-        foreach (var (key, _) in arguments)
+        if (SpellingRefusal("knowledge_context", arguments, ContextArguments) is { } spelling)
         {
-            var lower = key.ToLowerInvariant();
-            if (lower is "repositories" or "maxchars" && key is not ("repositories" or "maxChars"))
-            {
-                return $"knowledge_context takes the argument {lower} only in its exact spelling here";
-            }
+            return spelling;
         }
 
         if (arguments["repositories"] is { } repositories &&
@@ -152,6 +156,18 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
 
     private async Task<string?> UpsertRefusalAsync(JsonObject arguments, CancellationToken cancellationToken)
     {
+        if (SpellingRefusal("knowledge_upsert_page", arguments, UpsertArguments) is { } spelling)
+        {
+            return spelling;
+        }
+
+        var requested = arguments["expectedVersion"];
+        if (requested != null && !(requested is JsonValue r && r.GetValueKind() == JsonValueKind.Number &&
+                                   r.TryGetValue<int>(out _)))
+        {
+            return "knowledge_upsert_page takes expectedVersion only as a whole number here";
+        }
+
         var slug = arguments["slug"] is JsonValue s && s.GetValueKind() == JsonValueKind.String ? s.GetValue<string>() : null;
         if (slug == null || !Slug().IsMatch(slug))
         {
@@ -181,17 +197,60 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
 
         if (Field(page, "errorCode") is JsonValue code && code.TryGetValue<string>(out var c) && c == "NotFound")
         {
+            if (requested != null)
+            {
+                return "knowledge_upsert_page: the page does not exist; write it without expectedVersion";
+            }
+
+            // pinned to "still new": a page someone creates between the check and the write refuses this write
+            arguments["expectedVersion"] = 0;
             return null;
         }
 
-        var status = Field(page, "page") is JsonObject current && Field(current, "status") is JsonValue v &&
-                     v.TryGetValue<string>(out var text)
+        var current = Field(page, "page") as JsonObject;
+        var status = current != null && Field(current, "status") is JsonValue v && v.TryGetValue<string>(out var text)
             ? text
             : null;
         var success = Field(page, "isSuccess") is JsonValue ok && ok.GetValueKind() == JsonValueKind.True;
-        return success && status == "Draft"
-            ? null
-            : "knowledge_upsert_page writes only a new page or a Draft page here; propose a new slug";
+        if (!success || status != "Draft")
+        {
+            return "knowledge_upsert_page writes only a new page or a Draft page here; propose a new slug";
+        }
+
+        if (current == null || Field(current, "currentVersion") is not JsonValue versionValue ||
+            versionValue.GetValueKind() != JsonValueKind.Number || !versionValue.TryGetValue<int>(out var version) ||
+            version < 1)
+        {
+            return "the page could not be checked; nothing was written";
+        }
+
+        if (requested != null && requested.GetValue<int>() != version)
+        {
+            return "knowledge_upsert_page: the page has moved on since you read it; read it again with knowledge_get";
+        }
+
+        // pinned to the version that was checked as Draft: a change between the check and the write (a person sets it
+        // Verified) makes the server refuse this write with VersionConflict
+        arguments["expectedVersion"] = version;
+        return null;
+    }
+
+    /// <summary>
+    ///     Refuses an argument whose name differs from one of <paramref name="names" /> only in its casing: the policy reads
+    ///     the exact spelling, so a variant would pass unchecked if the server bound it case-insensitively.
+    /// </summary>
+    private static string? SpellingRefusal(string tool, JsonObject arguments, IReadOnlyList<string> names)
+    {
+        foreach (var (key, _) in arguments)
+        {
+            var name = names.FirstOrDefault(n => string.Equals(n, key, StringComparison.OrdinalIgnoreCase));
+            if (name != null && !string.Equals(name, key, StringComparison.Ordinal))
+            {
+                return $"{tool} takes the argument {name} only in its exact spelling here";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

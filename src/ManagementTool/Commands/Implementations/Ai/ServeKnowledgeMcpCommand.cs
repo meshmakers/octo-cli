@@ -4,6 +4,7 @@ using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentH
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.KnowledgeMcp;
+using Meshmakers.Octo.Sdk.ServiceClient.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -19,6 +20,7 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
     private readonly IArgument _agentTypeArg;
     private readonly IOptions<OctoToolAuthenticationOptions> _authenticationOptions;
     private readonly IAuthenticationService _authenticationService;
+    private readonly IAuthenticatorClient _authenticatorClient;
     private readonly IContextManager _contextManager;
     private readonly Func<string, string?> _environment;
     private readonly AgentHostService _hostService;
@@ -30,7 +32,8 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
 
     public ServeKnowledgeMcpCommand(ILogger<ServeKnowledgeMcpCommand> logger, IOptions<OctoToolOptions> options,
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAuthenticationService authenticationService,
-        IContextManager contextManager, AgentHostService hostService, IKnowledgeMcpStdio stdio,
+        IAuthenticatorClient authenticatorClient, IContextManager contextManager, AgentHostService hostService,
+        IKnowledgeMcpStdio stdio,
         Func<string, string?>? environment = null, HttpMessageHandler? httpHandler = null)
         : base(logger, Constants.AiServicesGroup, "ServeKnowledgeMcp",
             "Runs a stdio MCP server for Claude Code or Codex in front of the MCP service of the context's tenant: only " +
@@ -40,6 +43,7 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
     {
         _authenticationOptions = authenticationOptions;
         _authenticationService = authenticationService;
+        _authenticatorClient = authenticatorClient;
         _contextManager = contextManager;
         _hostService = hostService;
         _stdio = stdio;
@@ -70,7 +74,7 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
                 "An MCP client starts this command and talks JSON-RPC on standard input and output; standard output carries protocol messages only, every log line goes to standard error. It ends when the client closes standard input.",
                 "Only initialize, ping, tools/list, tools/call and notifications pass. tools/list shows and tools/call reaches only knowledge_search, knowledge_get, knowledge_context (at most 20 repositories, maxChars 1000 to 16000) and knowledge_upsert_page, never with another tenantId. knowledge_upsert_page writes only a new page or a page whose current version is Draft (checked with knowledge_get first) and never names another state. Everything else is answered with a JSON-RPC error and never forwarded.",
                 "The MCP service URL comes only from the context (AddContext -msu or Config -msu); the token goes only to <MCP service URL>/<tenant>/mcp, over https (plain http only to this machine), never through a redirect.",
-                "Without --host the token is your login of the context (LogIn), refreshed by octo-cli. With --host it is a client-credentials token of the agent host enrolled for the context; the MCP service must be on the host's cluster.",
+                "Without --host the token is your login of the context (LogIn), refreshed by octo-cli: before a refresh it reads the context file again and takes over tokens another octo-cli process stored, it never uses OCTO_CLI_CLIENT_ID/OCTO_CLI_CLIENT_SECRET and never replaces your login. With --host it is a client-credentials token of the agent host enrolled for the context; the MCP service must be on the host's cluster.",
                 "Session claims sent as headers: the session id (UUID), the agent type and the run target; a value that does not match its pattern is not sent.",
                 "Exit codes: 0 the client closed standard input; -1 an invalid argument; -2 no MCP service URL, tenant or a host of another tenant or cluster; -9 --host and no host enrolled for this context; -4 not logged in. Never 2."
             ]);
@@ -124,7 +128,8 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
                 throw new CommandExitException(-4, "Not logged in: run octo-cli -c LogIn for this context first.");
             }
 
-            tokens = new UserKnowledgeMcpTokenSource(_authenticationService, _authenticationOptions);
+            tokens = new UserKnowledgeMcpTokenSource(_authenticatorClient, _authenticationService, _contextManager,
+                _authenticationOptions);
         }
 
         Logger.LogInformation("Knowledge MCP: serving tenant '{TenantId}' at {Endpoint} ({Mode})", contextTenant,
@@ -132,7 +137,8 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
         using var httpClient = KnowledgeMcpChannel.CreateHttpClient(_httpHandler);
         var (input, output) = _stdio.Open();
         var server = new KnowledgeMcpServer(new KnowledgeMcpChannel(httpClient, endpoint, tokens, claims),
-            new KnowledgeMcpChannel(httpClient, endpoint, tokens, claims), contextTenant, output, Logger);
+            new KnowledgeMcpChannel(httpClient, endpoint, tokens, KnowledgeMcpClaims.ForPageCheck(claims)), contextTenant,
+            output, Logger);
         await server.RunAsync(input);
         Logger.LogInformation("Knowledge MCP: the client closed the session");
     }

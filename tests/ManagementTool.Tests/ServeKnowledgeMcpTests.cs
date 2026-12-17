@@ -52,6 +52,8 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     private readonly FakeAuthenticator _authenticator = new();
     private readonly OctoToolAuthenticationOptions _authOptions;
     private string? _mcpUrl;
+    private IContextManager? _contexts;
+    private SpyAuthenticationService? _spy;
 
     public ServeKnowledgeMcpTests()
     {
@@ -104,9 +106,18 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         Assert.All(_stub.Requests.Where(r => r.Path == "/acme/mcp"), r =>
         {
             Assert.Equal("Bearer " + _access, r.Authorization);
+            Assert.Equal("machine", r.RunTargetClaim);
+        });
+        // the session's own requests carry its claims; the page check before the upsert carries none of the session
+        Assert.All(_stub.Requests.Where(r => r.Path == "/acme/mcp" && !IsCheck(r)), r =>
+        {
             Assert.Equal(SessionId, r.SessionClaim);
             Assert.Equal("main", r.AgentTypeClaim);
-            Assert.Equal("machine", r.RunTargetClaim);
+        });
+        Assert.All(_stub.Requests.Where(IsCheck), r =>
+        {
+            Assert.Null(r.SessionClaim);
+            Assert.Equal(KnowledgeMcpClaims.PageCheckAgentType, r.AgentTypeClaim);
         });
         Assert.Contains(_stub.Requests, r => r.McpSessionId == "session-main");
         Assert.Empty(run.ConsoleStdout);
@@ -207,7 +218,8 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     [Fact]
     public async Task Upsert_OfADraftPage_IsForwarded()
     {
-        _stub.Pages["draft-page"] = "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\"}}";
+        _stub.Pages["draft-page"] =
+            "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\",\"currentVersion\":2}}";
 
         var run = await RunAsync([Call(1, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page" })]);
 
@@ -294,6 +306,150 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
 
         Assert.Empty(_stub.Requests);
         Assert.All(run.Protocol, a => Assert.Contains("slug", Message(a)));
+    }
+
+    [Fact]
+    public async Task Upsert_OfADraftPage_IsPinnedToTheCheckedVersion()
+    {
+        _stub.Pages["draft-page"] =
+            "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\",\"currentVersion\":3}}";
+
+        var run = await RunAsync([
+            Call(1, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page", ["title"] = "t" }),
+            Call(2, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page", ["expectedVersion"] = 3 }),
+            Call(3, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page", ["expectedVersion"] = null })
+        ]);
+
+        Assert.All(Enumerable.Range(1, 3), id => Assert.NotNull(run.Answer(id)["result"]));
+        var versions = _stub.SessionUpsertArguments().Select(a => a["expectedVersion"]!.GetValue<int>()).ToList();
+        Assert.Equal([3, 3, 3], versions);
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("4")]
+    [InlineData("\"3\"")]
+    [InlineData("3.5")]
+    [InlineData("true")]
+    [InlineData("{\"v\":3}")]
+    public async Task Upsert_WithAnotherExpectedVersion_IsRefused(string expected)
+    {
+        _stub.Pages["draft-page"] =
+            "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\",\"currentVersion\":3}}";
+
+        var run = await RunAsync([
+            Call(1, "knowledge_upsert_page",
+                JsonNode.Parse($"{{\"slug\":\"draft-page\",\"expectedVersion\":{expected}}}")!.AsObject())
+        ]);
+
+        Assert.NotNull(run.Answer(1)["error"]);
+        Assert.DoesNotContain("knowledge_upsert_page", _stub.SessionCalls());
+    }
+
+    [Fact]
+    public async Task Upsert_OfADraftPageWithoutAVersion_IsRefused()
+    {
+        _stub.Pages["draft-page"] = "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\"}}";
+
+        var run = await RunAsync([Call(1, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page" })]);
+
+        Assert.Contains("could not be checked", Message(run.Answer(1)));
+        Assert.DoesNotContain("knowledge_upsert_page", _stub.SessionCalls());
+    }
+
+    [Fact]
+    public async Task Upsert_OfANewPage_IsPinnedToStillNew_AndAClientVersionIsRefused()
+    {
+        var run = await RunAsync([
+            Call(1, "knowledge_upsert_page", new JsonObject { ["slug"] = "session-learned-x", ["title"] = "t" }),
+            Call(2, "knowledge_upsert_page", new JsonObject { ["slug"] = "session-learned-y", ["expectedVersion"] = 0 }),
+            Call(3, "knowledge_upsert_page", new JsonObject { ["slug"] = "session-learned-z", ["expectedVersion"] = 5 })
+        ]);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        Assert.Contains("does not exist", Message(run.Answer(2)));
+        Assert.Contains("does not exist", Message(run.Answer(3)));
+        var forwarded = Assert.Single(_stub.SessionUpsertArguments());
+        Assert.Equal("session-learned-x", forwarded["slug"]!.GetValue<string>());
+        Assert.Equal(0, forwarded["expectedVersion"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Upsert_WithACaseVariantOfACheckedArgument_IsRefusedWithoutLookup()
+    {
+        JsonObject[] arguments =
+        [
+            new() { ["Slug"] = "admin-index" },
+            new() { ["slug"] = "session-learned-x", ["SLUG"] = "admin-index" },
+            new() { ["slug"] = "session-learned-x", ["sLuG"] = "admin-index" },
+            new() { ["slug"] = "session-learned-x", ["ExpectedVersion"] = 7 },
+            new() { ["slug"] = "session-learned-x", ["expectedversion"] = 7 }
+        ];
+
+        var run = await RunAsync(arguments.Select((a, i) => Call(i + 1, "knowledge_upsert_page", a)).ToArray());
+
+        Assert.Empty(_stub.Requests);
+        Assert.Equal(arguments.Length, run.Protocol.Count);
+        Assert.All(run.Protocol, a => Assert.Contains("exact spelling", Message(a)));
+    }
+
+    [Fact]
+    public async Task ThePageCheck_IsNotRecordedAsAReadOfTheSession()
+    {
+        _stub.Pages["draft-page"] =
+            "{\"isSuccess\":true,\"page\":{\"slug\":\"draft-page\",\"status\":\"Draft\",\"currentVersion\":1}}";
+
+        var run = await RunAsync([Call(1, "knowledge_upsert_page", new JsonObject { ["slug"] = "draft-page" })],
+            args: ["--agent-type", "octo-claude-pm:dev-builder"], sessionEnv: true);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        var check = _stub.Requests.Where(IsCheck).ToList();
+        Assert.Contains(check, r => r.Tool == "knowledge_get");
+        Assert.All(check, r =>
+        {
+            Assert.Null(r.SessionClaim);
+            Assert.Equal(KnowledgeMcpClaims.PageCheckAgentType, r.AgentTypeClaim);
+            Assert.Equal("machine", r.RunTargetClaim);
+        });
+        var session = _stub.Requests.Where(r => r.Path == "/acme/mcp" && !IsCheck(r)).ToList();
+        Assert.Contains(session, r => r.Tool == "knowledge_upsert_page");
+        Assert.All(session, r =>
+        {
+            Assert.Equal(SessionId, r.SessionClaim);
+            Assert.Equal("octo-claude-pm:dev-builder", r.AgentTypeClaim);
+        });
+    }
+
+    [Fact]
+    public void PageCheckClaims_DropTheSessionId_AndKeepTheRunTarget()
+    {
+        var claims = KnowledgeMcpClaims.Build(SessionId, "main", "pod", _ => null);
+
+        var check = KnowledgeMcpClaims.ForPageCheck(claims);
+
+        Assert.False(check.ContainsKey(KnowledgeMcpClaims.SessionIdHeader));
+        Assert.Equal("octo-cli-check", check[KnowledgeMcpClaims.AgentTypeHeader]);
+        Assert.Equal("pod", check[KnowledgeMcpClaims.RunTargetHeader]);
+        Assert.Equal(SessionId, claims[KnowledgeMcpClaims.SessionIdHeader]);
+    }
+
+    /// <summary>A request of the page check: its own MCP session, or a message id of the check.</summary>
+    private static bool IsCheck(Recorded request)
+    {
+        if (request.McpSessionId == "session-check")
+        {
+            return true;
+        }
+
+        try
+        {
+            return JsonNode.Parse(request.Body) is JsonObject o && o["id"] is JsonValue v &&
+                   v.TryGetValue<string>(out var id) && id.StartsWith("octo-cli-check-", StringComparison.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ AC4: tenant and knowledge_context limits
@@ -431,6 +587,91 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
 
         Assert.All(run.Protocol, a => Assert.Contains("LogIn", Message(a)));
         AssertNowhere(run, _access, _access2, _refresh);
+    }
+
+    // ------------------------------------------------------------------ the refresh token another process rotated
+
+    [Fact]
+    public async Task Token_RotatedByAnotherProcess_IsTakenOver_InsteadOfRefreshingWithTheOldOne()
+    {
+        var file = UseContextFile(expired: true);
+        // another octo-cli process refreshed the same context after this proxy started: the file holds new tokens
+        StoreAsAnotherProcess(_access2, _refresh + "-other", DateTime.Now.AddHours(1));
+
+        var run = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        Assert.Equal(0, _authenticator.RefreshCalls);
+        Assert.Equal("Bearer " + _access2, Assert.Single(_stub.Requests).Authorization);
+        AssertStored(file, _access2, _refresh + "-other");
+        AssertNoFallback();
+        AssertNowhere(run, _access, _access2, _refresh);
+    }
+
+    [Fact]
+    public async Task Token_RotatedByAnotherProcess_DuringAFailedRefresh_IsTakenOver_AndNeverReplacesTheLogin()
+    {
+        var file = UseContextFile(expired: true);
+        _authenticator.RefreshFails = true; // invalid_grant: the other process used the refresh token first
+        _authenticator.DuringRefresh = () => StoreAsAnotherProcess(_access2, _refresh + "-other", DateTime.Now.AddHours(1));
+
+        var run = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        Assert.Equal([_refresh], _authenticator.RefreshedWith);
+        Assert.Equal("Bearer " + _access2, Assert.Single(_stub.Requests).Authorization);
+        AssertStored(file, _access2, _refresh + "-other");
+        AssertNoFallback();
+        AssertNowhere(run, _access, _access2, _refresh);
+    }
+
+    [Fact]
+    public async Task Token_RefreshRejected_AndNothingNewInTheFile_AsksForLogIn_AndLeavesTheLoginAlone()
+    {
+        var file = UseContextFile(expired: true);
+        _authenticator.RefreshFails = true;
+
+        var run = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.Contains("LogIn", Message(run.Answer(1)));
+        Assert.Empty(_stub.Requests);
+        AssertStored(file, _access, _refresh);
+        AssertNoFallback();
+        AssertNowhere(run, _access, _refresh);
+    }
+
+    [Fact]
+    public async Task Token_RefreshedByTheProxy_IsStoredOnlyOverTheRefreshTokenItUsed()
+    {
+        var file = UseContextFile(expired: true);
+
+        var first = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+        Assert.NotNull(first.Answer(1)["result"]);
+        AssertStored(file, _access2, _refresh + "-2");
+
+        // the next renewal: another process stores its tokens while the proxy refreshes; the file keeps them
+        _authOptions.AccessTokenExpiresAt = DateTime.Now.AddMinutes(-1);
+        _authenticator.Refreshed = new AuthenticationData
+            { AccessToken = _access, RefreshToken = _refresh + "-3", ExpiresAt = DateTime.Now.AddHours(1) };
+        _authenticator.DuringRefresh = () => StoreAsAnotherProcess(_access2, _refresh + "-other", DateTime.Now.AddMinutes(-1));
+        var second = await RunAsync([Call(2, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.NotNull(second.Answer(2)["result"]);
+        AssertStored(file, _access2, _refresh + "-other");
+        AssertNoFallback();
+    }
+
+    [Fact]
+    public async Task Token_OfAClientCredentialsContext_IsNeverRenewedWithTheEnvironmentClient()
+    {
+        var file = UseContextFile(expired: true, refreshToken: null);
+
+        var run = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.Contains("LogIn", Message(run.Answer(1)));
+        Assert.Equal(0, _authenticator.RefreshCalls);
+        AssertStored(file, _access, null);
+        AssertNoFallback();
     }
 
     [Fact]
@@ -640,11 +881,20 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     private ServeKnowledgeMcpCommand Command(IKnowledgeMcpStdio stdio, IAgentHostSecretStore? store, string[] env,
         ILoggerFactory? loggerFactory = null)
     {
-        var contexts = A.Fake<IContextManager>();
-        A.CallTo(() => contexts.GetEffectiveContextName()).Returns(Context);
-        A.CallTo(() => contexts.GetEffectiveContext()).Returns(null);
+        var contexts = _contexts ?? A.Fake<IContextManager>();
+        if (_contexts == null)
+        {
+            A.CallTo(() => contexts.GetEffectiveContextName()).Returns(Context);
+            A.CallTo(() => contexts.GetEffectiveContext()).Returns(null);
+        }
+
         var authOptions = Options.Create(_authOptions);
-        var authentication = new AuthenticationService(authOptions, _authenticator, contexts);
+        IAuthenticationService authentication = new AuthenticationService(authOptions, _authenticator, contexts);
+        if (_spy != null)
+        {
+            _spy.Inner = authentication;
+            authentication = _spy;
+        }
         var options = Options.Create(new OctoToolOptions
         {
             TenantId = Tenant, McpServiceUrl = _mcpUrl ?? _stub.BaseUrl, AiServiceUrl = _stub.BaseUrl,
@@ -654,8 +904,60 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
             A.Fake<IAgentHostMachine>());
         var factory = loggerFactory ?? LoggerFactory.Create(_ => { });
         return new ServeKnowledgeMcpCommand(factory.CreateLogger<ServeKnowledgeMcpCommand>(), options, authOptions,
-            authentication, contexts, hosts, stdio,
+            authentication, _authenticator, contexts, hosts, stdio,
             name => env.Contains(name) && name == KnowledgeMcpClaims.SessionIdVariable ? SessionId : null);
+    }
+
+    /// <summary>Serves from a real context file in the test home; the proxy's login starts as the one stored there.</summary>
+    private string UseContextFile(bool expired, string? refreshToken = "")
+    {
+        _authOptions.RefreshToken = refreshToken == "" ? _refresh : refreshToken;
+        _authOptions.AccessTokenExpiresAt = expired ? DateTime.Now.AddMinutes(-1) : DateTime.Now.AddHours(1);
+        var contexts = new ContextManager(_home);
+        contexts.Load();
+        contexts.AddOrUpdateContext(Context, new ContextEntry
+        {
+            OctoToolOptions = new OctoToolOptions { TenantId = Tenant },
+            Authentication = new OctoToolAuthenticationOptions
+            {
+                AccessToken = _authOptions.AccessToken, RefreshToken = _authOptions.RefreshToken,
+                AccessTokenExpiresAt = _authOptions.AccessTokenExpiresAt
+            }
+        });
+        contexts.SelectContext(Context);
+        _contexts = contexts;
+        _spy = new SpyAuthenticationService();
+        return contexts.ConfigurationFilePath;
+    }
+
+    /// <summary>Another octo-cli process: its own context manager on the same file stores a refreshed login.</summary>
+    private void StoreAsAnotherProcess(string accessToken, string refreshToken, DateTime expiresAt)
+    {
+        var other = new ContextManager(_home);
+        other.Load();
+        other.SelectContext(Context);
+        var entry = other.GetEffectiveContext()!;
+        entry.Authentication.AccessToken = accessToken;
+        entry.Authentication.RefreshToken = refreshToken;
+        entry.Authentication.AccessTokenExpiresAt = expiresAt;
+        other.SaveEffectiveContext();
+    }
+
+    private void AssertStored(string file, string? accessToken, string? refreshToken)
+    {
+        var reader = new ContextManager(_home);
+        Assert.Equal(file, reader.ConfigurationFilePath);
+        var stored = reader.ReadStoredAuthentication(Context)!;
+        Assert.Equal(accessToken, stored.AccessToken);
+        Assert.Equal(refreshToken, stored.RefreshToken);
+    }
+
+    /// <summary>The proxy never took the path with the client-credentials fallback, nor stored a login through it.</summary>
+    private void AssertNoFallback()
+    {
+        Assert.Equal(0, _authenticator.ClientCredentialCalls);
+        Assert.Equal(0, _spy!.EnsureCalls);
+        Assert.Equal(0, _spy.SaveCalls);
     }
 
     private static void AssertNowhere(RunResult run, params string[] values)
@@ -736,12 +1038,20 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     private sealed class FakeAuthenticator : IAuthenticatorClient
     {
         public int RefreshCalls { get; private set; }
+        public int ClientCredentialCalls { get; private set; }
+        public List<string> RefreshedWith { get; } = [];
         public bool RefreshFails { get; set; }
         public AuthenticationData Refreshed { get; set; } = new();
+
+        /// <summary>Runs inside the refresh, before it answers: another process acting at that moment.</summary>
+        public Action? DuringRefresh { get; set; }
 
         public Task<AuthenticationData> RefreshTokenAsync(string refreshToken)
         {
             RefreshCalls++;
+            RefreshedWith.Add(refreshToken);
+            DuringRefresh?.Invoke();
+            DuringRefresh = null;
             return RefreshFails
                 ? throw new AuthenticationFailedException("Authentication request failed with message: invalid_grant", null)
                 : Task.FromResult(Refreshed);
@@ -749,7 +1059,11 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
 
         public Task<AuthenticationData> RequestClientCredentialsTokenAsync(ApiScopes apiScopes,
             DefaultScopes defaultScopes, IEnumerable<string>? customScopes = null, string? clientId = null,
-            string? clientSecret = null) => throw new NotImplementedException();
+            string? clientSecret = null)
+        {
+            ClientCredentialCalls++;
+            throw new NotImplementedException();
+        }
 
         public Task<AuthenticationData> RequestClientCredentialsTokenForTenantAsync(string tenantId, ApiScopes apiScopes,
             DefaultScopes defaultScopes, string clientId, string clientSecret) => throw new NotImplementedException();
@@ -771,6 +1085,31 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
 
         public Task<Meshmakers.Octo.Sdk.ServiceClient.Authorization.UserInfoData> GetUserInfoAsync(string accessToken) =>
             throw new NotImplementedException();
+    }
+
+    /// <summary>
+    ///     The authentication service of the command, recording whether the proxy ever asked it to renew or store a login
+    ///     (the path with the client-credentials fallback); binding a token to the tenant goes to the real service.
+    /// </summary>
+    private sealed class SpyAuthenticationService : IAuthenticationService
+    {
+        public IAuthenticationService Inner { get; set; } = null!;
+        public int EnsureCalls { get; private set; }
+        public int SaveCalls { get; private set; }
+
+        public Task EnsureAuthenticated(Meshmakers.Octo.Sdk.ServiceClient.IServiceClientAccessToken token)
+        {
+            EnsureCalls++;
+            return Inner.EnsureAuthenticated(token);
+        }
+
+        public void SaveAuthenticationData(AuthenticationData authenticationData)
+        {
+            SaveCalls++;
+            Inner.SaveAuthenticationData(authenticationData);
+        }
+
+        public Task<string?> TokenForContextTenantAsync(string? accessToken) => Inner.TokenForContextTenantAsync(accessToken);
     }
 
     private sealed class InMemorySecretStore : IAgentHostSecretStore
@@ -870,6 +1209,11 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         /// <summary>The tools called on the session's own MCP session (not the page check).</summary>
         public IReadOnlyList<string> SessionCalls() =>
             Requests.Where(r => r.Tool != null && r.McpSessionId != "session-check").Select(r => r.Tool!).ToList();
+
+        /// <summary>The arguments of every knowledge_upsert_page forwarded on the session's own MCP session.</summary>
+        public IReadOnlyList<JsonObject> SessionUpsertArguments() =>
+            Requests.Where(r => r.Tool == "knowledge_upsert_page" && r.McpSessionId != "session-check")
+                .Select(r => JsonNode.Parse(r.Body)!["params"]!["arguments"]!.AsObject()).ToList();
 
         /// <summary>The tools called on the page check's MCP session.</summary>
         public IReadOnlyList<string> LookupCalls() =>

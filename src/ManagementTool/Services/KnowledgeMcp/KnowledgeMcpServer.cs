@@ -30,7 +30,9 @@ public sealed class KnowledgeMcpServer
 
     /// <summary>
     ///     Creates the server. <paramref name="channel" /> carries the session's messages; <paramref name="lookupChannel" />
-    ///     is a second MCP session of its own with the same token and claims, used only to read a page before an upsert.
+    ///     is a second MCP session of its own with the same token but the claims of
+    ///     <see cref="KnowledgeMcpClaims.ForPageCheck" /> (no session id, agent type octo-cli-check), used only to read a
+    ///     page before an upsert, so the check is never recorded as a read of the session.
     /// </summary>
     public KnowledgeMcpServer(KnowledgeMcpChannel channel, KnowledgeMcpChannel lookupChannel, string tenantId,
         TextWriter output, ILogger logger)

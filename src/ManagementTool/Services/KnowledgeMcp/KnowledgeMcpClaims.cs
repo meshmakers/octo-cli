@@ -63,4 +63,27 @@ public static partial class KnowledgeMcpClaims
 
         return headers;
     }
+
+    /// <summary>Agent type of the page check <c>ServeKnowledgeMcp</c> runs before an upsert.</summary>
+    public const string PageCheckAgentType = "octo-cli-check";
+
+    /// <summary>
+    ///     The claims of the page check before an upsert: the session's claims without the session id and with the agent
+    ///     type <see cref="PageCheckAgentType" />, so the check's knowledge_get is never recorded as a read of the session.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ForPageCheck(IReadOnlyDictionary<string, string> sessionClaims)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in sessionClaims)
+        {
+            if (!string.Equals(name, SessionIdHeader, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(name, AgentTypeHeader, StringComparison.OrdinalIgnoreCase))
+            {
+                headers[name] = value;
+            }
+        }
+
+        headers[AgentTypeHeader] = PageCheckAgentType;
+        return headers;
+    }
 }
