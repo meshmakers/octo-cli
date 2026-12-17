@@ -17,7 +17,9 @@ internal class DeployWorkloadCommand : ServiceClientOctoCommand<ICommunicationSe
         ICommunicationServicesClient communicationServicesClient, ITenantClient tenantClient,
         IAuthenticationService authenticationService)
         : base(logger, Constants.CommunicationServicesGroup, "DeployWorkload",
-            "Triggers a deploy of one workload (Adapter or Application) through its parent deployment site.",
+            "Triggers a deploy of one workload (Adapter, Application or AgentHost) through its parent deployment site. " +
+            "An AgentHost deploy gives the workload's own host client a new secret and needs AI services enabled in " +
+            "the tenant first (EnableAi).",
             options, communicationServicesClient, authenticationService)
     {
         _methods = new CommunicationMethodCall(tenantClient, authenticationService, logger);

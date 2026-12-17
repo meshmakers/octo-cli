@@ -20,7 +20,10 @@ All notable changes to octo-cli are listed here. Newest first.
   with a one-line refusal, never a stack trace. Deployments need ai-services
   `AgentHosts:AllowedHosts` and the identity `ClientProvisioning` prefix `agent-host-` (without it enrolment fails with
   502); see `docs/platform-files-and-communication.md`.
-
+- AB#11118 New: `DeployWorkload`, `UndeployWorkload` and `UpdateWorkloadChartVersion` handle an `AgentHostWorkload`
+  (System.Communication 4.29.0) through its own CK method client; before, such a workload was refused as an unknown type. Their
+  help texts name AgentHost (host client rotated on deploy, EnableAi first; revoked on undeploy). GraphQlDtos imports
+  `System.Communication-[4.29,5.0)`, the first range with `AgentHostWorkload`.
 - AB#11136 Fix: `BackfillRollup -w` exits with the documented code also when the backfill operation fails before it named
   its job: a lost outcome (`METHOD_OUTCOME_UNKNOWN`, the asset repository restarted) within the first minute exits with
   **-7** (249 on Linux and macOS), a `STREAMDATA_RECOMPUTE_FAILED` without a job id with **-6** (250). Both exited with -3.
