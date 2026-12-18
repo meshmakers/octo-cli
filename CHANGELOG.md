@@ -5,10 +5,12 @@ All notable changes to octo-cli are listed here. Newest first.
 ## Unreleased
 
 - AB#11253 Fix: `ExportRtByDeepGraph` accepts the semicolon separated lists its help text and samples show: every value
-  of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id rtId1;rtId2` and
-  `-far roleA:Inbound;roleB:Inbound` work; space separated values keep working. `-id rtId1;rtId2` used to fail with an
-  unhandled `FormatException`, and two `-far` rules in one value were sent as one wrong rule. An invalid RtId now ends
-  with an error naming the value. Help text unchanged.
+  of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id "rtId1;rtId2"` and
+  `-far "roleA:Inbound;roleB:Inbound"` work (quote the list: an unquoted `;` ends the command in bash, zsh and
+  PowerShell); space separated values keep working. `-id "rtId1;rtId2"` used to fail with an unhandled
+  `FormatException`, and two `-far` rules in one value were sent as one wrong rule. An invalid RtId or follow rule now
+  ends with an error naming the value, and an `-id` or `-far` that holds only separators is refused. Help text
+  unchanged (its samples are already rendered in quotes).
 - AB#11304 New: `SavePipelineState` and `ComparePipelineState` for the pipeline state around a tenant update. Save writes
   the enabled and deployment state of all data flows, pipelines and pipeline triggers to a JSON file (format version 1,
   sorted, no definition and no secret; the definition only as a SHA-256 hash). Compare lists every difference, names the

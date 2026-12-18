@@ -91,6 +91,51 @@ public sealed class ExportRtByDeepGraphArgumentTests
         Assert.Equal(2, capturedRequest.FollowSpecs.Count);
     }
 
+    [Theory]
+    [InlineData(";")]
+    [InlineData(" ; ")]
+    public async Task Execute_FailsWithAToolException_WhenFollowAssociationsHoldsOnlySeparators(string followValue)
+    {
+        var assetClient = NewAssetClientThatRefusesTheExport();
+        var command = NewCommand(assetClient);
+        command.CommandArgumentValue.ParseLayer(
+            ["-f", NewExportFilePath(), "-t", "System.Identity/DataPermission", "-id", FirstRtId, "-far", followValue]);
+
+        var exception = await Assert.ThrowsAsync<ToolException>(command.Execute);
+
+        Assert.Equal("No follow rule given in -far.", exception.Message);
+        AssertNoExportWasRequested(assetClient);
+    }
+
+    [Fact]
+    public async Task Execute_NamesOnlyTheInvalidRule_WhenASemicolonListHoldsOne()
+    {
+        var assetClient = NewAssetClientThatRefusesTheExport();
+        var command = NewCommand(assetClient);
+        command.CommandArgumentValue.ParseLayer(
+            ["-f", NewExportFilePath(), "-t", "System.Identity/DataPermission", "-id", FirstRtId,
+                "-far", $"{PolicyRule};bad"]);
+
+        var exception = await Assert.ThrowsAsync<ToolException>(command.Execute);
+
+        Assert.Contains("'bad'", exception.Message);
+        Assert.DoesNotContain(PolicyRule, exception.Message);
+        AssertNoExportWasRequested(assetClient);
+    }
+
+    private static IAssetServicesClient NewAssetClientThatRefusesTheExport()
+    {
+        var assetClient = A.Fake<IAssetServicesClient>();
+        A.CallTo(() => assetClient.ExportRtModelByDeepGraphAsync(A<string>._, A<IEnumerable<OctoObjectId>>._,
+                A<RtCkId<CkTypeId>>._, A<IEnumerable<DeepGraphFollowSpecDto>?>._))
+            .Throws(new RequestCapturedException());
+        return assetClient;
+    }
+
+    private static void AssertNoExportWasRequested(IAssetServicesClient assetClient) =>
+        A.CallTo(() => assetClient.ExportRtModelByDeepGraphAsync(A<string>._, A<IEnumerable<OctoObjectId>>._,
+            A<RtCkId<CkTypeId>>._, A<IEnumerable<DeepGraphFollowSpecDto>?>._)).MustNotHaveHappened();
+
     private sealed record CapturedRequest(
         List<string> RtIds,
         List<(string RoleId, GraphDirections Direction)> FollowSpecs);
