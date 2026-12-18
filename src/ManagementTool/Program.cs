@@ -19,6 +19,7 @@ using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Pla
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.Tenants;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Asset.TimeSeries;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication.PipelineState;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.DevOps.Certificates;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Diagnostics;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.General.Authentication;
@@ -548,6 +549,11 @@ internal static class Program
         // Communication - Triggers
         services.AddTransient<ICommand, DeployTriggersCommand>();
         services.AddTransient<ICommand, UndeployTriggersCommand>();
+
+        // Communication - Pipeline state around an update
+        services.AddTransient<ICommand, SavePipelineStateCommand>();
+        services.AddTransient<ICommand, ComparePipelineStateCommand>();
+        services.AddTransient<ICommand, RestorePipelineStateCommand>();
 
         // Communication - Pools
         services.AddTransient<ICommand, GetDeploymentSitesCommand>();

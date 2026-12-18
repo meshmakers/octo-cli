@@ -1,0 +1,89 @@
+using Meshmakers.Common.CommandLineParser;
+using Meshmakers.Common.Shared.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication.PipelineState;
+
+/// <summary>Compares a file of <c>SavePipelineState</c> with the tenant.</summary>
+internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServicesClient>
+{
+    private readonly IConsoleService _consoleService;
+    private readonly IArgument _fileArg;
+    private readonly IArgument _sourceTenantArg;
+
+    public ComparePipelineStateCommand(ILogger<ComparePipelineStateCommand> logger, IOptions<OctoToolOptions> options,
+        IConsoleService consoleService, IAssetServicesClient assetServicesClient,
+        IAuthenticationService authenticationService)
+        : base(logger, Constants.CommunicationServicesGroup, "ComparePipelineState",
+            "Compares a file of SavePipelineState with the tenant and lists every difference per data flow, pipeline and trigger. " +
+            "Changes nothing.",
+            options, assetServicesClient, authenticationService)
+    {
+        _consoleService = consoleService;
+        _fileArg = CommandArgumentValue.AddArgument("f", "file", ["Path of a file written by SavePipelineState"], true, 1);
+        _sourceTenantArg = CommandArgumentValue.AddArgument("st", "sourceTenant",
+            ["Id of the tenant the file was saved from. Needed only when that is another tenant or another cluster"], false, 1);
+    }
+
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [new CodeSampleArgument(_fileArg, "./before-update.json")],
+                    description: "Checks after a blueprint update that no state changed")
+            ],
+            Notes:
+            [
+                "Exit code 0: no difference. Exit code -10: the tenant differs (Linux and macOS shells report 246). Every other exit code means that the comparison did not happen.",
+                "Compared are Enabled, DeploymentState, the cron expression, the hash of the pipeline definition, type, name, data flow and adapter. Items that are missing or new in the tenant are listed as well.",
+                "Needs read access to the data of the tenant."
+            ]);
+
+    public override async Task Execute()
+    {
+        var tenantId = PipelineStateCommandSupport.RequireTenant(Options.Value);
+        var saved = await PipelineStateCommandSupport.ReadFileAsync(
+            CommandArgumentValue.GetArgumentScalarValue<string>(_fileArg), tenantId, ServiceClient,
+            CommandArgumentValue.IsArgumentUsed(_sourceTenantArg)
+                ? CommandArgumentValue.GetArgumentScalarValue<string>(_sourceTenantArg)
+                : null);
+
+        var current = await new PipelineStateReader(ServiceClient, tenantId).ReadAsync();
+        var differences = PipelineStateComparer.Compare(saved, current);
+        foreach (var difference in differences)
+        {
+            var text = PipelineStateCommandSupport.Describe(difference.Kind, difference.Item);
+            if (difference.Current == null)
+            {
+                _consoleService.WriteLine($"Missing: {text} no longer exists in the tenant");
+            }
+            else if (difference.Saved == null)
+            {
+                _consoleService.WriteLine(
+                    $"New:     {text} was added since (enabled {difference.Current.Enabled?.ToString() ?? "-"}, " +
+                    $"state {difference.Current.DeploymentState ?? "-"})");
+            }
+            else
+            {
+                foreach (var change in difference.Changes)
+                {
+                    _consoleService.WriteLine(
+                        $"Changed: {text} {change.Field}: {change.Saved ?? "(none)"} -> {change.Current ?? "(none)"}");
+                }
+            }
+        }
+
+        var scope = $"{current.DataFlows.Count} data flows, {current.Pipelines.Count} pipelines and " +
+                    $"{current.Triggers.Count} triggers of tenant '{tenantId}'";
+        if (differences.Count > 0)
+        {
+            throw new CommandExitException(PipelineStateCommandSupport.ExitCodeDifferences,
+                $"{differences.Count} items differ from the file saved at {saved.SavedAt:u} ({scope}).");
+        }
+
+        _consoleService.WriteLine($"No differences to the file saved at {saved.SavedAt:u} ({scope}).");
+    }
+}

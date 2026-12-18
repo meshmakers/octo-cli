@@ -217,6 +217,36 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
+## Pipeline state around an update: SavePipelineState, ComparePipelineState, RestorePipelineState
+
+Code: `Commands/Implementations/Communication/PipelineState/`. Compare is the main case: an update keeps the states, and the
+comparison proves it. Restore is the exception.
+
+- **File** (`PipelineStateFile`): JSON, `formatVersion` 1, header (tenant, context, asset repository, time), then
+  `dataFlows`, `pipelines` and `triggers` sorted by runtime id. No definition, configuration value or secret; the
+  definition only as SHA-256. Another format version is refused. Raise the version when a reader of version 1 would
+  misread the file.
+- **Reads** (`PipelineStateReader`): typed GraphQL queries in pages of 100, so they pass the runtime query guard in
+  `Enforce`. An item that appears twice ends the command: the data changed while it was read.
+- **Plan** (`PipelineStateRestorePlan`): computed from the two states only, it calls nothing. It encodes these rules of the
+  communication controller:
+  - a pipeline is undeployed only with its whole data flow, so the plan deploys the other pipelines again, also those that
+    are not in the file;
+  - a flow is not undeployed when that would push a pipeline or an enabled trigger out of a state nobody can set back
+    (e.g. Error);
+  - the undeploy removes the schedules of the enabled triggers, and the deploy of a single pipeline adds none, so the
+    affected triggers are scheduled again;
+  - `PipelineTrigger.DeployAll-1` sets a trigger Undeployed when it is disabled or none of its pipelines is deployed. An
+    enabled trigger of a deployed pipeline cannot be set Undeployed.
+- **Run** (`PipelineStateRestorer`): a failed step is logged and the others still run. The result is judged by reading the
+  tenant again, for at most 60 seconds while an open item is Pending.
+- **Left alone**: items saved as Pending, Error or Disabled (their Enabled flag included), missing and new items, and
+  changes of cron expression, definition, name, type, data flow and adapter.
+- **Exit codes**: `-10` differences (compare), `-11` not restored (restore). Git Bash on Windows shows every negative code
+  as 127; PowerShell shows the code itself.
+- **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the rules above and the
+  query guard in `Enforce`.
+
 ## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
 
 These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,

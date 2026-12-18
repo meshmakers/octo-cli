@@ -321,7 +321,8 @@ the command reference page is generated from them. Tests: `ForbiddenRoleMessageT
 
 A command that documents exit codes of its own throws `CommandExitException(exitCode, message)`; `Runner` logs the message
 as an error and returns the code. It is caught before every other exception and used only where scripts must tell outcomes
-apart (today `BackfillRollup -w`: `-6` job failed, `-7` wait timed out, `-8` job not found, see
-[tenant-data-operations.md](tenant-data-operations.md)); everything else keeps the general codes (`-1` arguments, `-2`
+apart (`BackfillRollup -w`: `-6` job failed, `-7` wait timed out, `-8` job not found, see
+[tenant-data-operations.md](tenant-data-operations.md); `ComparePipelineState`: `-10` differences; `RestorePipelineState`:
+`-11` not restored, see [platform-files-and-communication.md](platform-files-and-communication.md)); everything else keeps the general codes (`-1` arguments, `-2`
 configuration, `-3` refused call, `-4` authentication, `-5` `ToolException`, `-99` unexpected). All codes are negative; Linux
 and macOS shells report them modulo 256 (e.g. `-6` as 250, `-8` as 248).

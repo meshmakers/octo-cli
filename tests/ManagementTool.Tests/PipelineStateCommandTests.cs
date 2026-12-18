@@ -1,0 +1,418 @@
+using FakeItEasy;
+using Meshmakers.Octo.Frontend.ManagementTool;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication.PipelineState;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static ManagementTool.Tests.PipelineStateTestTenant;
+
+namespace ManagementTool.Tests;
+
+/// <summary>
+///     <c>SavePipelineState</c>, <c>ComparePipelineState</c> and <c>RestorePipelineState</c> against a simulated tenant
+///     (<see cref="PipelineStateTestTenant" />).
+/// </summary>
+public sealed class PipelineStateCommandTests : IDisposable
+{
+    private readonly SwitchServiceAccountsToImpersonationCommandTests.RecordingConsoleService _console = new();
+    private readonly string _directory = Directory.CreateTempSubdirectory("octo-cli-pipeline-state-").FullName;
+    private readonly RecordingLogger<RestorePipelineStateCommand> _restoreLog = new();
+    private readonly PipelineStateTestTenant _tenant = new();
+    private SwitchServiceAccountsToImpersonationCommandTests.FakeConfirmationService _confirmation = new(true);
+
+    private string StateFile => Path.Combine(_directory, "state.json");
+    private string Output => string.Join("\n", _console.Lines);
+
+    public void Dispose() => Directory.Delete(_directory, true);
+
+    /// <summary>Flow 1 with pipelines 1 (deployed) and 2 (undeployed), trigger 1 on pipeline 1; flow 2 with pipeline 3.</summary>
+    private void GivenTenant()
+    {
+        _tenant.AddFlow(1);
+        _tenant.AddFlow(2);
+        _tenant.AddPipeline(1, 1);
+        _tenant.AddPipeline(2, 1, "UNDEPLOYED");
+        _tenant.AddPipeline(3, 2);
+        _tenant.AddTrigger(1, 1, [1]);
+        _tenant.AddTrigger(2, 2, [3], "PAUSED");
+    }
+
+    private static IOptions<OctoToolOptions> Options(string tenant) =>
+        Microsoft.Extensions.Options.Options.Create(new OctoToolOptions { TenantId = tenant });
+
+    private async Task Save(params string[] args)
+    {
+        var contexts = A.Fake<IContextManager>();
+        A.CallTo(() => contexts.GetEffectiveContextName()).Returns("acme-prod");
+        var command = new SavePipelineStateCommand(new RecordingLogger<SavePipelineStateCommand>(), Options("Acme"), _console,
+            contexts, _tenant.Asset, A.Fake<IAuthenticationService>());
+        command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
+        await command.Execute();
+        _console.Lines.Clear();
+    }
+
+    private async Task Compare(PipelineStateTestTenant? tenant = null, string tenantId = "acme", params string[] args)
+    {
+        _console.Lines.Clear();
+        var command = new ComparePipelineStateCommand(new RecordingLogger<ComparePipelineStateCommand>(), Options(tenantId),
+            _console, (tenant ?? _tenant).Asset, A.Fake<IAuthenticationService>());
+        command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
+        await command.Execute();
+    }
+
+    private async Task Restore(params string[] args)
+    {
+        _console.Lines.Clear();
+        var command = new RestorePipelineStateCommand(_restoreLog, Options("acme"), _console, _confirmation, _tenant.Asset,
+            _tenant.Client, A.Fake<IAuthenticationService>()) { SettleInterval = TimeSpan.Zero };
+        command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
+        await command.Execute();
+    }
+
+    private async Task AssertDifferences(params string[] texts)
+    {
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Compare());
+        Assert.Equal(-10, exit.ExitCode);
+        Assert.Equal(texts.Length, _console.Lines.Count);
+        Assert.All(texts, t => Assert.Contains(_console.Lines, l => l.Contains(t, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Save_WritesIdentityAndState_ButNoDefinition()
+    {
+        GivenTenant();
+
+        await Save();
+
+        var json = File.ReadAllText(StateFile);
+        var file = PipelineStateFile.Parse(json, StateFile);
+        Assert.Equal("acme", file.TenantId);
+        Assert.Equal("acme-prod", file.Context);
+        Assert.Equal("https://assets.example.test", file.AssetRepository);
+        var pipeline = file.Pipelines[0];
+        Assert.Equal(Id('a', 1), pipeline.RtId);
+        Assert.Equal("pipeline-1", pipeline.Name);
+        Assert.Equal("System.Communication/Pipeline", pipeline.Type);
+        Assert.Equal(new PipelineStateReference(Id('d', 1), "flow-1"), pipeline.DataFlow);
+        Assert.Equal(new PipelineStateReference(Id('c', 1), "adapter"), pipeline.Adapter);
+        Assert.True(pipeline.Enabled);
+        Assert.Equal("Deployed", pipeline.DeploymentState);
+        Assert.Matches("^sha256:[0-9a-f]{64}$", pipeline.DefinitionHash);
+        Assert.Equal("0 * * * *", file.Triggers[0].CronExpression);
+        Assert.Equal("Paused", file.Triggers[1].DeploymentState);
+        Assert.DoesNotContain("canary-definition-secret", json);
+        Assert.DoesNotContain("password", json);
+        Assert.Empty(_tenant.Writes);
+    }
+
+    [Fact]
+    public async Task Save_IsStable_WhateverTheOrderOfTheServer()
+    {
+        GivenTenant();
+        var reader = new PipelineStateReader(_tenant.Asset, "acme");
+        var first = await reader.ReadAsync();
+
+        _tenant.IsReversed = true;
+        var second = await reader.ReadAsync() with { SavedAt = first.SavedAt };
+
+        Assert.Equal(first.ToJson(), second.ToJson());
+    }
+
+    [Fact]
+    public async Task Save_KeepsAnExistingFile_UnlessOverwrite()
+    {
+        GivenTenant();
+        File.WriteAllText(StateFile, "keep");
+
+        await Assert.ThrowsAsync<ToolException>(() => Save());
+        Assert.Equal("keep", File.ReadAllText(StateFile));
+
+        await Save("-o");
+        Assert.Contains("formatVersion", File.ReadAllText(StateFile));
+    }
+
+    [Fact]
+    public async Task Compare_UnchangedTenant_HasNoDifferences()
+    {
+        GivenTenant();
+        await Save();
+
+        await Compare();
+
+        Assert.StartsWith("No differences", Assert.Single(_console.Lines));
+    }
+
+    [Fact]
+    public async Task Compare_ListsEveryKindOfDifference()
+    {
+        GivenTenant();
+        _tenant.AddPipeline(8, 2);
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].Enabled = false;
+        _tenant.Pipelines[Id('a', 1)].State = "ERROR";
+        _tenant.Pipelines[Id('a', 2)].Definition = "transformations: []";
+        _tenant.Pipelines[Id('a', 3)].Adapter = Id('c', 2);
+        _tenant.Pipelines[Id('a', 2)].Flow = Id('d', 2);
+        _tenant.Pipelines.Remove(Id('a', 8));
+        _tenant.AddPipeline(9, 2);
+        _tenant.Triggers[Id('b', 1)].Cron = "5 * * * *";
+        _tenant.Flows[Id('d', 2)].Name = "renamed";
+
+        await AssertDifferences(
+            $"({Id('a', 1)}) enabled: true -> false",
+            $"({Id('a', 1)}) deploymentState: Deployed -> Error",
+            $"({Id('a', 2)}) definitionHash: sha256:",
+            $"({Id('a', 2)}) dataFlow: {Id('d', 1)} -> {Id('d', 2)}",
+            $"({Id('a', 3)}) adapter: {Id('c', 1)} -> {Id('c', 2)}",
+            $"Missing: Pipeline 'pipeline-8' ({Id('a', 8)})",
+            $"New:     Pipeline 'pipeline-9' ({Id('a', 9)})",
+            $"({Id('b', 1)}) cronExpression: 0 * * * * -> 5 * * * *",
+            $"({Id('d', 2)}) name: flow-2 -> renamed");
+        Assert.DoesNotContain("canary-definition-secret", Output);
+    }
+
+    [Fact]
+    public async Task Compare_RefusesAnotherTenantOrCluster_UnlessTheSourceIsNamed()
+    {
+        GivenTenant();
+        await Save();
+        var copy = new PipelineStateTestTenant("https://assets.staging.test");
+
+        var tenant = await Assert.ThrowsAsync<ToolException>(() => Compare(tenantId: "other"));
+        Assert.Contains("--sourceTenant acme", tenant.Message);
+        await Assert.ThrowsAsync<ToolException>(() => Compare(copy));
+        await Assert.ThrowsAsync<ToolException>(() => Compare(copy, "acme", "-st", "other"));
+        Assert.Empty(copy.Documents);
+
+        await Compare(tenantId: "other", args: ["-st", "acme"]);
+        Assert.StartsWith("No differences", Assert.Single(_console.Lines));
+    }
+
+    [Theory]
+    [InlineData("no json")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"formatVersion\":2}")]
+    [InlineData("{\"formatVersion\":1}")]
+    [InlineData("{\"formatVersion\":1,\"tenantId\":\"acme\",\"assetRepository\":\"https://a\",\"savedAt\":\"2026-01-01T00:00:00Z\"," +
+                "\"dataFlows\":[],\"triggers\":[],\"pipelines\":[{\"rtId\":\"x\",\"type\":\"t\"}]}")]
+    public async Task Compare_RefusesAFileItCannotRead(string content)
+    {
+        File.WriteAllText(StateFile, content);
+
+        await Assert.ThrowsAsync<ToolException>(() => Compare());
+
+        Assert.Empty(_tenant.Documents);
+    }
+
+    [Fact]
+    public async Task LargeTenant_IsReadInPages_WithinTheQueryGuard()
+    {
+        _tenant.AddFlow(1);
+        for (var i = 1; i <= 250; i++)
+        {
+            _tenant.AddPipeline(i, 1);
+            _tenant.AddTrigger(i, 1, [i]);
+        }
+
+        await Save();
+
+        var file = await PipelineStateFile.ReadAsync(StateFile);
+        Assert.Equal(250, file.Pipelines.Count);
+        Assert.Equal(250, file.Triggers.Count);
+        Assert.Equal(3, _tenant.Documents.Count(d => d.Document == PipelineStateReader.PipelinesQuery));
+        await Compare();
+    }
+
+    [Fact]
+    public async Task Documents_AreValidAgainstTheAssetRepositorySchema()
+    {
+        var read = "{\"first\":100,\"after\":null}";
+        var write = "{\"entity\":{\"rtId\":\"" + Id('a', 1) + "\",\"item\":{\"enabled\":true}}}";
+        foreach (var (document, variables) in new[]
+                 {
+                     (PipelineStateReader.DataFlowsQuery, read), (PipelineStateReader.PipelinesQuery, read),
+                     (PipelineStateReader.TriggersQuery, read), (PipelineStateReader.PipelineEnabledMutation, write),
+                     (PipelineStateReader.TriggerEnabledMutation, write)
+                 })
+        {
+            Assert.Empty(await AssetRepositoryGraphQlSchema.ValidateAsync(document, variables));
+        }
+    }
+
+    [Fact]
+    public async Task Restore_WithoutApply_ShowsThePlanOnly()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+
+        await Restore("-y");
+
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains($"Undeploy the whole data flow 'flow-1' ({Id('d', 1)})", Output);
+        Assert.Contains($"'pipeline-1' ({Id('a', 1)}), deployed again afterwards", Output);
+        Assert.Contains("Nothing was changed", Output);
+        Assert.Null(_confirmation.LastMessage);
+    }
+
+    [Fact]
+    public async Task Restore_Declined_ChangesNothing()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+        _confirmation = new(false);
+
+        await Assert.ThrowsAsync<ToolException>(() => Restore("-a"));
+
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("tenant 'acme' at 'https://assets.example.test'", _confirmation.LastMessage);
+    }
+
+    [Fact]
+    public async Task Restore_BringsEveryStateBack_AndASecondRunChangesNothing()
+    {
+        GivenTenant();
+        _tenant.AddTrigger(3, 2, [3], "UNDEPLOYED", enabled: false);
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].Enabled = false;
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+        _tenant.Triggers[Id('b', 1)].State = "PAUSED";
+        _tenant.Triggers[Id('b', 2)].State = "DEPLOYED";
+        _tenant.Triggers[Id('b', 3)].State = "DEPLOYED";
+        _tenant.Triggers[Id('b', 3)].Enabled = true;
+
+        await Restore("-a", "-y");
+
+        Assert.Equal(
+        [
+            $"enabled {Id('a', 1)} True", $"enabled {Id('b', 3)} False", $"undeploy flow {Id('d', 1)}",
+            $"deploy pipeline {Id('a', 1)}", $"deploy pipeline {Id('a', 3)}",
+            $"deploy triggers {Id('b', 1)},{Id('b', 3)}", $"pause triggers {Id('b', 2)}"
+        ], _tenant.Writes);
+        Assert.Contains("All 6 items have their saved state", Output);
+        await Compare();
+
+        _tenant.Writes.Clear();
+        await Restore("-a", "-y");
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("nothing to change", Output);
+    }
+
+    [Fact]
+    public async Task Restore_UndeployOfAFlow_KeepsNewPipelinesAndTriggersRunning()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.AddPipeline(7, 1);
+        _tenant.AddTrigger(7, 1, [7]);
+
+        await Restore("-a", "-y");
+
+        Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 2)].State);
+        Assert.Equal("DEPLOYED", _tenant.Pipelines[Id('a', 7)].State);
+        Assert.Equal("DEPLOYED", _tenant.Triggers[Id('b', 7)].State);
+        Assert.Equal("DEPLOYED", _tenant.Triggers[Id('b', 1)].State);
+        Assert.Contains($"Pipeline 'pipeline-7' ({Id('a', 7)}): added since the file was saved", Output);
+    }
+
+    [Fact]
+    public async Task Restore_DoesNotUndeployAFlow_WhoseOtherPipelineCouldNotBeSetBack()
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 1)].State = "ERROR";
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("whose state Error cannot be set back", Output);
+        Assert.Contains("saved as Error, which an operator cannot set", Output);
+    }
+
+    [Theory]
+    [InlineData("PENDING")]
+    [InlineData("ERROR")]
+    [InlineData("DISABLED")]
+    public async Task Restore_LeavesItemsAlone_ThatWereSavedInAStateNobodyCanSet(string state)
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 3)].State = state;
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].State = "DEPLOYED";
+        _tenant.Pipelines.Remove(Id('a', 2));
+        _tenant.Triggers[Id('b', 1)].Cron = "5 * * * *";
+
+        await Restore("-a", "-y");
+
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("which an operator cannot set; now Deployed", Output);
+        Assert.Contains("no longer exists in the tenant; it is not created", Output);
+        Assert.Contains("cronExpression changed; compared only, not restored", Output);
+    }
+
+    [Fact]
+    public async Task Restore_ReportsStatesThatCannotBeReached()
+    {
+        GivenTenant();
+        _tenant.Triggers[Id('b', 1)].State = "UNDEPLOYED";
+        await Save();
+        _tenant.Triggers[Id('b', 1)].State = "DEPLOYED";
+        _tenant.Pipelines[Id('a', 3)].State = "DISABLED";
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("an enabled trigger of a deployed pipeline can only be deployed or paused", Output);
+        Assert.Contains("it is Disabled because its adapter is disabled", Output);
+    }
+
+    [Fact]
+    public async Task Restore_ThatFailsHalfWay_ReportsEachItem_AndCanBeRepeated()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+        _tenant.Triggers[Id('b', 2)].Enabled = false;
+        _tenant.Failing.Add($"deploy pipeline {Id('a', 1)}");
+        _tenant.Failing.Add($"enabled {Id('b', 2)}");
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Contains($"Restored:      Pipeline 'pipeline-2' ({Id('a', 2)})", Output);
+        Assert.Contains($"Restored:      Pipeline 'pipeline-3' ({Id('a', 3)})", Output);
+        Assert.Contains($"Not restored:  Pipeline 'pipeline-1' ({Id('a', 1)}): enabled True, Deployed; it is enabled True, Undeployed", Output);
+        Assert.Contains($"Not restored:  Trigger 'trigger-1' ({Id('b', 1)})", Output);
+        Assert.Contains($"Not restored:  Trigger 'trigger-2' ({Id('b', 2)})", Output);
+        Assert.Contains(_restoreLog.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("The adapter is offline."));
+
+        _tenant.Failing.Clear();
+        _tenant.Writes.Clear();
+        await Restore("-a", "-y");
+
+        Assert.Equal([$"enabled {Id('b', 2)} True", $"deploy pipeline {Id('a', 1)}", $"deploy triggers {Id('b', 1)}"],
+            _tenant.Writes);
+        await Compare();
+    }
+
+    [Fact]
+    public async Task Restore_WaitsForPipelinesThatAreStillPending()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+        _tenant.PendingReads = 4;
+
+        await Restore("-a", "-y");
+
+        Assert.Contains("All 5 items have their saved state", Output);
+    }
+}
