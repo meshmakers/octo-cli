@@ -107,6 +107,11 @@ internal class ExportRuntimeModelByDeepGraph : JobOctoCommand
         {
             followSpecs = [];
             var followRules = SemicolonSeparatedValues.Split(CommandArgumentValue.GetArgumentValue(_followSpecsArg).Values);
+            if (followRules.Count == 0)
+            {
+                throw new ToolException("No follow rule given in -far.");
+            }
+
             foreach (var raw in followRules)
             {
                 var separatorIndex = raw.LastIndexOf(':');

@@ -5,10 +5,12 @@ All notable changes to octo-cli are listed here. Newest first.
 ## Unreleased
 
 - AB#11253 Fix: `ExportRtByDeepGraph` accepts the semicolon separated lists its help text and samples show: every value
-  of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id rtId1;rtId2` and
-  `-far roleA:Inbound;roleB:Inbound` work; space separated values keep working. `-id rtId1;rtId2` used to fail with an
-  unhandled `FormatException`, and two `-far` rules in one value were sent as one wrong rule. An invalid RtId now ends
-  with an error naming the value. Help text unchanged.
+  of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id "rtId1;rtId2"` and
+  `-far "roleA:Inbound;roleB:Inbound"` work (quote the list: an unquoted `;` ends the command in bash, zsh and
+  PowerShell); space separated values keep working. `-id "rtId1;rtId2"` used to fail with an unhandled
+  `FormatException`, and two `-far` rules in one value were sent as one wrong rule. An invalid RtId or follow rule now
+  ends with an error naming the value, and an `-id` or `-far` that holds only separators is refused. Help text
+  unchanged (its samples are already rendered in quotes).
 - AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
   `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the
   tenant token exchange of `AuthenticationService`) wrote into the redirected console of
