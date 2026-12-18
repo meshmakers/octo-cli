@@ -4,6 +4,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
+  `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the
+  tenant token exchange of `AuthenticationService`) wrote into the redirected console of
+  `Heartbeat_AfterEnrolment_SendsTheHostTokenFromTheStoredSecret` and turned CI 176707 (tag r3.5.114) red. A guard test
+  keeps every such test file in the collection.
 - AB#11225 New: a container agent host (`EnrolAgentHost -k Container`, `SendAgentHostHeartbeat` of a container host)
   requests its client-credentials token with scope `octo_agent_host` instead of `octo_api`; the workload client holds only
   that scope, which opens the agent host channel of the AI service and no other platform API. Machine hosts keep
