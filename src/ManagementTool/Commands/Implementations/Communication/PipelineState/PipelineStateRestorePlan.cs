@@ -5,8 +5,14 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 /// <summary>An item and why the restore does not touch it or cannot reach its saved state.</summary>
 internal sealed record PipelineStateRemark(PipelineStateKind Kind, PipelineStateItem Item, string Reason);
 
-/// <summary>A data flow that has to be undeployed as a whole, and its pipelines that stop for that time.</summary>
-internal sealed record DataFlowUndeploy(PipelineStateReference DataFlow, IReadOnlyList<PipelineStateItem> StoppedPipelines);
+/// <summary>
+///     A data flow that has to be undeployed as a whole, its pipelines that stop for that time, and the running pipelines and
+///     triggers among them whose state the file does not decide: only this run starts those again.
+/// </summary>
+internal sealed record DataFlowUndeploy(
+    PipelineStateReference DataFlow,
+    IReadOnlyList<PipelineStateItem> StoppedPipelines,
+    IReadOnlyList<(PipelineStateKind Kind, PipelineStateItem Item)> StoppedOthers);
 
 /// <summary>
 ///     What a restore does, in the order it does it: <c>Enabled</c>, undeploy of data flows, deploy of pipelines, deploy and
@@ -49,21 +55,21 @@ internal sealed class PipelineStateRestorePlan
     public bool HasSteps => EnabledChanges.Count + DataFlowUndeploys.Count + PipelineDeploys.Count +
         TriggerDeploys.Count + TriggerPauses.Count > 0;
 
-    public static PipelineStateRestorePlan Create(PipelineStateFile saved, PipelineStateFile current)
+    /// <param name="saved">The file.</param>
+    /// <param name="current">The state of the tenant now.</param>
+    /// <param name="stopOthers">
+    ///     Whether a data flow may be undeployed although that stops running pipelines or triggers whose state the file does not
+    ///     decide. They are started again, but only by the same run: after an interrupted run no later one knows about them.
+    /// </param>
+    public static PipelineStateRestorePlan Create(PipelineStateFile saved, PipelineStateFile current, bool stopOthers = false)
     {
         var plan = new PipelineStateRestorePlan();
         plan.CollectRemarks(saved, current);
         plan.CollectExpected(saved, current);
-        plan.PlanPipelines(current);
+        plan.PlanPipelines(current, stopOthers);
         plan.PlanTriggers(current);
         return plan;
     }
-
-    /// <summary>Whether a step of the plan changes this item, directly or through its data flow.</summary>
-    public bool Touches(string rtId) =>
-        EnabledChanges.Any(c => c.Saved.RtId == rtId) ||
-        DataFlowUndeploys.SelectMany(u => u.StoppedPipelines).Concat(PipelineDeploys).Concat(TriggerDeploys)
-            .Concat(TriggerPauses).Any(i => i.RtId == rtId);
 
     private void CollectRemarks(PipelineStateFile saved, PipelineStateFile current)
     {
@@ -116,7 +122,7 @@ internal sealed class PipelineStateRestorePlan
     private string? WantedState(PipelineStateKind kind, string rtId) =>
         _expected.GetValueOrDefault((kind, rtId))?.DeploymentState;
 
-    private void PlanPipelines(PipelineStateFile current)
+    private void PlanPipelines(PipelineStateFile current, bool stopOthers)
     {
         // The server refuses deploy and undeploy of a pipeline whose adapter is disabled.
         var disabled = current.Pipelines
@@ -142,8 +148,18 @@ internal sealed class PipelineStateRestorePlan
                 continue;
             }
 
+            var others = FindOthers(members, current);
+            if (others.Count > 0 && !stopOthers)
+            {
+                NotRestorable.AddRange(flow.Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p,
+                    "its data flow is not undeployed, because that would also stop what the file has no state to restore for: " +
+                    string.Join(", ", others.Select(o => PipelineStateCommandSupport.Describe(o.Kind, o.Item))) +
+                    "; --stopOthers allows it")));
+                continue;
+            }
+
             DataFlowUndeploys.Add(new DataFlowUndeploy(flow.First().DataFlow!,
-                members.Where(p => p.DeploymentState != Undeployed).ToList()));
+                members.Where(p => p.DeploymentState != Undeployed).ToList(), others));
             foreach (var member in members.Where(p => p.DeploymentState == Deployed))
             {
                 // A pipeline the file does not decide about keeps running: it is deployed again below.
@@ -176,13 +192,36 @@ internal sealed class PipelineStateRestorePlan
                    t.TriggeredPipelineRtIds.Any(memberIds.Contains));
     }
 
+    /// <summary>
+    ///     The deployed pipelines of the flow, and the scheduled triggers of its pipelines, whose state the file does not
+    ///     decide: they are not in it, or were saved in a state nobody can set.
+    /// </summary>
+    private List<(PipelineStateKind Kind, PipelineStateItem Item)> FindOthers(IReadOnlyList<PipelineStateItem> members,
+        PipelineStateFile current)
+    {
+        var memberIds = members.Select(p => p.RtId).ToHashSet(StringComparer.Ordinal);
+        return members
+            .Where(p => p.DeploymentState == Deployed && WantedState(PipelineStateKind.Pipeline, p.RtId) == null)
+            .Select(p => (PipelineStateKind.Pipeline, p))
+            .Concat(current.Triggers
+                .Where(t => t is { Enabled: true, DeploymentState: Deployed } &&
+                            WantedState(PipelineStateKind.Trigger, t.RtId) == null &&
+                            t.TriggeredPipelineRtIds.Any(memberIds.Contains))
+                .Select(t => (PipelineStateKind.Trigger, t)))
+            .ToList();
+    }
+
     private void PlanTriggers(PipelineStateFile current)
     {
         // The undeploy of a flow removes the schedules of its pipelines, and the deploy of a single pipeline adds none.
         var withoutSchedule = current.Pipelines.Where(IsInUndeployedFlow).Concat(PipelineDeploys)
             .Select(p => p.RtId).ToHashSet(StringComparer.Ordinal);
+        // A pipeline that cannot be restored keeps its state; a trigger of it would start to run when it is deployed.
+        var unchanged = NotRestorable.Select(r => r.Item.RtId).ToHashSet(StringComparer.Ordinal);
         var deployedAfterwards = current.Pipelines
-            .Where(p => (WantedState(PipelineStateKind.Pipeline, p.RtId) ?? p.DeploymentState) != Undeployed)
+            .Where(p => (unchanged.Contains(p.RtId)
+                ? p.DeploymentState
+                : WantedState(PipelineStateKind.Pipeline, p.RtId) ?? p.DeploymentState) != Undeployed)
             .Select(p => p.RtId).ToHashSet(StringComparer.Ordinal);
 
         foreach (var trigger in current.Triggers)

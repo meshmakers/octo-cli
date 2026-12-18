@@ -20,6 +20,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
     private readonly IArgument _fileArg;
     private readonly CommunicationMethodCall _methods;
     private readonly IArgument _sourceTenantArg;
+    private readonly IArgument _stopOthersArg;
     private readonly IArgument _yesArg;
 
     public RestorePipelineStateCommand(ILogger<RestorePipelineStateCommand> logger, IOptions<OctoToolOptions> options,
@@ -38,6 +39,8 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
             ["Carry out the plan. Without it the command only shows the plan and changes nothing"], false, 0);
         _sourceTenantArg = CommandArgumentValue.AddArgument("st", "sourceTenant",
             ["Id of the tenant the file was saved from. Needed only when that is another tenant or another cluster"], false, 1);
+        _stopOthersArg = CommandArgumentValue.AddArgument("so", "stopOthers",
+            ["Also undeploy a data flow when that stops running pipelines or triggers whose state the file does not decide, e.g. new ones. They are deployed again by the same run only"], false, 0);
         _yesArg = CommandArgumentValue.AddArgument("y", "yes", ["With --apply: skip the confirmation prompt"], false, 0);
     }
 
@@ -58,7 +61,8 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
             [
                 "Restored are Enabled and the states Deployed, Undeployed and Paused (triggers). Cron expression, definition, name, data flow and adapter are compared only.",
                 "Items saved as Pending, Error or Disabled, items that no longer exist and items added since are reported and left alone.",
-                "A single pipeline cannot be undeployed. To undeploy one, the whole data flow is undeployed and its other pipelines are deployed again; the plan names the pipelines that stop for that time. Do not interrupt the command then: a pipeline that is not in the file is not deployed again by a second run.",
+                "A single pipeline cannot be undeployed. To undeploy one, the whole data flow is undeployed and its other pipelines are deployed again; the plan names the pipelines that stop for that time.",
+                "When such a data flow also runs pipelines or triggers whose state the file does not decide (not in the file, or saved as Pending, Error or Disabled), it is not undeployed: the plan names them and the item is reported as not restored. --stopOthers allows it. They are deployed again by the same run, but a second run does not know them. Run SavePipelineState into another file first: after an interrupted run, a restore of that file starts them again.",
                 "A failed step does not stop the others. Afterwards the tenant is read again and every item is reported. Run the command again to repeat what is still open; a run without open items changes nothing.",
                 "Exit code 0: every item has its saved state, or only the plan was shown. Exit code -11: at least one item does not have it (Linux and macOS shells report 245).",
                 "--apply needs the role CommunicationManagement in the tenant, and System.Communication 4.24.0 or newer for the triggers."
@@ -75,7 +79,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
 
         var reader = new PipelineStateReader(ServiceClient, tenantId);
         var before = await reader.ReadAsync();
-        var plan = PipelineStateRestorePlan.Create(saved, before);
+        var plan = PipelineStateRestorePlan.Create(saved, before, CommandArgumentValue.IsArgumentUsed(_stopOthersArg));
         WritePlan(plan, saved, tenantId);
 
         if (!CommandArgumentValue.IsArgumentUsed(_applyArg))
@@ -99,7 +103,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
             after = await restorer.RunAsync(plan);
         }
 
-        WriteResult(plan, after);
+        WriteResult(plan, before, after);
     }
 
     private void WritePlan(PipelineStateRestorePlan plan, PipelineStateFile saved, string tenantId)
@@ -117,7 +121,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
                 $"  Set enabled to {item.Enabled?.ToString() ?? "(none)"}: {PipelineStateCommandSupport.Describe(kind, item)}");
         }
 
-        foreach (var (dataFlow, stopped) in plan.DataFlowUndeploys)
+        foreach (var (dataFlow, stopped, others) in plan.DataFlowUndeploys)
         {
             _consoleService.WriteLine(
                 $"  Undeploy the whole data flow '{dataFlow.Name}' ({dataFlow.RtId}). These pipelines stop:");
@@ -126,6 +130,15 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
                 var isDeployedAgain = plan.PipelineDeploys.Any(p => p.RtId == pipeline.RtId);
                 _consoleService.WriteLine(
                     $"    '{pipeline.Name}' ({pipeline.RtId}){(isDeployedAgain ? ", deployed again afterwards" : string.Empty)}");
+            }
+
+            if (others.Count > 0)
+            {
+                _consoleService.WriteLine("    The file does not decide about these; only this run starts them again:");
+                foreach (var (kind, item) in others)
+                {
+                    _consoleService.WriteLine($"      {PipelineStateCommandSupport.Describe(kind, item)}");
+                }
             }
         }
 
@@ -149,8 +162,9 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         }
     }
 
-    private void WriteResult(PipelineStateRestorePlan plan, PipelineStateFile after)
+    private void WriteResult(PipelineStateRestorePlan plan, PipelineStateFile before, PipelineStateFile after)
     {
+        var changed = PipelineStateRestorer.Unreached(plan, before).Select(u => u.Expected.RtId).ToHashSet();
         var unreached = PipelineStateRestorer.Unreached(plan, after).ToDictionary(u => u.Expected.RtId);
         _consoleService.WriteLine("Result:");
         foreach (var ((kind, rtId), expected) in plan.Expected)
@@ -158,7 +172,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
             var text = $"{PipelineStateCommandSupport.Describe(kind, expected)}: {StateText(expected)}";
             if (!unreached.TryGetValue(rtId, out var item))
             {
-                _consoleService.WriteLine($"  {(plan.Touches(rtId) ? "Restored:     " : "Already right:")} {text}");
+                _consoleService.WriteLine($"  {(changed.Contains(rtId) ? "Restored:     " : "Already right:")} {text}");
                 continue;
             }
 
@@ -169,6 +183,18 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         }
 
         PipelineStateCommandSupport.WriteRemarks(_consoleService, "Left alone", plan.LeftAlone);
+        var stillStopped = plan.DataFlowUndeploys.SelectMany(u => u.StoppedOthers)
+            .Where(o => unreached.ContainsKey(o.Item.RtId)).DistinctBy(o => o.Item.RtId).ToList();
+        if (stillStopped.Count > 0)
+        {
+            _consoleService.WriteLine(
+                "Deploy these yourself. They ran before, but the file does not decide about them, so another run does not start them:");
+            foreach (var (kind, item) in stillStopped)
+            {
+                _consoleService.WriteLine($"  {PipelineStateCommandSupport.Describe(kind, item)}");
+            }
+        }
+
         if (unreached.Count > 0)
         {
             throw new CommandExitException(PipelineStateCommandSupport.ExitCodeNotRestored,

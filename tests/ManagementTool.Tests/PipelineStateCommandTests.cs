@@ -310,13 +310,120 @@ public sealed class PipelineStateCommandTests : IDisposable
         _tenant.AddPipeline(7, 1);
         _tenant.AddTrigger(7, 1, [7]);
 
-        await Restore("-a", "-y");
+        await Restore("-a", "-y", "-so");
 
+        Assert.Contains("only this run starts them again:\n" +
+                        $"      Pipeline 'pipeline-7' ({Id('a', 7)})\n      Trigger 'trigger-7' ({Id('b', 7)})", Output);
+        Assert.DoesNotContain("Deploy these yourself", Output);
         Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 2)].State);
         Assert.Equal("DEPLOYED", _tenant.Pipelines[Id('a', 7)].State);
         Assert.Equal("DEPLOYED", _tenant.Triggers[Id('b', 7)].State);
         Assert.Equal("DEPLOYED", _tenant.Triggers[Id('b', 1)].State);
         Assert.Contains($"Pipeline 'pipeline-7' ({Id('a', 7)}): added since the file was saved", Output);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Restore_DoesNotUndeployAFlow_ThatRunsItemsOutsideTheFile(bool newPipeline, bool newTrigger)
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+        if (newPipeline)
+        {
+            _tenant.AddPipeline(7, 1);
+        }
+
+        if (newTrigger)
+        {
+            _tenant.AddTrigger(7, 1, [1]);
+        }
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Equal([$"deploy pipeline {Id('a', 3)}"], _tenant.Writes);
+        var reason = Assert.Single(_console.Lines, l => l.StartsWith($"  Pipeline 'pipeline-2' ({Id('a', 2)}): ", StringComparison.Ordinal));
+        Assert.Equal(newPipeline, reason.Contains($"Pipeline 'pipeline-7' ({Id('a', 7)})", StringComparison.Ordinal));
+        Assert.Equal(newTrigger, reason.Contains($"Trigger 'trigger-7' ({Id('b', 7)})", StringComparison.Ordinal));
+        Assert.EndsWith("--stopOthers allows it", reason);
+    }
+
+    [Fact]
+    public async Task Restore_DoesNotUndeployAFlow_WithARunningPipelineThatWasSavedAsError()
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 1)].State = "ERROR";
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].State = "DEPLOYED";
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+        Assert.Empty(_tenant.Writes);
+
+        await Restore("-a", "-y", "-so");
+        Assert.Equal("DEPLOYED", _tenant.Pipelines[Id('a', 1)].State);
+        Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 2)].State);
+    }
+
+    [Fact]
+    public async Task Restore_UndeploysAFlow_WhoseNewPipelineDoesNotRun()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.AddPipeline(7, 1, "UNDEPLOYED");
+
+        await Restore("-a", "-y");
+
+        Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 2)].State);
+        Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 7)].State);
+        Assert.Equal("DEPLOYED", _tenant.Pipelines[Id('a', 1)].State);
+    }
+
+    [Fact]
+    public async Task Restore_NamesTheItemsOutsideTheFile_ThatAFailedStepLeftStopped_AndAnEarlierSaveStartsThem()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.AddPipeline(7, 1);
+        _tenant.AddTrigger(7, 1, [7]);
+        var target = File.ReadAllText(StateFile);
+        await Save("-o");
+        var beforeRun = File.ReadAllText(StateFile);
+        File.WriteAllText(StateFile, target);
+        _tenant.Failing.Add("deploy");
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y", "-so"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.EndsWith($"\n  Pipeline 'pipeline-7' ({Id('a', 7)})\n  Trigger 'trigger-7' ({Id('b', 7)})", Output);
+        Assert.Contains("Deploy these yourself", Output);
+
+        _tenant.Failing.Clear();
+        File.WriteAllText(StateFile, beforeRun);
+        await Restore("-a", "-y");
+        await Compare();
+    }
+
+    [Fact]
+    public async Task Restore_DoesNotStartAPausedTrigger_WhosePipelineKeepsRunning()
+    {
+        GivenTenant();
+        _tenant.AddTrigger(4, 1, [2], "UNDEPLOYED");
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.Triggers[Id('b', 4)].State = "PAUSED";
+        _tenant.AddPipeline(7, 1);
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Empty(_tenant.Writes);
+        Assert.Equal("PAUSED", _tenant.Triggers[Id('b', 4)].State);
     }
 
     [Fact]
@@ -401,6 +508,23 @@ public sealed class PipelineStateCommandTests : IDisposable
         Assert.Equal([$"enabled {Id('b', 2)} True", $"deploy pipeline {Id('a', 1)}", $"deploy triggers {Id('b', 1)}"],
             _tenant.Writes);
         await Compare();
+    }
+
+    [Fact]
+    public async Task Restore_WithoutTheRight_NamesTheRole_AndReportsNothingAsRestored()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.IsReadOnly = true;
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        var errors = _restoreLog.Entries.Where(e => e.Level == LogLevel.Error).ToList();
+        Assert.Equal(3, errors.Count);
+        Assert.All(errors, e => Assert.Contains("needs the role CommunicationManagement in this tenant", e.Message));
+        Assert.DoesNotContain("Restored: ", Output);
+        Assert.Contains($"Already right: Pipeline 'pipeline-1' ({Id('a', 1)})", Output);
     }
 
     [Fact]

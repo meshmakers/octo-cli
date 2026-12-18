@@ -1,4 +1,5 @@
 using GraphQlDtos.DataTransferObjects.System.Communication.v4;
+using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants.Methods;
 using Microsoft.Extensions.Logging;
 
 namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication.PipelineState;
@@ -30,7 +31,7 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
             });
         }
 
-        foreach (var (dataFlow, _) in plan.DataFlowUndeploys)
+        foreach (var dataFlow in plan.DataFlowUndeploys.Select(u => u.DataFlow))
         {
             await StepAsync($"Undeploy data flow '{dataFlow.Name}' ({dataFlow.RtId})", () =>
                 methods.RunAsync(RtDataFlowMethodClient.UndeployMethodId,
@@ -86,9 +87,17 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
         catch (Exception e)
         {
             // Every kind of failure: the remaining items must still be restored and reported.
-            logger.LogError("{Step} failed: {Message}", step, e.Message);
+            logger.LogError("{Step} failed: {Message}", step, MessageOf(e));
         }
     }
+
+    private static string MessageOf(Exception exception) => exception switch
+    {
+        CkMethodCallException { Code: CommunicationMethodCall.ForbiddenCode } e =>
+            $"{CkMethodErrorText.Format(e)}. The caller needs the role CommunicationManagement in this tenant.",
+        CkMethodCallException e => CkMethodErrorText.Format(e),
+        _ => exception.Message
+    };
 
     /// <summary>
     ///     Adapters report a pushed configuration on their own time; until then their pipelines are Pending. Waits only while

@@ -230,8 +230,10 @@ comparison proves it. Restore is the exception.
   `Enforce`. An item that appears twice ends the command: the data changed while it was read.
 - **Plan** (`PipelineStateRestorePlan`): computed from the two states only, it calls nothing. It encodes these rules of the
   communication controller:
-  - a pipeline is undeployed only with its whole data flow, so the plan deploys the other pipelines again, also those that
-    are not in the file;
+  - a pipeline is undeployed only with its whole data flow, so the plan deploys the other pipelines again;
+  - a flow that also runs pipelines or triggers whose state the file does not decide (new ones, or saved as Pending, Error
+    or Disabled) is not undeployed: after an interrupted run no second one would know that they ran. `--stopOthers` allows
+    it; the plan names them, the same run deploys them again, and the result names those it could not start;
   - a flow is not undeployed when that would push a pipeline or an enabled trigger out of a state nobody can set back
     (e.g. Error);
   - the undeploy removes the schedules of the enabled triggers, and the deploy of a single pipeline adds none, so the

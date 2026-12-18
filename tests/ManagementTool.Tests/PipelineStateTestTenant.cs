@@ -46,6 +46,9 @@ internal sealed class PipelineStateTestTenant
     /// <summary>Calls that fail: the start of a text of <see cref="Writes" />.</summary>
     public HashSet<string> Failing { get; } = [];
 
+    /// <summary>The caller may read only: every method call is refused.</summary>
+    public bool IsReadOnly { get; set; }
+
     /// <summary>Answers the items in the opposite order.</summary>
     public bool IsReversed { get; set; }
 
@@ -240,6 +243,19 @@ internal sealed class PipelineStateTestTenant
 
     private void Write(string text)
     {
+        if (IsReadOnly)
+        {
+            throw new QlQueryErrorException("GraphQL error",
+            [
+                new GraphQLError
+                {
+                    Message = "Forbidden.",
+                    Extensions = new Map
+                        { ["code"] = "METHOD_FORBIDDEN", ["parameters"] = new Dictionary<string, object?>() }
+                }
+            ]);
+        }
+
         if (!TryWrite(text))
         {
             throw new QlQueryErrorException("GraphQL error",
