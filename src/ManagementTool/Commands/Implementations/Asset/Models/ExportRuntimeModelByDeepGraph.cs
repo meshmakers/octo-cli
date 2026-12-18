@@ -86,7 +86,7 @@ internal class ExportRuntimeModelByDeepGraph : JobOctoCommand
         var rtModelFilePath = CommandArgumentValue.GetArgumentScalarValue<string>(_fileArg);
         var originRtIdsArgumentValue = CommandArgumentValue.GetArgumentValue(_originRtIdsArg);
         var originCkTypeId = CommandArgumentValue.GetArgumentScalarValue<string>(_originCkTypeIdArg);
-        var originRtIds = originRtIdsArgumentValue.Values.Select(OctoObjectId.Parse).ToList();
+        var originRtIds = ParseOriginRtIds(originRtIdsArgumentValue.Values);
 
         var tenantId = Options.Value.TenantId;
         if (string.IsNullOrWhiteSpace(tenantId))
@@ -106,7 +106,8 @@ internal class ExportRuntimeModelByDeepGraph : JobOctoCommand
         if (CommandArgumentValue.IsArgumentUsed(_followSpecsArg))
         {
             followSpecs = [];
-            foreach (var raw in CommandArgumentValue.GetArgumentValue(_followSpecsArg).Values)
+            var followRules = SemicolonSeparatedValues.Split(CommandArgumentValue.GetArgumentValue(_followSpecsArg).Values);
+            foreach (var raw in followRules)
             {
                 var separatorIndex = raw.LastIndexOf(':');
                 if (separatorIndex <= 0 || separatorIndex == raw.Length - 1 ||
@@ -130,5 +131,26 @@ internal class ExportRuntimeModelByDeepGraph : JobOctoCommand
         await WaitForJob(id);
 
         await DownloadJobResultAsync(tenantId, id, rtModelFilePath);
+    }
+
+    private static List<OctoObjectId> ParseOriginRtIds(IEnumerable<string> argumentValues)
+    {
+        var originRtIds = new List<OctoObjectId>();
+        foreach (var rtIdText in SemicolonSeparatedValues.Split(argumentValues))
+        {
+            if (!OctoObjectId.TryParse(rtIdText, out var originRtId))
+            {
+                throw new ToolException($"Invalid RtId '{rtIdText}' in -id. Expected a 24 character hexadecimal id.");
+            }
+
+            originRtIds.Add(originRtId);
+        }
+
+        if (originRtIds.Count == 0)
+        {
+            throw new ToolException("No RtId given in -id.");
+        }
+
+        return originRtIds;
     }
 }
