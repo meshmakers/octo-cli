@@ -8,15 +8,16 @@ internal static class PipelineStateCommandSupport
     /// <summary><c>ComparePipelineState</c>: the tenant differs from the file.</summary>
     public const int ExitCodeDifferences = -10;
 
-    /// <summary>The help text of <c>--allowEmpty</c> and the notes both commands share.</summary>
+    // The generator of the command reference resolves a shared text only when it is one string literal and is used in an
+    // interpolated string.
+
+    /// <summary>The help text of <c>--allowEmpty</c>.</summary>
     public const string AllowEmptyHelp =
         "The tenant has no data flow, pipeline or trigger on purpose. Without it the command stops when it reads none";
 
+    /// <summary>The note on the rights both commands need.</summary>
     public const string ReadAccessNote =
-        "Needs read access to the data flows, pipelines, triggers and adapters of the tenant, e.g. the role TenantReader. " +
-        "The platform hides items the caller may not read and reports no error and no count of them. Without any readable " +
-        "item the command stops (see --allowEmpty); when only a part is hidden, it cannot notice that. Save and compare " +
-        "with the same account and check the counts in the output.";
+        "Needs read access to the data flows, pipelines, triggers and adapters of the tenant, e.g. the role TenantReader. The platform hides items the caller may not read and reports no error and no count of them. Without any readable item the command stops (see --allowEmpty); when only a part is hidden, it cannot notice that. Save and compare with the same account and check the counts in the output.";
 
     /// <summary>
     ///     Refuses a state without a single item: the platform answers a caller without a reader role with empty lists and

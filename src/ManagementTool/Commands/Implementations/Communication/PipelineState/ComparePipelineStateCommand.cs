@@ -29,7 +29,7 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         _sourceTenantArg = CommandArgumentValue.AddArgument("st", "sourceTenant",
             ["Id of the tenant the file was saved from. Needed only when that is another tenant or another cluster"], false, 1);
         _allowEmptyArg = CommandArgumentValue.AddArgument("ae", "allowEmpty",
-            [PipelineStateCommandSupport.AllowEmptyHelp], false, 0);
+            [$"{PipelineStateCommandSupport.AllowEmptyHelp}"], false, 0);
     }
 
     public override CommandDocumentation? GetDocumentation() =>
@@ -48,7 +48,7 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
                 "A pipeline that reads Pending waits for its adapter. Most likely the adapter is offline or still starting: check it and compare again.",
                 "A single pipeline cannot be undeployed, only its whole data flow; the commands that start its other pipelines and their triggers again stand below it. MovePipelines with -rd and the adapter a pipeline already has deploys its stored definition. It changes nothing when the platform has sent that adapter the same configuration already: if the state stays as it is, undeploy the data flow and compare again. Run DeployTriggers only when the pipelines of the trigger read Deployed, otherwise it stops the trigger.",
                 "No command is shown where octo-cli has none: name, type, data flow, cron expression, missing and new items, the saved states Pending, Error and Disabled, and a pipeline saved as Undeployed that is in one of these states now. Enabled is changed in Refinery Studio. A pipeline saved as switched off is never deployed, because the deployment would start it.",
-                PipelineStateCommandSupport.ReadAccessNote,
+                $"{PipelineStateCommandSupport.ReadAccessNote}",
                 "The shown commands need the role CommunicationManagement, and System.Communication 4.24.0 or newer for the triggers."
             ]);
 

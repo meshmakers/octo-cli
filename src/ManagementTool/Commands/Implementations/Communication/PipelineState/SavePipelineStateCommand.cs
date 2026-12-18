@@ -30,7 +30,7 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
         _overwriteArg = CommandArgumentValue.AddArgument("o", "overwrite",
             ["Replace the file when it exists. Without it an existing file is kept and the command stops"], false, 0);
         _allowEmptyArg = CommandArgumentValue.AddArgument("ae", "allowEmpty",
-            [PipelineStateCommandSupport.AllowEmptyHelp], false, 0);
+            [$"{PipelineStateCommandSupport.AllowEmptyHelp}"], false, 0);
     }
 
     public override CommandDocumentation? GetDocumentation() =>
@@ -44,7 +44,7 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
             [
                 "Per item the file holds the runtime id, type, name, data flow, adapter, Enabled, DeploymentState, the cron expression of a trigger and a SHA-256 hash of the pipeline definition. It holds no definition, no configuration value and no secret.",
                 "The items are sorted by runtime id, so two files can be compared with any diff tool; only the header (context, time) differs for an unchanged tenant.",
-                PipelineStateCommandSupport.ReadAccessNote
+                $"{PipelineStateCommandSupport.ReadAccessNote}"
             ]);
 
     public override async Task Execute()
