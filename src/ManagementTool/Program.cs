@@ -553,7 +553,6 @@ internal static class Program
         // Communication - Pipeline state around an update
         services.AddTransient<ICommand, SavePipelineStateCommand>();
         services.AddTransient<ICommand, ComparePipelineStateCommand>();
-        services.AddTransient<ICommand, RestorePipelineStateCommand>();
 
         // Communication - Pools
         services.AddTransient<ICommand, GetDeploymentSitesCommand>();

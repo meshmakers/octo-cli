@@ -4,15 +4,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
-- AB#11304 New: `SavePipelineState`, `ComparePipelineState` and `RestorePipelineState` for the pipeline state around a
-  tenant update. Save writes the enabled and deployment state of all data flows, pipelines and pipeline triggers to a JSON
-  file (format version 1, sorted, no definition and no secret; the definition only as a SHA-256 hash). Compare lists every
-  difference and ends with exit code **-10** when there are any. Restore shows its plan and changes nothing without
-  `--apply`; it brings back Enabled, Deployed, Undeployed and Paused, reports every item and ends with **-11** when an item
-  does not have its saved state. A data flow that also runs pipelines or triggers the file does not decide about is not
-  undeployed and nothing of it is changed, unless `--stopOthers` allows it. A pipeline counts as stopped only when its
-  adapter has confirmed its configuration. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
-  Restoring triggers needs System.Communication 4.24.0 or newer.
+- AB#11304 New: `SavePipelineState` and `ComparePipelineState` for the pipeline state around a tenant update. Save writes
+  the enabled and deployment state of all data flows, pipelines and pipeline triggers to a JSON file (format version 1,
+  sorted, no definition and no secret; the definition only as a SHA-256 hash). Compare lists every difference, names the
+  octo-cli commands that correct it where there are any, and ends with exit code **-10** when there are differences. Both
+  change nothing in the tenant. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
 - AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
   `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the
   tenant token exchange of `AuthenticationService`) wrote into the redirected console of

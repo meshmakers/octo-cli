@@ -217,10 +217,10 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
-## Pipeline state around an update: SavePipelineState, ComparePipelineState, RestorePipelineState
+## Pipeline state around an update: SavePipelineState, ComparePipelineState
 
-Code: `Commands/Implementations/Communication/PipelineState/`. Compare is the main case: an update keeps the states, and the
-comparison proves it. Restore is the exception.
+Code: `Commands/Implementations/Communication/PipelineState/`. An update keeps the states, and the comparison proves it. Both
+commands only read.
 
 - **File** (`PipelineStateFile`): JSON, `formatVersion` 1, header (tenant, context, asset repository, time), then
   `dataFlows`, `pipelines` and `triggers` sorted by runtime id. No definition, configuration value or secret; the
@@ -228,43 +228,25 @@ comparison proves it. Restore is the exception.
   misread the file.
 - **Reads** (`PipelineStateReader`): typed GraphQL queries in pages of 100, so they pass the runtime query guard in
   `Enforce`. An item that appears twice ends the command: the data changed while it was read.
-- **Plan** (`PipelineStateRestorePlan`): computed from the two states only, it calls nothing. It encodes these rules of the
-  communication controller:
-  - a pipeline is undeployed only with its whole data flow, so the plan deploys the other pipelines again;
-  - nothing of a flow changes that has to be undeployed and is not (Enabled, triggers and deploys included): a pipeline
-    switched off there would look stopped to the next run, while its adapter still runs it;
-  - a pipeline counts as stopped only when it is Undeployed and its adapter has answered its last configuration
-    (`ConfigurationState` is not Pending): the controller writes Undeployed before it sends the configuration. Switching a
-    pipeline off does not unload it, so one that is switched off and Deployed may still run. For such an uncertain pipeline a
-    flow is undeployed when no other pipeline runs in it, otherwise only with `--stopOthers`;
-  - a flow that also runs pipelines or triggers whose state the file does not decide (new ones, or saved as Pending, Error
-    or Disabled) is not undeployed: after an interrupted run no second one would know that they ran. `--stopOthers` allows
-    it; the plan names them, the same run deploys them again (except the ones that are switched off), and the result names
-    those it could not start;
-  - a flow is not undeployed when that would push a pipeline or an enabled trigger out of a state nobody can set back
-    (e.g. Error);
-  - the undeploy changes only pipelines an adapter has loaded, so a flow is never undeployed for a pipeline in Error or
-    Pending alone;
-  - the deploy of a single pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed;
-    one that is switched on again is deployed, because its adapter has not loaded it;
-  - the undeploy of a flow also sets its pipelines saved as switched off and Deployed to Undeployed when an adapter has them
-    loaded, and nothing sets them back; the plan says so;
-  - the undeploy removes the schedules of the enabled triggers (a switched-off trigger keeps its schedule, the plan names
-    it), and the deploy of a single pipeline adds none, so the
-    affected triggers are scheduled again;
-  - `PipelineTrigger.DeployAll-1` sets a trigger Undeployed when it is disabled or none of its pipelines is deployed. An
-    enabled trigger of a deployed pipeline cannot be set Undeployed.
-- **Run** (`PipelineStateRestorer`): `Enabled` of the pipelines of an undeployed flow is written after the undeploy, and only
-  when it worked; after a failed one every item of the flow is reported, also when its state reads right. A failed step is logged and the others still run. The result is judged by reading the
-  tenant again, for at most 60 seconds while an open item is Pending or an undeploy is not confirmed. An item a step failed for is reported even when its
-  state reads right, and so is every item outside the plan that was Deployed before and is not any more. Triggers that shall
-  become Undeployed are checked again before the call, because it would start them when an earlier step failed.
-- **Left alone**: items saved as Pending, Error or Disabled (their Enabled flag included), missing and new items, and
-  changes of cron expression, definition, name, type, data flow and adapter.
-- **Exit codes**: `-10` differences (compare), `-11` not restored (restore). Git Bash on Windows shows every negative code
-  as 127; PowerShell shows the code itself.
-- **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the rules above and the
-  query guard in `Enforce`.
+- **Correcting commands** (`PipelineStateCorrections`): below a difference the comparison shows the existing commands that
+  correct it. It never runs them. They encode these rules of the communication controller:
+  - a pipeline is undeployed only with its whole data flow, so the commands that start its other running pipelines again
+    (new ones included, not the ones saved as Undeployed) stand below `UndeployDataFlow`;
+  - `MovePipelines -rd` with the adapter a pipeline already has deploys its stored definition; `DeployPipeline` needs a file
+    and stores it, so it is shown for a changed definition only;
+  - the undeploy of a flow removes the schedules of its triggers and the deploy of a pipeline adds none, so a trigger that
+    still reads Deployed is deployed again as well;
+  - the deploy of a pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed; one that
+    is switched on again has to be, because its adapter has not loaded it;
+  - `DeployTriggers` sets a trigger Undeployed when it is switched off or none of its pipelines is deployed. An enabled
+    trigger of a deployed pipeline cannot be set Undeployed, so no command is shown.
+- **No command**: `Enabled` (changed in Refinery Studio, the line says so), name, type, data flow, cron expression, missing and
+  new items, saved states Pending, Error and Disabled, and a pipeline that is Pending or Disabled now.
+- **Limits**: the states are what the platform stored. A pipeline that reads Undeployed while its adapter did not get the new
+  configuration, or Deployed while its adapter does not run it, shows no difference.
+- **Exit code** `-10`: differences. Git Bash on Windows shows every negative code as 127; PowerShell shows the code itself.
+- **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the query guard in
+  `Enforce`.
 
 ## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
 

@@ -18,7 +18,8 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         IConsoleService consoleService, IAssetServicesClient assetServicesClient,
         IAuthenticationService authenticationService)
         : base(logger, Constants.CommunicationServicesGroup, "ComparePipelineState",
-            "Compares a file of SavePipelineState with the tenant and lists every difference per data flow, pipeline and trigger. " +
+            "Compares a file of SavePipelineState with the tenant and lists every difference per data flow, pipeline and trigger, " +
+            "with the octo-cli commands that correct it where there are any. " +
             "Changes nothing.",
             options, assetServicesClient, authenticationService)
     {
@@ -39,7 +40,10 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
             [
                 "Exit code 0: no difference. Exit code -10: the tenant differs (Linux and macOS shells report 246). Every other exit code means that the comparison did not happen.",
                 "Compared are Enabled, DeploymentState, the cron expression, the hash of the pipeline definition, type, name, data flow and adapter. Items that are missing or new in the tenant are listed as well.",
-                "Needs read access to the data of the tenant."
+                "Below a difference stand the octo-cli commands that correct it, in their order. They are only shown, never run. Run them in the context of this comparison, and compare again after every data flow you undeployed, because that stops its other pipelines too.",
+                "A single pipeline cannot be undeployed, only its whole data flow; the commands that start its other pipelines and their triggers again stand below it. MovePipelines with -rd and the adapter a pipeline already has deploys its stored definition.",
+                "No command is shown where octo-cli has none: name, type, data flow, cron expression, missing and new items, and the saved states Pending, Error and Disabled. Enabled is changed in Refinery Studio. A pipeline saved as switched off is never deployed, because the deployment would start it.",
+                "Needs read access to the data of the tenant. The shown commands need the role CommunicationManagement, and System.Communication 4.24.0 or newer for the triggers."
             ]);
 
     public override async Task Execute()
@@ -53,6 +57,7 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
 
         var current = await new PipelineStateReader(ServiceClient, tenantId).ReadAsync();
         var differences = PipelineStateComparer.Compare(saved, current);
+        var corrections = new PipelineStateCorrections(saved, current);
         foreach (var difference in differences)
         {
             var text = PipelineStateCommandSupport.Describe(difference.Kind, difference.Item);
@@ -72,6 +77,10 @@ internal class ComparePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
                 {
                     _consoleService.WriteLine(
                         $"Changed: {text} {change.Field}: {change.Saved ?? "(none)"} -> {change.Current ?? "(none)"}");
+                    foreach (var line in corrections.For(difference, change.Field))
+                    {
+                        _consoleService.WriteLine($"           {line}");
+                    }
                 }
             }
         }

@@ -11,8 +11,7 @@ internal static class DeploymentStates
     public const string Deployed = "Deployed";
     public const string Undeployed = "Undeployed";
     public const string Paused = "Paused";
-    public const string Pending = "Pending";
-    public const string Disabled = "Disabled";
+    public const string Error = "Error";
 }
 
 /// <summary>The kind of a saved item; the order is the order of every report.</summary>
@@ -42,14 +41,7 @@ internal sealed record PipelineStateItem
     public string? CronExpression { get; init; }
     public string? DefinitionHash { get; init; }
 
-    /// <summary>
-    ///     Whether the adapter of the pipeline has not answered its last configuration yet, so the state of the pipeline is not
-    ///     confirmed; needed for the restore plan, not saved.
-    /// </summary>
-    [JsonIgnore]
-    public bool IsAdapterPending { get; init; }
-
-    /// <summary>The pipelines a trigger starts, as read from the tenant; needed for the restore plan, not saved.</summary>
+    /// <summary>The pipelines a trigger starts, as read from the tenant; needed for the correcting commands, not saved.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> TriggeredPipelineRtIds { get; init; } = [];
 }

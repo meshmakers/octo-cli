@@ -66,7 +66,7 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
         {
             _consoleService.WriteLine(
                 $"{notSettable} of them are in a state an operator cannot set (Pending, Error or Disabled): " +
-                "they can be compared, but not restored.");
+                "they can be compared, but no command brings that state back.");
         }
     }
 }

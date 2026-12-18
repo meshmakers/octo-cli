@@ -43,7 +43,6 @@ deleting rows: a verb that makes an existing credential stop working belongs in 
 | `UnprovisionClientFromTenant` | `remove client '{clientId}' from child tenant '{childTenantId}' of {parent scope}? …` |
 | `SwitchServiceAccountsToImpersonation` (`--apply` without `-y`) | `switch the pipeline service accounts of tenant '{tenantId}' to impersonation? Stored client secrets are cleared and the old secrets are invalidated` |
 | `RotateAdapterServiceAccountSecret` | `rotate the pipeline service account secret of adapter '{adapterRtId}' in tenant '{tenantId}'? The current secret stops working immediately, and the adapter's pipelines / data flows must be redeployed afterwards` |
-| `RestorePipelineState` (`--apply` without `-y`) | `restore the pipeline state of tenant '{tenantId}' at '{scheme://host:port}' as planned above?` |
 | `RevokeAiCredentials` | `revoke AI credential lease for tenant '{tenantId}'? New sessions will fail until a fresh subscription is registered` |
 | `RevokeAgentHost` | `revoke agent host '{workstation}' in tenant '{tenantId}'? It stays revoked` |
 | `RemoveAgentHost` | `remove agent host '{workstation}' of context '{context}' from this machine?` (local only: deletes the host secret from the OS store and the settings file; the tenant side stays until `RevokeAgentHost`) |

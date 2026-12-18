@@ -18,6 +18,8 @@ internal static class PipelineStateComparer
 {
     public const string EnabledField = "enabled";
     public const string DeploymentStateField = "deploymentState";
+    public const string DefinitionHashField = "definitionHash";
+    public const string AdapterField = "adapter";
 
     public static IReadOnlyList<PipelineStateDifference> Compare(PipelineStateFile saved, PipelineStateFile current)
     {
@@ -44,11 +46,11 @@ internal static class PipelineStateComparer
             (EnabledField, Text(saved.Enabled), Text(current.Enabled)),
             (DeploymentStateField, saved.DeploymentState, current.DeploymentState),
             ("cronExpression", saved.CronExpression, current.CronExpression),
-            ("definitionHash", saved.DefinitionHash, current.DefinitionHash),
+            (DefinitionHashField, saved.DefinitionHash, current.DefinitionHash),
             ("type", saved.Type, current.Type),
             ("name", saved.Name, current.Name),
             ("dataFlow", saved.DataFlow?.RtId, current.DataFlow?.RtId),
-            ("adapter", saved.Adapter?.RtId, current.Adapter?.RtId)
+            (AdapterField, saved.Adapter?.RtId, current.Adapter?.RtId)
         ];
         return values.Where(v => !string.Equals(v.Saved, v.Current, StringComparison.Ordinal))
             .Select(v => new PipelineStateChange(v.Field, v.Saved, v.Current));
