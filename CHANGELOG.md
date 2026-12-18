@@ -4,6 +4,13 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11304 New: `SavePipelineState` and `ComparePipelineState` for the pipeline state around a tenant update. Save writes
+  the enabled and deployment state of all data flows, pipelines and pipeline triggers to a JSON file (format version 1,
+  sorted, no definition and no secret; the definition only as a SHA-256 hash). Compare lists every difference, names the
+  octo-cli commands that correct it where there are any, and ends with exit code **-10** when there are differences. Both
+  change nothing in the tenant. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
+  Both stop when not a single item is readable (the platform hides rows from a caller without a reader role and reports no
+  error) unless `--allowEmpty` says that the tenant is empty, and when fewer items were read than the tenant counts.
 - AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
   `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the
   tenant token exchange of `AuthenticationService`) wrote into the redirected console of

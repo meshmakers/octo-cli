@@ -217,6 +217,52 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
+## Pipeline state around an update: SavePipelineState, ComparePipelineState
+
+Code: `Commands/Implementations/Communication/PipelineState/`. An update keeps the states, and the comparison proves it. Both
+commands only read.
+
+- **File** (`PipelineStateFile`): JSON, `formatVersion` 1, header (tenant, context, asset repository, time), then
+  `dataFlows`, `pipelines` and `triggers` sorted by runtime id. No definition, configuration value or secret; the
+  definition only as SHA-256. Another format version is refused. Raise the version when a reader of version 1 would
+  misread the file.
+- **Reads** (`PipelineStateReader`): typed GraphQL queries in pages of 100, so they pass the runtime query guard in
+  `Enforce`. An item that appears twice, a `totalCount` that changes between two pages or differs from the number of items
+  read ends the command: the data changed while it was read.
+- **Missing read right**: with `DataPermissions:DefaultReaders:Mode=Enforce` the asset repository hides the rows from a
+  caller without a reader role (`TenantReader`, for example), counts 0 and reports no error, so an empty tenant and a
+  missing right look the same. Save and compare therefore stop (`-5`) when not a single data flow, pipeline or trigger is
+  readable, and compare refuses a file without items; `--allowEmpty` says that the tenant is empty. `totalCount` is filtered
+  too: when a data policy hides only a part, the commands cannot notice it. Save and compare with the same account.
+- **Correcting commands** (`PipelineStateCorrections`): below a difference the comparison shows the existing commands that
+  correct it. It never runs them. They encode these rules of the communication controller:
+  - a pipeline is undeployed only with its whole data flow, so the commands that start its other pipelines again stand below
+    `UndeployDataFlow`: the ones saved as running, also when they are stopped now, and running ones the file does not decide
+    about (new ones, or saved as Pending, Error or Disabled);
+  - `MovePipelines -rd` with the adapter a pipeline already has deploys its stored definition; `DeployPipeline` needs a file
+    and stores it, so it is shown for a changed definition only. The controller pushes nothing when the adapter has the same
+    configuration in its cache (`AdapterService.DeployPipelineAsync`): a pipeline that only reads Undeployed or Error then
+    keeps its state, and its data flow has to be undeployed first. `DeployTriggers` before the pipelines read Deployed sets
+    the trigger Undeployed;
+  - the undeploy of a flow removes the schedules of its triggers and the deploy of a pipeline adds none, so a trigger that
+    still reads Deployed is deployed again as well;
+  - the deploy of a pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed; one that
+    is switched on again has to be, because its adapter has not loaded it;
+  - `DeployTriggers` sets a trigger Undeployed when it is switched off or none of its pipelines is deployed. An enabled
+    trigger of a deployed pipeline cannot be set Undeployed, so no command is shown.
+- **Changed adapter after an undeploy**: the commands below `UndeployDataFlow` start a pipeline on its current adapter, not on
+  the saved one, and it can read Undeployed afterwards. Compare names these pipelines; the next comparison shows the
+  commands for the adapter.
+- **Pending**: the adapter has not confirmed the deployment, most likely because it is offline. Compare names the adapter.
+- **No command**: `Enabled` (changed in Refinery Studio, the line says so), name, type, data flow, cron expression, missing and
+  new items, saved states Pending, Error and Disabled, a pipeline that is Pending or Disabled now, and one saved as Undeployed
+  that is in Error now.
+- **Limits**: the states are what the platform stored. A pipeline that reads Undeployed while its adapter did not get the new
+  configuration, or Deployed while its adapter does not run it, shows no difference.
+- **Exit code** `-10`: differences. Git Bash on Windows shows every negative code as 127; PowerShell shows the code itself.
+- **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the query guard in
+  `Enforce`.
+
 ## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
 
 These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,
