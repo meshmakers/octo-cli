@@ -93,8 +93,7 @@ internal sealed class PipelineStateCorrections(PipelineStateFile saved, Pipeline
     private IEnumerable<string> Undeploy(string dataFlowRtId)
     {
         var restarted = current.Pipelines
-            .Where(p => p.DataFlow?.RtId == dataFlowRtId && p.Adapter != null && IsRunning(p) &&
-                        _savedPipelines.GetValueOrDefault(p.RtId)?.DeploymentState != DeploymentStates.Undeployed)
+            .Where(p => p.DataFlow?.RtId == dataFlowRtId && p.Adapter != null && RunsAfterUndeploy(p))
             .ToList();
         return
         [
@@ -103,6 +102,19 @@ internal sealed class PipelineStateCorrections(PipelineStateFile saved, Pipeline
             .. Reschedule(restarted.Select(p => p.RtId).ToList())
         ];
     }
+
+    /// <summary>
+    ///     What the file says runs, also when it is stopped now: the command of its own line can stand above the undeploy. What
+    ///     the file does not decide (not in it, or saved in a state nobody can set) keeps running.
+    /// </summary>
+    private bool RunsAfterUndeploy(PipelineStateItem pipeline) =>
+        _savedPipelines.GetValueOrDefault(pipeline.RtId) switch
+        {
+            { Enabled: false } or { DeploymentState: DeploymentStates.Undeployed } => false,
+            { DeploymentState: DeploymentStates.Deployed } =>
+                pipeline is { Enabled: not false, DeploymentState: not DeploymentStates.Disabled },
+            _ => IsRunning(pipeline)
+        };
 
     private static bool IsRunning(PipelineStateItem pipeline) =>
         pipeline is { Enabled: not false, DeploymentState: DeploymentStates.Deployed };

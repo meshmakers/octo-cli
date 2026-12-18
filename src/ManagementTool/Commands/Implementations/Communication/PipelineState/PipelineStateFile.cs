@@ -12,6 +12,7 @@ internal static class DeploymentStates
     public const string Undeployed = "Undeployed";
     public const string Paused = "Paused";
     public const string Error = "Error";
+    public const string Disabled = "Disabled";
 }
 
 /// <summary>The kind of a saved item; the order is the order of every report.</summary>

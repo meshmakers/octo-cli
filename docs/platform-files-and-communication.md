@@ -230,10 +230,14 @@ commands only read.
   `Enforce`. An item that appears twice ends the command: the data changed while it was read.
 - **Correcting commands** (`PipelineStateCorrections`): below a difference the comparison shows the existing commands that
   correct it. It never runs them. They encode these rules of the communication controller:
-  - a pipeline is undeployed only with its whole data flow, so the commands that start its other running pipelines again
-    (new ones included, not the ones saved as Undeployed) stand below `UndeployDataFlow`;
+  - a pipeline is undeployed only with its whole data flow, so the commands that start its other pipelines again stand below
+    `UndeployDataFlow`: the ones saved as running, also when they are stopped now, and running ones the file does not decide
+    about (new ones, or saved as Pending, Error or Disabled);
   - `MovePipelines -rd` with the adapter a pipeline already has deploys its stored definition; `DeployPipeline` needs a file
-    and stores it, so it is shown for a changed definition only;
+    and stores it, so it is shown for a changed definition only. The controller pushes nothing when the adapter has the same
+    configuration in its cache (`AdapterService.DeployPipelineAsync`): a pipeline that only reads Undeployed or Error then
+    keeps its state, and its data flow has to be undeployed first. `DeployTriggers` before the pipelines read Deployed sets
+    the trigger Undeployed;
   - the undeploy of a flow removes the schedules of its triggers and the deploy of a pipeline adds none, so a trigger that
     still reads Deployed is deployed again as well;
   - the deploy of a pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed; one that
@@ -241,7 +245,8 @@ commands only read.
   - `DeployTriggers` sets a trigger Undeployed when it is switched off or none of its pipelines is deployed. An enabled
     trigger of a deployed pipeline cannot be set Undeployed, so no command is shown.
 - **No command**: `Enabled` (changed in Refinery Studio, the line says so), name, type, data flow, cron expression, missing and
-  new items, saved states Pending, Error and Disabled, and a pipeline that is Pending or Disabled now.
+  new items, saved states Pending, Error and Disabled, a pipeline that is Pending or Disabled now, and one saved as Undeployed
+  that is in Error now.
 - **Limits**: the states are what the platform stored. A pipeline that reads Undeployed while its adapter did not get the new
   configuration, or Deployed while its adapter does not run it, shows no difference.
 - **Exit code** `-10`: differences. Git Bash on Windows shows every negative code as 127; PowerShell shows the code itself.

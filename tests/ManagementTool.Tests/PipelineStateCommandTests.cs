@@ -287,6 +287,59 @@ public sealed class PipelineStateCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Corrections_UndeployOfAFlow_DoesNotStartAPipelineSavedAsSwitchedOff(bool isStillOn)
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 1)].Enabled = false;
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].Enabled = isStillOn;
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+
+        string[] switchOff = isStillOn ? ["No octo-cli command: switch it off in Refinery Studio"] : [];
+        await AssertCorrections([.. switchOff, $"octo-cli -c UndeployDataFlow -id {Id('d', 1)}"]);
+    }
+
+    [Theory]
+    [InlineData("UNDEPLOYED", true)]
+    [InlineData("ERROR", true)]
+    [InlineData("PENDING", false)]
+    public async Task Corrections_UndeployOfAFlow_StartsAPipelineThatIsStoppedNow_ButShallRun(string state, bool hasOwnLine)
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].State = state;
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        var schedule = $"octo-cli -c DeployTriggers -tids {Id('b', 1)}";
+
+        // The deploy stands above the undeploy that stops the pipeline again, so it is repeated below.
+        string[] ownLine = hasOwnLine ? [Move(1), schedule] : [];
+        await AssertCorrections([.. ownLine, $"octo-cli -c UndeployDataFlow -id {Id('d', 1)}", Move(1), schedule]);
+    }
+
+    [Theory]
+    [InlineData("DISABLED", true)]
+    [InlineData("UNDEPLOYED", false)]
+    public async Task Corrections_UndeployOfAFlow_DoesNotStartWhatCannotBeDeployed(string state, bool enabled)
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].State = state;
+        _tenant.Pipelines[Id('a', 1)].Enabled = enabled;
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        string[] switchOn = enabled
+            ? []
+            :
+            [
+                "No octo-cli command: switch it on in Refinery Studio, then:", Move(1),
+                $"octo-cli -c DeployTriggers -tids {Id('b', 1)}"
+            ];
+
+        await AssertCorrections([.. switchOn, $"octo-cli -c UndeployDataFlow -id {Id('d', 1)}"]);
+    }
+
+    [Theory]
     [InlineData("PENDING")]
     [InlineData("ERROR")]
     [InlineData("DISABLED")]
