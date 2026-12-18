@@ -18,6 +18,7 @@ public sealed class PipelineStateCommandTests : IDisposable
     private readonly string _directory = Directory.CreateTempSubdirectory("octo-cli-pipeline-state-").FullName;
     private readonly RecordingLogger<RestorePipelineStateCommand> _restoreLog = new();
     private readonly PipelineStateTestTenant _tenant = new();
+    private bool _adaptersStarted;
     private SwitchServiceAccountsToImpersonationCommandTests.FakeConfirmationService _confirmation = new(true);
 
     private string StateFile => Path.Combine(_directory, "state.json");
@@ -60,12 +61,22 @@ public sealed class PipelineStateCommandTests : IDisposable
         await command.Execute();
     }
 
+    /// <summary>
+    ///     The adapters load the state of the tenant before the first run only: what a run leaves behind in an adapter is there
+    ///     in the next one.
+    /// </summary>
     private async Task Restore(params string[] args)
     {
         _console.Lines.Clear();
-        _tenant.RestartAdapters();
+        if (!_adaptersStarted)
+        {
+            _adaptersStarted = true;
+            _tenant.RestartAdapters();
+        }
+
         var command = new RestorePipelineStateCommand(_restoreLog, Options("acme"), _console, _confirmation, _tenant.Asset,
-            _tenant.Client, A.Fake<IAuthenticationService>()) { SettleInterval = TimeSpan.Zero };
+            _tenant.Client, A.Fake<IAuthenticationService>())
+            { SettleInterval = TimeSpan.Zero, SettleTimeout = TimeSpan.FromMilliseconds(_tenant.IsPushFailing ? 50 : 60_000) };
         command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
         await command.Execute();
     }
@@ -233,7 +244,7 @@ public sealed class PipelineStateCommandTests : IDisposable
         foreach (var (document, variables) in new[]
                  {
                      (PipelineStateReader.DataFlowsQuery, read), (PipelineStateReader.PipelinesQuery, read),
-                     (PipelineStateReader.TriggersQuery, read), (PipelineStateReader.PipelineEnabledMutation, write),
+                     (PipelineStateReader.TriggersQuery, read), (PipelineStateReader.AdaptersQuery, read), (PipelineStateReader.PipelineEnabledMutation, write),
                      (PipelineStateReader.TriggerEnabledMutation, write)
                  })
         {
@@ -289,7 +300,7 @@ public sealed class PipelineStateCommandTests : IDisposable
 
         Assert.Equal(
         [
-            $"enabled {Id('a', 1)} True", $"enabled {Id('b', 3)} False", $"undeploy flow {Id('d', 1)}",
+            $"enabled {Id('b', 3)} False", $"undeploy flow {Id('d', 1)}", $"enabled {Id('a', 1)} True",
             $"deploy pipeline {Id('a', 1)}", $"deploy pipeline {Id('a', 3)}",
             $"deploy triggers {Id('b', 1)},{Id('b', 3)}", $"pause triggers {Id('b', 2)}"
         ], _tenant.Writes);
@@ -576,9 +587,9 @@ public sealed class PipelineStateCommandTests : IDisposable
         await Restore("-a", "-y");
 
         Assert.Equal([$"enabled {Id('a', 3)} False", $"enabled {Id('b', 1)} False"], _tenant.Writes);
-        Assert.Contains("Switched off, but still running (2):", Output);
-        Assert.Contains($"Pipeline 'pipeline-3' ({Id('a', 3)}): its adapter runs it until", Output);
-        Assert.Contains($"Trigger 'trigger-1' ({Id('b', 1)}): its schedule runs until", Output);
+        Assert.Contains("Switched off, but may still run (2):", Output);
+        Assert.Contains($"Pipeline 'pipeline-3' ({Id('a', 3)}): it is switched off, but its adapter may still run it", Output);
+        Assert.Contains($"Trigger 'trigger-1' ({Id('b', 1)}): it is switched off, but its schedule may still run", Output);
     }
 
     [Theory]
@@ -598,7 +609,9 @@ public sealed class PipelineStateCommandTests : IDisposable
             _tenant.AddPipeline(7, 1, "DEPLOYED", enabled: false);
         }
 
-        await Restore("-a", "-y");
+        // Outside the file it may run, and then this run would stop it for good.
+        Assert.Equal(isInFile ? 0 : -11, await TryRestore());
+        Assert.Equal(0, await TryRestore("-so"));
 
         Assert.Equal([Id('a', 1), Id('a', 3)], _tenant.Running.Order());
         Assert.DoesNotContain($"'pipeline-7' ({Id('a', 7)}), deployed again", Output);
@@ -681,6 +694,7 @@ public sealed class PipelineStateCommandTests : IDisposable
             if (write.StartsWith("undeploy flow", StringComparison.Ordinal))
             {
                 _tenant.Pipelines[Id('a', 9)].State = "UNDEPLOYED";
+                _tenant.Running.Remove(Id('a', 9));
             }
         };
 
@@ -700,6 +714,216 @@ public sealed class PipelineStateCommandTests : IDisposable
         var exception = await Assert.ThrowsAsync<ToolException>(() => Restore("-a"));
 
         Assert.Contains("changed since the plan was shown", exception.Message);
+        Assert.Empty(_tenant.Writes);
+    }
+
+    private async Task<int> TryRestore(params string[] args)
+    {
+        try
+        {
+            await Restore(["-a", "-y", .. args]);
+            return 0;
+        }
+        catch (CommandExitException e)
+        {
+            return e.ExitCode;
+        }
+    }
+
+    [Fact]
+    public async Task Restore_ARefusedRun_DoesNotHideARunningPipelineFromTheNextRun()
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 2)].Enabled = false;
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].Enabled = true;
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        _tenant.AddPipeline(7, 1);
+
+        Assert.Equal(-11, await TryRestore());
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains(Id('a', 2), _tenant.Running);
+
+        Assert.Equal(0, await TryRestore("-so"));
+        Assert.Equal([Id('a', 1), Id('a', 3), Id('a', 7)], _tenant.Running.Order());
+        Assert.False(_tenant.Pipelines[Id('a', 2)].Enabled);
+    }
+
+    [Fact]
+    public async Task Restore_AFailedPush_IsReported_AndTheNextRunRepeatsTheUndeploy()
+    {
+        GivenTenant();
+        await GivenFlow1HasToBeUndeployed();
+        _tenant.IsPushFailing = true;
+        _tenant.Failing.Add("deploy");
+
+        Assert.Equal(-11, await TryRestore());
+        Assert.Contains($"Not certain:   Pipeline 'pipeline-2' ({Id('a', 2)})", Output);
+        Assert.Contains($"may still run", Output);
+        Assert.Contains(Id('a', 2), _tenant.Running);
+
+        _tenant.IsPushFailing = false;
+        _tenant.Failing.Clear();
+        Assert.Equal(0, await TryRestore());
+        Assert.Equal([Id('a', 1), Id('a', 3)], _tenant.Running.Order());
+        await Compare();
+    }
+
+    private static readonly string[] States = ["DEPLOYED", "UNDEPLOYED"];
+
+    public static TheoryData<string, bool, string, bool, bool, bool, bool> PipelineTransitions()
+    {
+        bool[] flags = [true, false];
+        var data = new TheoryData<string, bool, string, bool, bool, bool, bool>();
+        foreach (var savedState in States)
+        foreach (var savedEnabled in flags)
+        foreach (var state in States.Append("ERROR"))
+        foreach (var enabled in flags)
+        foreach (var isLoaded in flags)
+        foreach (var hasOther in flags)
+        foreach (var isPushFailing in flags)
+        {
+            if (state != "ERROR" || !isPushFailing)
+            {
+                data.Add(savedState, savedEnabled, state, enabled, isLoaded, hasOther, isPushFailing);
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    ///     Pipeline 2 of flow 1 in every pair of saved and current state, loaded by its adapter or not, with and without a new
+    ///     pipeline 7 in its flow. The first run goes without the option, the second one with it; nothing restarts between them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PipelineTransitions))]
+    public async Task Restore_NeverCallsAPipelineRestored_ThatItsAdapterRunsOtherwise(string savedState, bool savedEnabled,
+        string state, bool enabled, bool isLoaded, bool hasOther, bool isPushFailing)
+    {
+        GivenTenant();
+        var pipeline = _tenant.Pipelines[Id('a', 2)];
+        (pipeline.State, pipeline.Enabled) = (savedState, savedEnabled);
+        await Save();
+        (pipeline.State, pipeline.Enabled) = (state, enabled);
+        if (hasOther)
+        {
+            _tenant.AddPipeline(7, 1);
+        }
+
+        _tenant.RestartAdapters();
+        _adaptersStarted = true;
+        if (isLoaded)
+        {
+            _tenant.Running.Add(pipeline.Id);
+        }
+        else
+        {
+            _tenant.Running.Remove(pipeline.Id);
+        }
+
+        _tenant.IsAdapterPending = isLoaded && state == "UNDEPLOYED";
+        var shallRun = savedState == "DEPLOYED" && savedEnabled;
+        var others = new List<string> { Id('a', 1), Id('a', 3) };
+        if (hasOther)
+        {
+            others.Add(Id('a', 7));
+        }
+
+        _tenant.IsPushFailing = isPushFailing;
+        await RunAndCheck();
+        _tenant.IsPushFailing = false;
+        await RunAndCheck("-so");
+        await RunAndCheck("-so");
+        Assert.Superset(others.ToHashSet(), _tenant.Running);
+
+        async Task RunAndCheck(params string[] args)
+        {
+            var ranBefore = _tenant.Running.Contains(pipeline.Id);
+            _tenant.Writes.Clear();
+            var exitCode = await TryRestore(args);
+            var runs = _tenant.Running.Contains(pipeline.Id);
+
+            Assert.True(shallRun || ranBefore || !runs, "started although it shall not run\n" + Output);
+            var isReported = Output.Contains($"Pipeline 'pipeline-2' ({pipeline.Id}): it is switched off, but its adapter may still run it");
+            // Deployed and not loaded cannot be seen from the states: the save has the same gap.
+            Assert.True(exitCode != 0 || runs == shallRun || isReported || (shallRun && state == "DEPLOYED" && enabled),
+                $"exit 0, but runs: {runs}\n{Output}");
+            if (Output.Contains("its data flow is not undeployed"))
+            {
+                Assert.DoesNotContain(_tenant.Writes, w => w.Contains(pipeline.Id));
+            }
+
+            if (exitCode == 0)
+            {
+                // What the next registration of the adapter loads follows the saved state, too.
+                Assert.True(shallRun || pipeline.State == "UNDEPLOYED" || pipeline.Enabled == false, Output);
+            }
+        }
+    }
+
+    public static TheoryData<string, bool, string, bool, bool> TriggerTransitions()
+    {
+        bool[] flags = [true, false];
+        var data = new TheoryData<string, bool, string, bool, bool>();
+        foreach (var savedState in States.Append("PAUSED"))
+        foreach (var savedEnabled in flags)
+        foreach (var state in States.Append("PAUSED"))
+        foreach (var enabled in flags)
+        foreach (var isFlowUndeployed in flags)
+        {
+            data.Add(savedState, savedEnabled, state, enabled, isFlowUndeployed);
+        }
+
+        return data;
+    }
+
+    /// <summary>Trigger 1 of pipeline 1 in every pair of states, with and without an undeploy of its flow; Deployed is scheduled.</summary>
+    [Theory]
+    [MemberData(nameof(TriggerTransitions))]
+    public async Task Restore_NeverCallsATriggerRestored_ThatItsScheduleContradicts(string savedState, bool savedEnabled,
+        string state, bool enabled, bool isFlowUndeployed)
+    {
+        GivenTenant();
+        var trigger = _tenant.Triggers[Id('b', 1)];
+        (trigger.State, trigger.Enabled) = (savedState, savedEnabled);
+        await Save();
+        (trigger.State, trigger.Enabled) = (state, enabled);
+        if (isFlowUndeployed)
+        {
+            _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        }
+
+        _tenant.RestartAdapters();
+        _adaptersStarted = true;
+        if (state == "DEPLOYED")
+        {
+            _tenant.Scheduled.Add((trigger.Id, Id('a', 1)));
+        }
+
+        for (var run = 1; run <= 2; run++)
+        {
+            var exitCode = await TryRestore();
+            var isScheduled = _tenant.Scheduled.Contains((trigger.Id, Id('a', 1)));
+            var isReported = Output.Contains($"Trigger 'trigger-1' ({trigger.Id}): it is switched off, but its schedule may still run");
+            Assert.True(exitCode != 0 || isScheduled == (savedState == "DEPLOYED" && savedEnabled) || isReported,
+                $"run {run}: exit 0, but scheduled: {isScheduled}\n{Output}");
+        }
+    }
+
+    [Fact]
+    public async Task Restore_StopsWhenATriggerGotAnotherPipelineWhileThePromptWaited()
+    {
+        GivenTenant();
+        await GivenFlow1HasToBeUndeployed();
+        _confirmation = new(true, () =>
+        {
+            _tenant.Triggers.Remove(Id('b', 1));
+            _tenant.AddTrigger(1, 1, [1, 2]);
+        });
+
+        await Assert.ThrowsAsync<ToolException>(() => Restore("-a"));
+
         Assert.Empty(_tenant.Writes);
     }
 

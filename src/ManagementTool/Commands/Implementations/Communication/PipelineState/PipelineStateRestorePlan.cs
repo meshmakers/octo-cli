@@ -6,21 +6,27 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Commu
 internal sealed record PipelineStateRemark(PipelineStateKind Kind, PipelineStateItem Item, string Reason);
 
 /// <summary>
-///     A data flow that has to be undeployed as a whole, its pipelines that stop for that time, and the running pipelines and
-///     triggers among them whose state the file does not decide: only this run starts those again.
+///     A data flow that has to be undeployed as a whole, all its pipelines, the ones of them that stop, and the pipelines and
+///     triggers that stop although the file does not decide their state: only this run starts those again.
 /// </summary>
 internal sealed record DataFlowUndeploy(
     PipelineStateReference DataFlow,
+    IReadOnlyList<string> MemberRtIds,
     IReadOnlyList<PipelineStateItem> StoppedPipelines,
     IReadOnlyList<(PipelineStateKind Kind, PipelineStateItem Item)> StoppedOthers);
 
 /// <summary>
-///     What a restore does, in the order it does it: <c>Enabled</c>, undeploy of data flows, deploy of pipelines, deploy and
-///     pause of triggers. It is computed from the saved and the current state only and calls nothing.
+///     What a restore does, in the order it does it: <c>Enabled</c>, undeploy of data flows, <c>Enabled</c> of their pipelines,
+///     deploy of pipelines, deploy and pause of triggers. It is computed from the saved and the current state only and calls
+///     nothing. Two rules keep one run from misleading the next one: nothing of a data flow changes that the run does not
+///     undeploy although it should, and a pipeline counts as stopped only when its adapter has confirmed it
+///     (<see cref="MayRun" />), never because it is switched off.
 /// </summary>
 internal sealed class PipelineStateRestorePlan
 {
     private readonly Dictionary<(PipelineStateKind Kind, string RtId), PipelineStateItem> _expected = [];
+    private readonly HashSet<string> _refusedDataFlows = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _refusedPipelines = new(StringComparer.Ordinal);
 
     private PipelineStateRestorePlan()
     {
@@ -43,7 +49,7 @@ internal sealed class PipelineStateRestorePlan
     /// <summary>Items with a saved state that no operator method reaches from here.</summary>
     public List<PipelineStateRemark> NotRestorable { get; } = [];
 
-    /// <summary>Items that are switched off in the tenant, while what was deployed runs until the next deployment.</summary>
+    /// <summary>Items that are switched off and Deployed: what was deployed may run until the next deployment.</summary>
     public List<PipelineStateRemark> StillRunning { get; } = [];
 
     /// <summary>What the restore never touches: reported only.</summary>
@@ -134,90 +140,159 @@ internal sealed class PipelineStateRestorePlan
         NotRestorable.AddRange(disabled.Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p,
             "it is Disabled because its adapter is disabled")));
 
-        var toUndeploy = current.Pipelines.Except(disabled)
-            .Where(p => p.DeploymentState != Undeployed && WantedState(PipelineStateKind.Pipeline, p.RtId) == Undeployed)
+        var toUndeploy = current.Pipelines
+            .Where(p => MayRun(p) && WantedState(PipelineStateKind.Pipeline, p.RtId) == Undeployed)
             .ToList();
-        // The undeploy of a flow reaches only what an adapter has loaded. For any other pipeline it would stop the flow in vain,
-        // in every run again; and switching such a pipeline on would let it start with the next adapter registration.
-        foreach (var pipeline in toUndeploy.Where(p => !IsRunning(p)).ToList())
+        foreach (var pipeline in toUndeploy.Where(p => p.DataFlow == null))
         {
-            toUndeploy.Remove(pipeline);
-            EnabledChanges.RemoveAll(c => c.Saved.RtId == pipeline.RtId && c.Saved.Enabled != false);
-            NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline, pipeline.Enabled == false
-                ? "it is switched off and does not run; an undeploy of its data flow does not change its state"
-                : $"an undeploy of its data flow does not reliably change the state {pipeline.DeploymentState}"));
+            _refusedPipelines.Add(pipeline.RtId);
+            NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline,
+                "it belongs to no data flow, and only a data flow can be undeployed"));
         }
-
-        NotRestorable.AddRange(toUndeploy.Where(p => p.DataFlow == null).Select(p => new PipelineStateRemark(
-            PipelineStateKind.Pipeline, p, "it belongs to no data flow, and only a data flow can be undeployed")));
 
         foreach (var flow in toUndeploy.Where(p => p.DataFlow != null).GroupBy(p => p.DataFlow!.RtId))
         {
-            var members = current.Pipelines.Where(p => p.DataFlow?.RtId == flow.Key).ToList();
-            if (FindBlocker(members, current) is { } blocker)
-            {
-                NotRestorable.AddRange(flow.Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p,
-                    $"its data flow is not undeployed, because that would change '{blocker.Name}' ({blocker.RtId}), " +
-                    $"whose state {blocker.DeploymentState} cannot be set back")));
-                continue;
-            }
-
-            var others = FindOthers(members, current);
-            if (others.Count > 0 && !stopOthers)
-            {
-                NotRestorable.AddRange(flow.Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p,
-                    "its data flow is not undeployed, because that would also stop what the file has no state to restore for: " +
-                    string.Join(", ", others.Select(o => PipelineStateCommandSupport.Describe(o.Kind, o.Item))) +
-                    "; --stopOthers allows it")));
-                continue;
-            }
-
-            DataFlowUndeploys.Add(new DataFlowUndeploy(flow.First().DataFlow!,
-                members.Where(p => p.DeploymentState != Undeployed && p.Enabled != false).ToList(), others));
-            foreach (var member in members.Where(IsRunning))
-            {
-                // A pipeline the file does not decide about keeps running: it is deployed again below.
-                _expected.TryAdd((PipelineStateKind.Pipeline, member.RtId), member);
-            }
+            PlanUndeploy(flow.ToList(), current.Pipelines.Where(p => p.DataFlow?.RtId == flow.Key).ToList(), current,
+                stopOthers);
         }
 
+        // Nothing of a refused flow changes: a pipeline that is switched off now would look stopped to the next run.
+        EnabledChanges.RemoveAll(c => _refusedPipelines.Contains(c.Saved.RtId));
         foreach (var pipeline in current.Pipelines.Except(disabled))
         {
-            if (!_expected.TryGetValue((PipelineStateKind.Pipeline, pipeline.RtId), out var wanted) ||
-                wanted.DeploymentState != Deployed)
+            if (_expected.TryGetValue((PipelineStateKind.Pipeline, pipeline.RtId), out var wanted))
             {
-                continue;
+                PlanPipeline(pipeline, wanted);
             }
+        }
+    }
 
-            if (wanted.Enabled != false)
+    private void PlanUndeploy(IReadOnlyList<PipelineStateItem> pipelines, IReadOnlyList<PipelineStateItem> members,
+        PipelineStateFile current, bool stopOthers)
+    {
+        // The undeploy of a flow reaches only what an adapter has loaded. For a pipeline in another state it would stop the flow
+        // in vain, in every run again.
+        NotRestorable.AddRange(pipelines.Where(p => p.DeploymentState is not (Deployed or Undeployed or Disabled))
+            .Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p,
+                $"an undeploy of its data flow does not reliably change the state {p.DeploymentState}")));
+
+        var reachable = pipelines.Where(p => p.DeploymentState is Deployed or Undeployed).ToList();
+        var others = FindOthers(members, current);
+        var running = members.Where(IsRunning).ToList();
+        string? reason = null;
+        if (FindBlocker(members, current) is { } blocker)
+        {
+            reason = $"its data flow is not undeployed, because that would change '{blocker.Name}' ({blocker.RtId}), " +
+                     $"whose state {blocker.DeploymentState} cannot be set back";
+        }
+        else if (others.Count > 0 && !stopOthers)
+        {
+            reason = "its data flow is not undeployed, because that would also stop what the file has no state to restore for: " +
+                     string.Join(", ", others.Select(o => DescribeOther(o.Kind, o.Item))) + "; --stopOthers allows it";
+        }
+        else if (!reachable.Any(IsRunning) && running.Count > 0 && !stopOthers)
+        {
+            reason = "its adapter may still run it, but that is not certain: it was switched off while it was deployed, or its " +
+                     "adapter has not confirmed its last configuration. So its data flow is not undeployed, because that would " +
+                     "stop " + string.Join(", ",
+                         running.Select(p => PipelineStateCommandSupport.Describe(PipelineStateKind.Pipeline, p))) +
+                     "; --stopOthers allows it";
+        }
+
+        if (reason != null || reachable.Count == 0)
+        {
+            _refusedDataFlows.Add(pipelines[0].DataFlow!.RtId);
+            _refusedPipelines.UnionWith(members.Select(p => p.RtId));
+            NotRestorable.AddRange(reachable.Select(p => new PipelineStateRemark(PipelineStateKind.Pipeline, p, reason!)));
+            return;
+        }
+
+        DataFlowUndeploys.Add(new DataFlowUndeploy(pipelines[0].DataFlow!, members.Select(p => p.RtId).ToList(),
+            members.Where(MayRun).ToList(), others));
+        foreach (var member in running)
+        {
+            // A pipeline the file does not decide about keeps running: it is deployed again below.
+            _expected.TryAdd((PipelineStateKind.Pipeline, member.RtId), member);
+        }
+    }
+
+    private void PlanPipeline(PipelineStateItem pipeline, PipelineStateItem wanted)
+    {
+        var isUndeployed = IsInUndeployedFlow(pipeline);
+        if (_refusedPipelines.Contains(pipeline.RtId))
+        {
+            AddRefused(PipelineStateKind.Pipeline, pipeline, wanted);
+            if (wanted is { Enabled: false, DeploymentState: Deployed } &&
+                pipeline is { Enabled: false, DeploymentState: Deployed })
             {
-                // Also one that is switched on again: its state says Deployed, but no adapter has loaded it.
-                if (!IsRunning(pipeline) || IsInUndeployedFlow(pipeline))
-                {
-                    PipelineDeploys.Add(pipeline);
-                }
+                StillRunning.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline, MayStillRunReason));
             }
-            else if (pipeline.DeploymentState != Deployed)
+        }
+        else if (wanted.DeploymentState != Deployed)
+        {
+            // Undeployed: confirmed already, or the undeploy of its flow is planned.
+        }
+        else if (wanted.Enabled != false)
+        {
+            // Also one that is switched on again: its state says Deployed, but no adapter has loaded it.
+            if (!IsRunning(pipeline) || isUndeployed)
             {
-                // The server deploys a pipeline whatever its Enabled says, and the adapter then runs it.
-                NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline, SwitchedOffReason));
+                PipelineDeploys.Add(pipeline);
             }
-            else if (IsRunning(pipeline) && !IsInUndeployedFlow(pipeline))
-            {
-                StillRunning.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline,
-                    "its adapter runs it until its data flow is deployed or undeployed"));
-            }
+        }
+        else if (pipeline.DeploymentState != Deployed)
+        {
+            // The server deploys a pipeline whatever its Enabled says, and the adapter then runs it.
+            NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline, SwitchedOffReason));
+        }
+        else if (isUndeployed)
+        {
+            NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline,
+                $"the undeploy of its data flow can set it Undeployed as well, and then it stays so: {SwitchedOffReason}"));
+        }
+        else
+        {
+            StillRunning.Add(new PipelineStateRemark(PipelineStateKind.Pipeline, pipeline, MayStillRunReason));
+        }
+    }
+
+    /// <summary>Reports an item of a refused data flow that does not have its saved state.</summary>
+    private void AddRefused(PipelineStateKind kind, PipelineStateItem item, PipelineStateItem wanted)
+    {
+        if ((item.Enabled != wanted.Enabled || item.DeploymentState != wanted.DeploymentState) &&
+            NotRestorable.All(r => r.Item.RtId != item.RtId))
+        {
+            NotRestorable.Add(new PipelineStateRemark(kind, item,
+                "nothing of its data flow is changed, because the data flow has to be undeployed and cannot be"));
         }
     }
 
     public const string SwitchedOffReason = "it is saved as switched off, and a deployment would start it";
 
-    /// <summary>Whether an adapter has loaded the pipeline: the adapters leave out what is switched off.</summary>
+    private const string MayStillRunReason =
+        "it is switched off, but its adapter may still run it until its data flow is undeployed or the adapter starts again";
+
+    /// <summary>Whether an adapter runs the pipeline by its state: the adapters leave out what is switched off.</summary>
     private static bool IsRunning(PipelineStateItem pipeline) =>
         pipeline.DeploymentState == Deployed && pipeline.Enabled != false;
 
-    private bool IsInUndeployedFlow(PipelineStateItem pipeline) =>
-        DataFlowUndeploys.Any(u => u.DataFlow.RtId == pipeline.DataFlow?.RtId);
+    /// <summary>
+    ///     Whether an adapter can have the pipeline loaded. Switching it off does not unload it, and the controller writes
+    ///     Undeployed before it sends the configuration, so the state proves nothing until the adapter has answered.
+    /// </summary>
+    internal static bool MayRun(PipelineStateItem pipeline) =>
+        pipeline.DeploymentState != Undeployed || pipeline.IsAdapterPending;
+
+    private bool IsInUndeployedFlow(PipelineStateItem pipeline) => IsInUndeployedFlow(pipeline.RtId);
+
+    public bool IsInUndeployedFlow(string pipelineRtId) =>
+        DataFlowUndeploys.Any(u => u.MemberRtIds.Contains(pipelineRtId));
+
+    /// <summary>A pipeline or trigger the file does not decide about, and whether it is started again.</summary>
+    public static string DescribeOther(PipelineStateKind kind, PipelineStateItem item) =>
+        PipelineStateCommandSupport.Describe(kind, item) + (kind == PipelineStateKind.Pipeline && !IsRunning(item)
+            ? $" (enabled {item.Enabled}, {item.DeploymentState}; its adapter may still run it, and it is not started again)"
+            : string.Empty);
 
     /// <summary>
     ///     A pipeline of the flow, or an enabled trigger of one of them, that the undeploy would push out of a state nobody
@@ -237,7 +312,7 @@ internal sealed class PipelineStateRestorePlan
     }
 
     /// <summary>
-    ///     The deployed pipelines of the flow, and the scheduled triggers of its pipelines, whose state the file does not
+    ///     The pipelines of the flow that may run, and the scheduled triggers of its pipelines, whose state the file does not
     ///     decide: they are not in it, or were saved in a state nobody can set.
     /// </summary>
     private List<(PipelineStateKind Kind, PipelineStateItem Item)> FindOthers(IReadOnlyList<PipelineStateItem> members,
@@ -245,7 +320,7 @@ internal sealed class PipelineStateRestorePlan
     {
         var memberIds = members.Select(p => p.RtId).ToHashSet(StringComparer.Ordinal);
         return members
-            .Where(p => IsRunning(p) && WantedState(PipelineStateKind.Pipeline, p.RtId) == null)
+            .Where(p => MayRun(p) && WantedState(PipelineStateKind.Pipeline, p.RtId) == null)
             .Select(p => (PipelineStateKind.Pipeline, p))
             .Concat(current.Triggers
                 .Where(t => t is { Enabled: true, DeploymentState: Deployed } &&
@@ -274,7 +349,25 @@ internal sealed class PipelineStateRestorePlan
                 _expected.TryAdd((PipelineStateKind.Trigger, trigger.RtId), trigger);
             }
 
-            if (_expected.TryGetValue((PipelineStateKind.Trigger, trigger.RtId), out var wanted))
+            if (!_expected.TryGetValue((PipelineStateKind.Trigger, trigger.RtId), out var wanted))
+            {
+                continue;
+            }
+
+            // Neither switching it off nor the undeploy of its flow removes the schedule of a switched-off trigger.
+            if (trigger.DeploymentState == Deployed && wanted is { DeploymentState: Deployed, Enabled: not true })
+            {
+                StillRunning.Add(new PipelineStateRemark(PipelineStateKind.Trigger, trigger,
+                    "it is switched off, but its schedule may still run until the trigger is deployed or paused"));
+            }
+
+            if ((trigger.DataFlow != null && _refusedDataFlows.Contains(trigger.DataFlow.RtId)) ||
+                trigger.TriggeredPipelineRtIds.Any(_refusedPipelines.Contains))
+            {
+                EnabledChanges.RemoveAll(c => c.Saved.RtId == trigger.RtId);
+                AddRefused(PipelineStateKind.Trigger, trigger, wanted);
+            }
+            else
             {
                 PlanTrigger(trigger, wanted, needsSchedule, trigger.TriggeredPipelineRtIds.Any(deployedAfterwards.Contains));
             }
@@ -315,15 +408,14 @@ internal sealed class PipelineStateRestorePlan
                 break;
         }
 
-        if (wanted is { Enabled: false, DeploymentState: Deployed } &&
-            trigger is { Enabled: true, DeploymentState: Deployed } && !needsSchedule)
-        {
-            StillRunning.Add(new PipelineStateRemark(PipelineStateKind.Trigger, trigger,
-                "its schedule runs until the trigger is deployed or paused"));
-        }
-
         if (reason != null)
         {
+            if (isEnabled && wanted.DeploymentState == Undeployed)
+            {
+                // Switched on, it would start with the next rebuild of the schedules, although it shall not.
+                EnabledChanges.RemoveAll(c => c.Saved.RtId == trigger.RtId);
+            }
+
             NotRestorable.Add(new PipelineStateRemark(PipelineStateKind.Trigger, trigger, reason));
         }
     }

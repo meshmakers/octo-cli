@@ -42,6 +42,13 @@ internal sealed record PipelineStateItem
     public string? CronExpression { get; init; }
     public string? DefinitionHash { get; init; }
 
+    /// <summary>
+    ///     Whether the adapter of the pipeline has not answered its last configuration yet, so the state of the pipeline is not
+    ///     confirmed; needed for the restore plan, not saved.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsAdapterPending { get; init; }
+
     /// <summary>The pipelines a trigger starts, as read from the tenant; needed for the restore plan, not saved.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> TriggeredPipelineRtIds { get; init; } = [];

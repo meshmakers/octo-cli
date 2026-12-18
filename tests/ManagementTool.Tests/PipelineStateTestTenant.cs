@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FakeItEasy;
 using GraphQL;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Communication.PipelineState;
 using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.System;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Tenants;
@@ -41,12 +42,25 @@ internal sealed class PipelineStateTestTenant
     /// <summary>The pipelines the adapters have loaded, so the ones that run; <see cref="RestartAdapters" /> fills it.</summary>
     public HashSet<string> Running { get; } = [];
 
+    /// <summary>The schedules that fire: trigger and pipeline.</summary>
+    public HashSet<(string Trigger, string Pipeline)> Scheduled { get; } = [];
+
+    /// <summary>The adapter has not answered its last configuration: the state writes of the controller came first.</summary>
+    public bool IsAdapterPending { get; set; }
+
+    /// <summary>The undeploy of a flow writes its states, and then the push to the adapter fails.</summary>
+    public bool IsPushFailing { get; set; }
+
     /// <summary>Runs after each changing call, with its text.</summary>
     public Action<string>? AfterWrite { get; set; }
 
-    /// <summary>The adapters load what is Deployed or Pending and not switched off.</summary>
+    /// <summary>The adapters load what is Deployed or Pending and not switched off; the schedules follow the states.</summary>
     public void RestartAdapters()
     {
+        IsAdapterPending = false;
+        Scheduled.Clear();
+        Scheduled.UnionWith(Triggers.Values.Where(t => t is { Enabled: true, State: "DEPLOYED" })
+            .SelectMany(t => t.Pipelines.Select(p => (t.Id, p))));
         Running.Clear();
         Running.UnionWith(Pipelines.Values.Where(p => p.State is "DEPLOYED" or "PENDING" && p.Enabled != false).Select(p => p.Id));
     }
@@ -146,6 +160,15 @@ internal sealed class PipelineStateTestTenant
             }
         }
 
+        if (document == PipelineStateReader.AdaptersQuery)
+        {
+            return Page(new JsonObject { ["hasNextPage"] = false }, new JsonArray(new JsonObject
+            {
+                ["rtId"] = Id('c', 1), ["ckTypeId"] = "System.Communication/Adapter", ["name"] = "adapter",
+                ["deploymentState"] = IsAdapterPending ? "PENDING" : "CONFIGURED"
+            }));
+        }
+
         var (source, toJson) = document.Contains("systemCommunicationDataFlow(", StringComparison.Ordinal)
             ? (Flows, (Func<Entity, JsonObject>)FlowJson)
             : document.Contains("systemCommunicationPipeline(", StringComparison.Ordinal)
@@ -154,25 +177,20 @@ internal sealed class PipelineStateTestTenant
         var offset = int.Parse(variables["after"]?.GetValue<string>() ?? "0");
         var ordered = source.Values.OrderBy(e => e.Id, StringComparer.Ordinal);
         var page = (IsReversed ? ordered.Reverse() : ordered).Skip(offset).Take(first.Value).ToList();
-        return new JsonObject
-        {
-            ["data"] = new JsonObject
+        return Page(
+            new JsonObject
             {
-                ["runtime"] = new JsonObject
-                {
-                    ["page"] = new JsonObject
-                    {
-                        ["pageInfo"] = new JsonObject
-                        {
-                            ["hasNextPage"] = offset + page.Count < source.Count,
-                            ["endCursor"] = (offset + page.Count).ToString()
-                        },
-                        ["items"] = new JsonArray(page.Select(e => (JsonNode)toJson(e)).ToArray())
-                    }
-                }
-            }
-        };
+                ["hasNextPage"] = offset + page.Count < source.Count, ["endCursor"] = (offset + page.Count).ToString()
+            }, new JsonArray(page.Select(e => (JsonNode)toJson(e)).ToArray()));
     }
+
+    private static JsonObject Page(JsonObject pageInfo, JsonArray items) => new()
+    {
+        ["data"] = new JsonObject
+        {
+            ["runtime"] = new JsonObject { ["page"] = new JsonObject { ["pageInfo"] = pageInfo, ["items"] = items } }
+        }
+    };
 
     private static JsonObject Error(string message) =>
         new() { ["errors"] = new JsonArray(new JsonObject { ["message"] = message }) };
@@ -217,8 +235,16 @@ internal sealed class PipelineStateTestTenant
         else if (query.Contains("systemCommunicationPipelines { deploy(", StringComparison.Ordinal))
         {
             Write($"deploy pipeline {Assert.Single(ids)}");
-            Pipelines[ids[0]].State = PendingReads > 0 ? "PENDING" : "DEPLOYED";
-            Running.Add(ids[0]);
+            // The controller sends the whole configuration of the adapter, and nothing when that does not change.
+            if (Running.Add(ids[0]))
+            {
+                foreach (var pipeline in Pipelines.Values.Where(p => Running.Contains(p.Id)))
+                {
+                    pipeline.State = PendingReads > 0 ? "PENDING" : "DEPLOYED";
+                }
+
+                IsAdapterPending = false;
+            }
         }
         else if (query.Contains("systemCommunicationPipelineTriggers { deployAll(", StringComparison.Ordinal))
         {
@@ -226,10 +252,16 @@ internal sealed class PipelineStateTestTenant
             Write($"deploy triggers {string.Join(",", ids)}");
             foreach (var trigger in ids.Select(id => Triggers[id]))
             {
+                Scheduled.RemoveWhere(s => s.Trigger == trigger.Id);
                 trigger.State = trigger.Enabled != true ? "UNDEPLOYED"
                     : trigger.Pipelines.Length == 0 ? "ERROR"
                     : trigger.Pipelines.Any(p => Pipelines[p].State != "UNDEPLOYED") ? "DEPLOYED"
                     : "UNDEPLOYED";
+                if (trigger.State == "DEPLOYED")
+                {
+                    Scheduled.UnionWith(trigger.Pipelines.Where(p => Pipelines[p].State != "UNDEPLOYED")
+                        .Select(p => (trigger.Id, p)));
+                }
             }
         }
         else if (query.Contains("systemCommunicationPipelineTriggers { undeployAll(", StringComparison.Ordinal))
@@ -237,6 +269,7 @@ internal sealed class PipelineStateTestTenant
             Assert.NotEmpty(ids);
             Write($"pause triggers {string.Join(",", ids)}");
             ids.ForEach(id => Triggers[id].State = "PAUSED");
+            Scheduled.RemoveWhere(s => ids.Contains(s.Trigger));
         }
         else
         {
@@ -249,10 +282,19 @@ internal sealed class PipelineStateTestTenant
     public void UndeployFlow(string id)
     {
         var members = Pipelines.Values.Where(p => p.Flow == id).ToList();
-        foreach (var pipeline in members.Where(p => Running.Remove(p.Id)))
+        foreach (var pipeline in members.Where(p => Running.Contains(p.Id)))
         {
             pipeline.State = "UNDEPLOYED";
         }
+
+        IsAdapterPending = IsPushFailing;
+        if (IsPushFailing)
+        {
+            throw Failed("The adapter did not answer.");
+        }
+
+        Running.ExceptWith(members.Select(p => p.Id));
+        Scheduled.RemoveWhere(s => Triggers[s.Trigger].Enabled == true && members.Any(m => m.Id == s.Pipeline));
 
         foreach (var trigger in Triggers.Values.Where(t => t is { Enabled: true, State: not "PAUSED" } &&
                                                            t.Pipelines.Any(p => members.Any(m => m.Id == p)) &&
@@ -279,17 +321,19 @@ internal sealed class PipelineStateTestTenant
 
         if (!TryWrite(text))
         {
-            throw new QlQueryErrorException("GraphQL error",
-            [
-                new GraphQLError
-                {
-                    Message = "The adapter is offline.",
-                    Extensions = new Map
-                        { ["code"] = "PIPELINE_DEPLOY_FAILED", ["parameters"] = new Dictionary<string, object?>() }
-                }
-            ]);
+            throw Failed("The adapter is offline.");
         }
     }
+
+    private static QlQueryErrorException Failed(string message) => new("GraphQL error",
+    [
+        new GraphQLError
+        {
+            Message = message,
+            Extensions = new Map
+                { ["code"] = "PIPELINE_DEPLOY_FAILED", ["parameters"] = new Dictionary<string, object?>() }
+        }
+    ]);
 
     private bool TryWrite(string text)
     {

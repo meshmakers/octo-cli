@@ -10,7 +10,8 @@ All notable changes to octo-cli are listed here. Newest first.
   difference and ends with exit code **-10** when there are any. Restore shows its plan and changes nothing without
   `--apply`; it brings back Enabled, Deployed, Undeployed and Paused, reports every item and ends with **-11** when an item
   does not have its saved state. A data flow that also runs pipelines or triggers the file does not decide about is not
-  undeployed, unless `--stopOthers` allows it. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
+  undeployed and nothing of it is changed, unless `--stopOthers` allows it. A pipeline counts as stopped only when its
+  adapter has confirmed its configuration. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
   Restoring triggers needs System.Communication 4.24.0 or newer.
 - AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
   `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the

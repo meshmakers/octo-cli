@@ -231,21 +231,32 @@ comparison proves it. Restore is the exception.
 - **Plan** (`PipelineStateRestorePlan`): computed from the two states only, it calls nothing. It encodes these rules of the
   communication controller:
   - a pipeline is undeployed only with its whole data flow, so the plan deploys the other pipelines again;
+  - nothing of a flow changes that has to be undeployed and is not (Enabled, triggers and deploys included): a pipeline
+    switched off there would look stopped to the next run, while its adapter still runs it;
+  - a pipeline counts as stopped only when it is Undeployed and its adapter has answered its last configuration
+    (`ConfigurationState` is not Pending): the controller writes Undeployed before it sends the configuration. Switching a
+    pipeline off does not unload it, so one that is switched off and Deployed may still run. For such an uncertain pipeline a
+    flow is undeployed when no other pipeline runs in it, otherwise only with `--stopOthers`;
   - a flow that also runs pipelines or triggers whose state the file does not decide (new ones, or saved as Pending, Error
     or Disabled) is not undeployed: after an interrupted run no second one would know that they ran. `--stopOthers` allows
-    it; the plan names them, the same run deploys them again, and the result names those it could not start;
+    it; the plan names them, the same run deploys them again (except the ones that are switched off), and the result names
+    those it could not start;
   - a flow is not undeployed when that would push a pipeline or an enabled trigger out of a state nobody can set back
     (e.g. Error);
-  - the undeploy changes only pipelines an adapter has loaded, so a flow is undeployed only for a pipeline that runs
-    (Deployed and not switched off), never for one in Error or Pending;
+  - the undeploy changes only pipelines an adapter has loaded, so a flow is never undeployed for a pipeline in Error or
+    Pending alone;
   - the deploy of a single pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed;
     one that is switched on again is deployed, because its adapter has not loaded it;
-  - the undeploy removes the schedules of the enabled triggers, and the deploy of a single pipeline adds none, so the
+  - the undeploy of a flow also sets its pipelines saved as switched off and Deployed to Undeployed when an adapter has them
+    loaded, and nothing sets them back; the plan says so;
+  - the undeploy removes the schedules of the enabled triggers (a switched-off trigger keeps its schedule, the plan names
+    it), and the deploy of a single pipeline adds none, so the
     affected triggers are scheduled again;
   - `PipelineTrigger.DeployAll-1` sets a trigger Undeployed when it is disabled or none of its pipelines is deployed. An
     enabled trigger of a deployed pipeline cannot be set Undeployed.
-- **Run** (`PipelineStateRestorer`): a failed step is logged and the others still run. The result is judged by reading the
-  tenant again, for at most 60 seconds while an open item is Pending. An item a step failed for is reported even when its
+- **Run** (`PipelineStateRestorer`): `Enabled` of the pipelines of an undeployed flow is written after the undeploy, and only
+  when it worked; after a failed one every item of the flow is reported, also when its state reads right. A failed step is logged and the others still run. The result is judged by reading the
+  tenant again, for at most 60 seconds while an open item is Pending or an undeploy is not confirmed. An item a step failed for is reported even when its
   state reads right, and so is every item outside the plan that was Deployed before and is not any more. Triggers that shall
   become Undeployed are checked again before the call, because it would start them when an earlier step failed.
 - **Left alone**: items saved as Pending, Error or Disabled (their Enabled flag included), missing and new items, and

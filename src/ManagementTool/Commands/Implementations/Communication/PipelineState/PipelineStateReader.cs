@@ -34,6 +34,15 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
         " executedBy(ckTypeIds: [\"System.Communication/Adapter\"]) { items { " +
         "... on SystemCommunicationDeployableEntityInterface { rtId name } } } } } } }";
 
+    /// <summary>
+    ///     A query of its own: it answers for adapters of derived types as well, which a fragment on the adapter type would
+    ///     leave out. The configuration state is read as the state of the item.
+    /// </summary>
+    internal const string AdaptersQuery =
+        "query pipelineStateAdapters($first: Int!, $after: String) { runtime { " +
+        "page: systemCommunicationAdapter(" + PageArguments + ") { pageInfo { hasNextPage endCursor } " +
+        "items { rtId ckTypeId name deploymentState: configurationState } } } }";
+
     internal const string TriggersQuery =
         "query pipelineStateTriggers($first: Int!, $after: String) { runtime { " +
         "page: systemCommunicationPipelineTrigger(" + PageArguments + ") { pageInfo { hasNextPage endCursor } " +
@@ -51,8 +60,14 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
 
     /// <summary>Reads the current state of the tenant.</summary>
     /// <exception cref="ToolException">The tenant refused a read, or its data changed while it was read.</exception>
-    public async Task<PipelineStateFile> ReadAsync(string? context = null) =>
-        new()
+    public async Task<PipelineStateFile> ReadAsync(string? context = null)
+    {
+        // The adapters after the pipelines: an answer that arrives between the two reads confirms the state that was read.
+        var pipelines = await ReadAllAsync(PipelinesQuery);
+        var pendingAdapters = (await ReadAllAsync(AdaptersQuery))
+            .Where(a => a.DeploymentState == DeploymentStates.Pending).Select(a => a.RtId)
+            .ToHashSet(StringComparer.Ordinal);
+        return new PipelineStateFile
         {
             FormatVersion = PipelineStateFile.CurrentFormatVersion,
             TenantId = tenantId,
@@ -60,9 +75,12 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
             AssetRepository = ClusterOf(assetClient),
             SavedAt = DateTime.UtcNow,
             DataFlows = await ReadAllAsync(DataFlowsQuery),
-            Pipelines = await ReadAllAsync(PipelinesQuery),
+            Pipelines = pipelines
+                .Select(p => p with { IsAdapterPending = p.Adapter != null && pendingAdapters.Contains(p.Adapter.RtId) })
+                .ToList(),
             Triggers = await ReadAllAsync(TriggersQuery)
         };
+    }
 
     internal static string ClusterOf(IAssetServicesClient client) =>
         client.ServiceUri.GetLeftPart(UriPartial.Authority);
