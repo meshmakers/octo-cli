@@ -11,6 +11,7 @@ internal static class DeploymentStates
     public const string Deployed = "Deployed";
     public const string Undeployed = "Undeployed";
     public const string Paused = "Paused";
+    public const string Pending = "Pending";
     public const string Error = "Error";
     public const string Disabled = "Disabled";
 }
@@ -85,11 +86,35 @@ internal sealed record PipelineStateFile
     public string ToJson() => JsonSerializer.Serialize(this, SerializerOptions) + "\n";
 
     /// <summary>Writes the file through a temporary one, so a failed write leaves no half file behind.</summary>
+    /// <exception cref="ToolException">The file cannot be written.</exception>
     public async Task WriteAsync(string path)
     {
         var temporary = path + ".tmp";
-        await File.WriteAllTextAsync(temporary, ToJson());
-        File.Move(temporary, path, overwrite: true);
+        try
+        {
+            await File.WriteAllTextAsync(temporary, ToJson());
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new ToolException($"'{path}' cannot be written: {e.Message}", e);
+        }
+    }
+
+    /// <summary>Refuses a path that cannot be written, before anything is read from the tenant.</summary>
+    /// <exception cref="ToolException">The folder is missing, or the path is a folder.</exception>
+    public static void RequireWritablePath(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            throw new ToolException($"'{path}' is a folder. Name the file to write.");
+        }
+
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!Directory.Exists(folder))
+        {
+            throw new ToolException($"The folder '{folder}' does not exist. Create it or choose another path.");
+        }
     }
 
     /// <exception cref="ToolException">The file is missing, no pipeline state file or of another format version.</exception>

@@ -227,7 +227,13 @@ commands only read.
   definition only as SHA-256. Another format version is refused. Raise the version when a reader of version 1 would
   misread the file.
 - **Reads** (`PipelineStateReader`): typed GraphQL queries in pages of 100, so they pass the runtime query guard in
-  `Enforce`. An item that appears twice ends the command: the data changed while it was read.
+  `Enforce`. An item that appears twice, a `totalCount` that changes between two pages or differs from the number of items
+  read ends the command: the data changed while it was read.
+- **Missing read right**: with `DataPermissions:DefaultReaders:Mode=Enforce` the asset repository hides the rows from a
+  caller without a reader role (`TenantReader`, for example), counts 0 and reports no error, so an empty tenant and a
+  missing right look the same. Save and compare therefore stop (`-5`) when not a single data flow, pipeline or trigger is
+  readable, and compare refuses a file without items; `--allowEmpty` says that the tenant is empty. `totalCount` is filtered
+  too: when a data policy hides only a part, the commands cannot notice it. Save and compare with the same account.
 - **Correcting commands** (`PipelineStateCorrections`): below a difference the comparison shows the existing commands that
   correct it. It never runs them. They encode these rules of the communication controller:
   - a pipeline is undeployed only with its whole data flow, so the commands that start its other pipelines again stand below
@@ -244,6 +250,10 @@ commands only read.
     is switched on again has to be, because its adapter has not loaded it;
   - `DeployTriggers` sets a trigger Undeployed when it is switched off or none of its pipelines is deployed. An enabled
     trigger of a deployed pipeline cannot be set Undeployed, so no command is shown.
+- **Changed adapter after an undeploy**: the commands below `UndeployDataFlow` start a pipeline on its current adapter, not on
+  the saved one, and it can read Undeployed afterwards. Compare names these pipelines; the next comparison shows the
+  commands for the adapter.
+- **Pending**: the adapter has not confirmed the deployment, most likely because it is offline. Compare names the adapter.
 - **No command**: `Enabled` (changed in Refinery Studio, the line says so), name, type, data flow, cron expression, missing and
   new items, saved states Pending, Error and Disabled, a pipeline that is Pending or Disabled now, and one saved as Undeployed
   that is in Error now.

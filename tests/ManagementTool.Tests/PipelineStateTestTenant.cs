@@ -37,6 +37,18 @@ internal sealed class PipelineStateTestTenant
     /// <summary>Answers the items in the opposite order.</summary>
     public bool IsReversed { get; set; }
 
+    /// <summary>
+    ///     The caller has no role that may read the tenant while the default reader rule is in <c>Enforce</c>: no rows, a
+    ///     total of 0 and no error.
+    /// </summary>
+    public bool HidesAllRows { get; set; }
+
+    /// <summary>Called before a page is answered, with its number (1 is the first page of the first query).</summary>
+    public Action<int>? BeforePage { get; set; }
+
+    /// <summary>Added to the total count the tenant reports.</summary>
+    public int TotalCountOffset { get; set; }
+
     public IAssetServicesClient Asset { get; } = A.Fake<IAssetServicesClient>();
 
     public PipelineStateTestTenant(string cluster = "https://assets.example.test")
@@ -83,6 +95,12 @@ internal sealed class PipelineStateTestTenant
             : document.Contains("systemCommunicationPipeline(", StringComparison.Ordinal)
                 ? (Pipelines, PipelineJson)
                 : (Triggers, TriggerJson);
+        BeforePage?.Invoke(Documents.Count);
+        if (HidesAllRows)
+        {
+            source = [];
+        }
+
         var offset = int.Parse(variables["after"]?.GetValue<string>() ?? "0");
         var ordered = source.Values.OrderBy(e => e.Id, StringComparer.Ordinal);
         var page = (IsReversed ? ordered.Reverse() : ordered).Skip(offset).Take(first.Value).ToList();
@@ -90,14 +108,17 @@ internal sealed class PipelineStateTestTenant
             new JsonObject
             {
                 ["hasNextPage"] = offset + page.Count < source.Count, ["endCursor"] = (offset + page.Count).ToString()
-            }, new JsonArray(page.Select(e => (JsonNode)toJson(e)).ToArray()));
+            }, new JsonArray(page.Select(e => (JsonNode)toJson(e)).ToArray()), source.Count + TotalCountOffset);
     }
 
-    private static JsonObject Page(JsonObject pageInfo, JsonArray items) => new()
+    private static JsonObject Page(JsonObject pageInfo, JsonArray items, int totalCount) => new()
     {
         ["data"] = new JsonObject
         {
-            ["runtime"] = new JsonObject { ["page"] = new JsonObject { ["pageInfo"] = pageInfo, ["items"] = items } }
+            ["runtime"] = new JsonObject
+            {
+                ["page"] = new JsonObject { ["totalCount"] = totalCount, ["pageInfo"] = pageInfo, ["items"] = items }
+            }
         }
     };
 

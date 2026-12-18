@@ -44,7 +44,7 @@ public sealed class PipelineStateCommandTests : IDisposable
         A.CallTo(() => contexts.GetEffectiveContextName()).Returns("acme-prod");
         var command = new SavePipelineStateCommand(new RecordingLogger<SavePipelineStateCommand>(), Options("Acme"), _console,
             contexts, _tenant.Asset, A.Fake<IAuthenticationService>());
-        command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
+        command.CommandArgumentValue.ParseLayer(args.Contains("-f") ? args : ["-f", StateFile, .. args]);
         await command.Execute();
         _console.Lines.Clear();
     }
@@ -118,6 +118,114 @@ public sealed class PipelineStateCommandTests : IDisposable
 
         await Save("-o");
         Assert.Contains("formatVersion", File.ReadAllText(StateFile));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Save_RefusesATenantWithoutReadableItems_UnlessItIsNamedEmpty(bool hidesRows)
+    {
+        if (hidesRows)
+        {
+            GivenTenant();
+            _tenant.HidesAllRows = true;
+        }
+
+        var refused = await Assert.ThrowsAsync<ToolException>(() => Save());
+
+        Assert.Contains("TenantReader", refused.Message);
+        Assert.Contains("--allowEmpty", refused.Message);
+        Assert.Empty(Directory.GetFiles(_directory));
+
+        await Save("-ae");
+        Assert.Empty((await PipelineStateFile.ReadAsync(StateFile)).Items());
+    }
+
+    [Fact]
+    public async Task Compare_RefusesAFileWithoutItems_UnlessTheTenantIsNamedEmpty()
+    {
+        await Save("-ae");
+
+        var refused = await Assert.ThrowsAsync<ToolException>(() => Compare());
+
+        Assert.Contains("--allowEmpty", refused.Message);
+        Assert.Contains(StateFile, refused.Message);
+        await Compare(args: "-ae");
+        Assert.StartsWith("No differences", Assert.Single(_console.Lines));
+    }
+
+    [Fact]
+    public async Task Compare_RefusesATenantWithoutReadableItems_InsteadOfReportingEverythingMissing()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.HidesAllRows = true;
+
+        var refused = await Assert.ThrowsAsync<ToolException>(() => Compare());
+
+        Assert.Contains("TenantReader", refused.Message);
+        Assert.Empty(_console.Lines);
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Compare(args: "-ae"));
+        Assert.Equal(-10, exit.ExitCode);
+        Assert.Equal(7, _console.Lines.Count(l => l.StartsWith("Missing:", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task SaveAndCompare_RefuseWhenFewerItemsAreReadThanTheTenantCounts()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.TotalCountOffset = 1;
+
+        var compare = await Assert.ThrowsAsync<ToolException>(() => Compare());
+        await Assert.ThrowsAsync<ToolException>(() => Save("-o"));
+
+        Assert.Contains("2 of 3", compare.Message);
+    }
+
+    [Fact]
+    public async Task Save_NoticesAnItemThatIsDeletedBetweenTwoPages()
+    {
+        _tenant.AddFlow(1);
+        for (var i = 1; i <= 150; i++)
+        {
+            _tenant.AddPipeline(i, 1);
+        }
+
+        // Call 1 reads the data flows, 2 and 3 the pipelines: pipeline 101 moves to the page that was read already.
+        _tenant.BeforePage = call =>
+        {
+            if (call == 3)
+            {
+                _tenant.Pipelines.Remove(Id('a', 1));
+            }
+        };
+
+        await Assert.ThrowsAsync<ToolException>(() => Save());
+        Assert.False(File.Exists(StateFile));
+    }
+
+    [Fact]
+    public async Task Save_RefusesAFolderThatDoesNotExist_BeforeItReads()
+    {
+        GivenTenant();
+        var folder = Path.Combine(_directory, "missing");
+
+        var refused = await Assert.ThrowsAsync<ToolException>(() => Save("-f", Path.Combine(folder, "state.json")));
+
+        Assert.Contains($"'{folder}' does not exist", refused.Message);
+        Assert.Empty(_tenant.Documents);
+    }
+
+    [Fact]
+    public async Task Save_ReportsAPathItCannotWrite()
+    {
+        GivenTenant();
+
+        // The path is a folder.
+        await Assert.ThrowsAsync<ToolException>(() => Save("-f", _directory));
+
+        Assert.False(File.Exists(_directory + ".tmp"));
     }
 
     [Fact]
@@ -234,6 +342,10 @@ public sealed class PipelineStateCommandTests : IDisposable
         Assert.Equal(expected, _console.Lines.Where(l => l.StartsWith(' ')).Select(l => l.Trim()).ToArray());
     }
 
+    private const string PendingHint =
+        "No octo-cli command: adapter 'adapter' has not confirmed the deployment. Most likely it is offline or still " +
+        "starting; check it, then compare again.";
+
     private static string Move(int pipeline, string options = " -rd", int adapter = 1) =>
         $"octo-cli -c MovePipelines -ids {Id('a', pipeline)} -aid {Id('c', adapter)}{options}";
 
@@ -314,7 +426,7 @@ public sealed class PipelineStateCommandTests : IDisposable
         var schedule = $"octo-cli -c DeployTriggers -tids {Id('b', 1)}";
 
         // The deploy stands above the undeploy that stops the pipeline again, so it is repeated below.
-        string[] ownLine = hasOwnLine ? [Move(1), schedule] : [];
+        string[] ownLine = hasOwnLine ? [Move(1), schedule] : [PendingHint];
         await AssertCorrections([.. ownLine, $"octo-cli -c UndeployDataFlow -id {Id('d', 1)}", Move(1), schedule]);
     }
 
@@ -353,7 +465,7 @@ public sealed class PipelineStateCommandTests : IDisposable
         _tenant.Triggers[Id('b', 2)].State = "DEPLOYED";
         _tenant.Pipelines[Id('a', 2)].State = state;
 
-        await AssertCorrections([]);
+        await AssertCorrections(state == "PENDING" ? [PendingHint] : []);
     }
 
     [Theory]
@@ -365,7 +477,25 @@ public sealed class PipelineStateCommandTests : IDisposable
         await Save();
         _tenant.Pipelines[Id('a', 1)].State = state;
 
-        await AssertCorrections([]);
+        await AssertCorrections(state == "PENDING" ? [PendingHint] : []);
+    }
+
+    [Fact]
+    public async Task Corrections_UndeployOfAFlow_NamesThePipelinesThatDoNotReturnToTheSavedAdapter()
+    {
+        GivenTenant();
+        _tenant.AddPipeline(5, 1);
+        await Save();
+        _tenant.Pipelines[Id('a', 1)].Adapter = Id('c', 2);
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+        var schedule = $"octo-cli -c DeployTriggers -tids {Id('b', 1)}";
+
+        await AssertCorrections([
+            Move(1), schedule,
+            $"octo-cli -c UndeployDataFlow -id {Id('d', 1)}", Move(1, adapter: 2), Move(5), schedule,
+            $"Limit: these commands do not bring {Id('a', 1)} back to the saved adapter. " +
+            "Compare again and run the commands shown then."
+        ]);
     }
 
     [Fact]

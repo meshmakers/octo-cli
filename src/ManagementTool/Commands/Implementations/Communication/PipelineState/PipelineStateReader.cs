@@ -24,19 +24,19 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
 
     internal const string DataFlowsQuery =
         "query pipelineStateDataFlows($first: Int!, $after: String) { runtime { " +
-        "page: systemCommunicationDataFlow(" + PageArguments + ") { pageInfo { hasNextPage endCursor } " +
+        "page: systemCommunicationDataFlow(" + PageArguments + ") { totalCount pageInfo { hasNextPage endCursor } " +
         "items { rtId ckTypeId name } } } }";
 
     internal const string PipelinesQuery =
         "query pipelineStatePipelines($first: Int!, $after: String) { runtime { " +
-        "page: systemCommunicationPipeline(" + PageArguments + ") { pageInfo { hasNextPage endCursor } " +
+        "page: systemCommunicationPipeline(" + PageArguments + ") { totalCount pageInfo { hasNextPage endCursor } " +
         "items { rtId ckTypeId name enabled deploymentState pipelineDefinition " + DataFlowReference +
         " executedBy(ckTypeIds: [\"System.Communication/Adapter\"]) { items { " +
         "... on SystemCommunicationDeployableEntityInterface { rtId name } } } } } } }";
 
     internal const string TriggersQuery =
         "query pipelineStateTriggers($first: Int!, $after: String) { runtime { " +
-        "page: systemCommunicationPipelineTrigger(" + PageArguments + ") { pageInfo { hasNextPage endCursor } " +
+        "page: systemCommunicationPipelineTrigger(" + PageArguments + ") { totalCount pageInfo { hasNextPage endCursor } " +
         "items { rtId ckTypeId name enabled deploymentState cronExpression " + DataFlowReference +
         " triggeredBy(first: 1000, ckTypeIds: [\"System.Communication/Pipeline\"]) { pageInfo { hasNextPage } items { " +
         "... on SystemEntityInterface { rtId } } } } } } }";
@@ -65,6 +65,7 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
     {
         var items = new SortedDictionary<string, PipelineStateItem>(StringComparer.Ordinal);
         string? after = null;
+        int? firstTotal = null;
         while (true)
         {
             var variables = new JsonObject { ["first"] = PageSize, ["after"] = after }.ToJsonString();
@@ -72,6 +73,15 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
             if (page?["items"] is not JsonArray pageItems)
             {
                 throw new ToolException($"Tenant '{tenantId}' answered without the requested items.");
+            }
+
+            // An item deleted between two pages moves another one to a page that was read already: only the count shows it.
+            var total = page["totalCount"]?.GetValue<int>() ??
+                        throw new ToolException($"Tenant '{tenantId}' answered without the number of items.");
+            firstTotal ??= total;
+            if (total != firstTotal)
+            {
+                throw ChangedWhileReading();
             }
 
             foreach (var node in pageItems)
@@ -85,7 +95,10 @@ internal sealed class PipelineStateReader(IAssetServicesClient assetClient, stri
 
             if (page["pageInfo"]?["hasNextPage"]?.GetValue<bool>() != true)
             {
-                return items.Values.ToList();
+                return items.Count == total
+                    ? items.Values.ToList()
+                    : throw new ToolException(
+                        $"Only {items.Count} of {total} items of tenant '{tenantId}' were read. Run the command again.");
             }
 
             var next = Text(page["pageInfo"], "endCursor");

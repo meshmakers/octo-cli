@@ -14,6 +14,7 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
     private readonly IContextManager _contextManager;
     private readonly IArgument _fileArg;
     private readonly IArgument _overwriteArg;
+    private readonly IArgument _allowEmptyArg;
 
     public SavePipelineStateCommand(ILogger<SavePipelineStateCommand> logger, IOptions<OctoToolOptions> options,
         IConsoleService consoleService, IContextManager contextManager, IAssetServicesClient assetServicesClient,
@@ -28,6 +29,8 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
         _fileArg = CommandArgumentValue.AddArgument("f", "file", ["Path of the file to write"], true, 1);
         _overwriteArg = CommandArgumentValue.AddArgument("o", "overwrite",
             ["Replace the file when it exists. Without it an existing file is kept and the command stops"], false, 0);
+        _allowEmptyArg = CommandArgumentValue.AddArgument("ae", "allowEmpty",
+            [PipelineStateCommandSupport.AllowEmptyHelp], false, 0);
     }
 
     public override CommandDocumentation? GetDocumentation() =>
@@ -41,7 +44,7 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
             [
                 "Per item the file holds the runtime id, type, name, data flow, adapter, Enabled, DeploymentState, the cron expression of a trigger and a SHA-256 hash of the pipeline definition. It holds no definition, no configuration value and no secret.",
                 "The items are sorted by runtime id, so two files can be compared with any diff tool; only the header (context, time) differs for an unchanged tenant.",
-                "Needs read access to the data of the tenant."
+                PipelineStateCommandSupport.ReadAccessNote
             ]);
 
     public override async Task Execute()
@@ -53,8 +56,10 @@ internal class SavePipelineStateCommand : ServiceClientOctoCommand<IAssetService
             throw new ToolException($"'{path}' exists already. Choose another file or replace it with --overwrite.");
         }
 
+        PipelineStateFile.RequireWritablePath(path);
         var state = await new PipelineStateReader(ServiceClient, tenantId)
             .ReadAsync(_contextManager.GetEffectiveContextName());
+        PipelineStateCommandSupport.RequireItems(state, CommandArgumentValue.IsArgumentUsed(_allowEmptyArg));
         await state.WriteAsync(path);
 
         _consoleService.WriteLine(

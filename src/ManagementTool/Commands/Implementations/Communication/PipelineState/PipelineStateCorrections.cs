@@ -34,6 +34,12 @@ internal sealed class PipelineStateCorrections(PipelineStateFile saved, Pipeline
             case PipelineStateComparer.DeploymentStateField when shallRun && now is
                 { Enabled: not false, DeploymentState: DeploymentStates.Undeployed or DeploymentStates.Error }:
                 return Deploy(before, now);
+            case PipelineStateComparer.DeploymentStateField when now.DeploymentState == DeploymentStates.Pending:
+                return
+                [
+                    $"No octo-cli command: {(now.Adapter == null ? "the adapter" : $"adapter '{now.Adapter.Name ?? now.Adapter.RtId}'")} " +
+                    "has not confirmed the deployment. Most likely it is offline or still starting; check it, then compare again."
+                ];
             case PipelineStateComparer.DeploymentStateField when before.DeploymentState == DeploymentStates.Undeployed &&
                                                                  now.DataFlow != null && IsRunning(now):
                 return Undeploy(now.DataFlow.RtId);
@@ -95,11 +101,21 @@ internal sealed class PipelineStateCorrections(PipelineStateFile saved, Pipeline
         var restarted = current.Pipelines
             .Where(p => p.DataFlow?.RtId == dataFlowRtId && p.Adapter != null && RunsAfterUndeploy(p))
             .ToList();
+        var moved = restarted
+            .Where(p => _savedPipelines.GetValueOrDefault(p.RtId)?.Adapter is { } adapter && adapter.RtId != p.Adapter!.RtId)
+            .Select(p => p.RtId).ToList();
         return
         [
             $"{Command}UndeployDataFlow -id {dataFlowRtId}",
             .. restarted.GroupBy(p => p.Adapter!.RtId).Select(g => Redeploy(g.Select(p => p.RtId), g.Key)),
-            .. Reschedule(restarted.Select(p => p.RtId).ToList())
+            .. Reschedule(restarted.Select(p => p.RtId).ToList()),
+            .. moved.Count == 0
+                ? Array.Empty<string>()
+                :
+                [
+                    $"Limit: these commands do not bring {string.Join(',', moved)} back to the saved adapter. " +
+                    "Compare again and run the commands shown then."
+                ]
         ];
     }
 
