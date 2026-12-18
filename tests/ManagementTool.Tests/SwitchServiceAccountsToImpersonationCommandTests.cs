@@ -260,13 +260,14 @@ public sealed class SwitchServiceAccountsToImpersonationCommandTests
             Lines.Add($"{column1Text} {column2Text}");
     }
 
-    internal sealed class FakeConfirmationService(bool answer) : IConfirmationService
+    internal sealed class FakeConfirmationService(bool answer, Action? whileWaiting = null) : IConfirmationService
     {
         public string? LastMessage { get; private set; }
 
         public bool Confirm(string message)
         {
             LastMessage = message;
+            whileWaiting?.Invoke();
             return answer;
         }
     }

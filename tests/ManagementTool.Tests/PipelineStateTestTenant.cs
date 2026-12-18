@@ -13,7 +13,8 @@ namespace ManagementTool.Tests;
 /// <summary>
 ///     A tenant with data flows, pipelines and triggers that answers the calls of the pipeline state commands like the
 ///     services do: the asset repository pages and refuses an unbounded query (guard in <c>Enforce</c>), the communication
-///     controller undeploys whole data flows only, unschedules the enabled triggers of an undeployed pipeline, and schedules
+///     controller undeploys whole data flows only and changes only the pipelines an adapter has loaded, deploys a pipeline even
+///     when it is switched off, unschedules the enabled triggers of an undeployed pipeline, and schedules
 ///     none when a single pipeline is deployed.
 /// </summary>
 internal sealed class PipelineStateTestTenant
@@ -36,6 +37,19 @@ internal sealed class PipelineStateTestTenant
     public Dictionary<string, Entity> Flows { get; } = [];
     public Dictionary<string, Entity> Pipelines { get; } = [];
     public Dictionary<string, Entity> Triggers { get; } = [];
+
+    /// <summary>The pipelines the adapters have loaded, so the ones that run; <see cref="RestartAdapters" /> fills it.</summary>
+    public HashSet<string> Running { get; } = [];
+
+    /// <summary>Runs after each changing call, with its text.</summary>
+    public Action<string>? AfterWrite { get; set; }
+
+    /// <summary>The adapters load what is Deployed or Pending and not switched off.</summary>
+    public void RestartAdapters()
+    {
+        Running.Clear();
+        Running.UnionWith(Pipelines.Values.Where(p => p.State is "DEPLOYED" or "PENDING" && p.Enabled != false).Select(p => p.Id));
+    }
 
     /// <summary>The changing calls in their order, e.g. <c>deploy pipeline 65f…</c>.</summary>
     public List<string> Writes { get; } = [];
@@ -204,6 +218,7 @@ internal sealed class PipelineStateTestTenant
         {
             Write($"deploy pipeline {Assert.Single(ids)}");
             Pipelines[ids[0]].State = PendingReads > 0 ? "PENDING" : "DEPLOYED";
+            Running.Add(ids[0]);
         }
         else if (query.Contains("systemCommunicationPipelineTriggers { deployAll(", StringComparison.Ordinal))
         {
@@ -227,12 +242,18 @@ internal sealed class PipelineStateTestTenant
         {
             Assert.Fail("Unexpected method call: " + query);
         }
+
+        AfterWrite?.Invoke(Writes[^1]);
     }
 
     public void UndeployFlow(string id)
     {
         var members = Pipelines.Values.Where(p => p.Flow == id).ToList();
-        members.ForEach(p => p.State = "UNDEPLOYED");
+        foreach (var pipeline in members.Where(p => Running.Remove(p.Id)))
+        {
+            pipeline.State = "UNDEPLOYED";
+        }
+
         foreach (var trigger in Triggers.Values.Where(t => t is { Enabled: true, State: not "PAUSED" } &&
                                                            t.Pipelines.Any(p => members.Any(m => m.Id == p)) &&
                                                            t.Pipelines.All(p => Pipelines[p].State == "UNDEPLOYED")))

@@ -63,6 +63,7 @@ public sealed class PipelineStateCommandTests : IDisposable
     private async Task Restore(params string[] args)
     {
         _console.Lines.Clear();
+        _tenant.RestartAdapters();
         var command = new RestorePipelineStateCommand(_restoreLog, Options("acme"), _console, _confirmation, _tenant.Asset,
             _tenant.Client, A.Fake<IAuthenticationService>()) { SettleInterval = TimeSpan.Zero };
         command.CommandArgumentValue.ParseLayer(["-f", StateFile, .. args]);
@@ -314,7 +315,7 @@ public sealed class PipelineStateCommandTests : IDisposable
 
         Assert.Contains("only this run starts them again:\n" +
                         $"      Pipeline 'pipeline-7' ({Id('a', 7)})\n      Trigger 'trigger-7' ({Id('b', 7)})", Output);
-        Assert.DoesNotContain("Deploy these yourself", Output);
+        Assert.DoesNotContain("deploy them yourself", Output);
         Assert.Equal("UNDEPLOYED", _tenant.Pipelines[Id('a', 2)].State);
         Assert.Equal("DEPLOYED", _tenant.Pipelines[Id('a', 7)].State);
         Assert.Equal("DEPLOYED", _tenant.Triggers[Id('b', 7)].State);
@@ -402,7 +403,7 @@ public sealed class PipelineStateCommandTests : IDisposable
 
         Assert.Equal(-11, exit.ExitCode);
         Assert.EndsWith($"\n  Pipeline 'pipeline-7' ({Id('a', 7)})\n  Trigger 'trigger-7' ({Id('b', 7)})", Output);
-        Assert.Contains("Deploy these yourself", Output);
+        Assert.Contains("deploy them yourself", Output);
 
         _tenant.Failing.Clear();
         File.WriteAllText(StateFile, beforeRun);
@@ -524,7 +525,182 @@ public sealed class PipelineStateCommandTests : IDisposable
         Assert.Equal(3, errors.Count);
         Assert.All(errors, e => Assert.Contains("needs the role CommunicationManagement in this tenant", e.Message));
         Assert.DoesNotContain("Restored: ", Output);
-        Assert.Contains($"Already right: Pipeline 'pipeline-1' ({Id('a', 1)})", Output);
+        Assert.Contains($"Already right: Pipeline 'pipeline-3' ({Id('a', 3)})", Output);
+        Assert.Contains($"Not certain:   Pipeline 'pipeline-1' ({Id('a', 1)})", Output);
+    }
+
+    /// <summary>The states of the demo tenant, saved; then pipeline 2 is deployed, so flow 1 has to be undeployed.</summary>
+    private async Task GivenFlow1HasToBeUndeployed()
+    {
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = "DEPLOYED";
+    }
+
+    [Fact]
+    public async Task Restore_DeploysAPipelineThatIsSwitchedOnAgain()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].Enabled = false;
+
+        await Restore("-a", "-y");
+
+        Assert.Equal([$"enabled {Id('a', 3)} True", $"deploy pipeline {Id('a', 3)}"], _tenant.Writes[..2]);
+        Assert.Contains(Id('a', 3), _tenant.Running);
+        Assert.Contains($"Restored:      Pipeline 'pipeline-3' ({Id('a', 3)})", Output);
+    }
+
+    [Fact]
+    public async Task Restore_DoesNotDeployAPipelineThatCouldNotBeSwitchedOn()
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].Enabled = false;
+        _tenant.Failing.Add($"enabled {Id('a', 3)}");
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.DoesNotContain(Id('a', 3), _tenant.Running);
+    }
+
+    [Fact]
+    public async Task Restore_NamesWhatRunsOnAfterItIsSwitchedOff()
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 3)].Enabled = false;
+        _tenant.Triggers[Id('b', 1)].Enabled = false;
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].Enabled = true;
+        _tenant.Triggers[Id('b', 1)].Enabled = true;
+
+        await Restore("-a", "-y");
+
+        Assert.Equal([$"enabled {Id('a', 3)} False", $"enabled {Id('b', 1)} False"], _tenant.Writes);
+        Assert.Contains("Switched off, but still running (2):", Output);
+        Assert.Contains($"Pipeline 'pipeline-3' ({Id('a', 3)}): its adapter runs it until", Output);
+        Assert.Contains($"Trigger 'trigger-1' ({Id('b', 1)}): its schedule runs until", Output);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_UndeployOfAFlow_DoesNotStartAPipelineThatIsSwitchedOff(bool isInFile)
+    {
+        GivenTenant();
+        if (isInFile)
+        {
+            _tenant.AddPipeline(7, 1, "DEPLOYED", enabled: false);
+        }
+
+        await GivenFlow1HasToBeUndeployed();
+        if (!isInFile)
+        {
+            _tenant.AddPipeline(7, 1, "DEPLOYED", enabled: false);
+        }
+
+        await Restore("-a", "-y");
+
+        Assert.Equal([Id('a', 1), Id('a', 3)], _tenant.Running.Order());
+        Assert.DoesNotContain($"'pipeline-7' ({Id('a', 7)}), deployed again", Output);
+    }
+
+    [Fact]
+    public async Task Restore_DoesNotDeployAPipelineSavedAsSwitchedOff()
+    {
+        GivenTenant();
+        _tenant.Pipelines[Id('a', 3)].Enabled = false;
+        await Save();
+        _tenant.Pipelines[Id('a', 3)].State = "UNDEPLOYED";
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains("it is saved as switched off, and a deployment would start it", Output);
+    }
+
+    [Theory]
+    [InlineData("ERROR", true)]
+    [InlineData("PENDING", true)]
+    [InlineData("DEPLOYED", false)]
+    public async Task Restore_DoesNotStopAFlow_ForAPipelineTheUndeployDoesNotReach(string state, bool enabled)
+    {
+        GivenTenant();
+        await Save();
+        _tenant.Pipelines[Id('a', 2)].State = state;
+        _tenant.Pipelines[Id('a', 2)].Enabled = enabled;
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Empty(_tenant.Writes);
+        Assert.Contains($"Cannot be restored (1):\n  Pipeline 'pipeline-2' ({Id('a', 2)})", Output);
+    }
+
+    [Fact]
+    public async Task Restore_ReportsATriggerWhoseStepFailed_AlthoughItsStateIsRight()
+    {
+        GivenTenant();
+        _tenant.AddPipeline(7, 1);
+        _tenant.AddTrigger(7, 1, [1, 7]);
+        await Save();
+        _tenant.Pipelines[Id('a', 7)].State = "UNDEPLOYED";
+        _tenant.Failing.Add("deploy triggers");
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.Contains($"Not certain:   Trigger 'trigger-7' ({Id('b', 7)})", Output);
+        Assert.EndsWith($"another run does not start them:\n  Trigger 'trigger-7' ({Id('b', 7)})", Output);
+    }
+
+    [Theory]
+    [InlineData("undeploy flow")]
+    [InlineData("enabled")]
+    public async Task Restore_DoesNotStartAPausedTrigger_AfterAFailedStep(string failing)
+    {
+        GivenTenant();
+        _tenant.AddTrigger(4, 1, failing == "enabled" ? [1] : [2], "UNDEPLOYED", enabled: failing != "enabled");
+        await GivenFlow1HasToBeUndeployed();
+        _tenant.Triggers[Id('b', 4)].State = "PAUSED";
+        _tenant.Triggers[Id('b', 4)].Enabled = true;
+        _tenant.Failing.Add(failing);
+
+        await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal("PAUSED", _tenant.Triggers[Id('b', 4)].State);
+    }
+
+    [Fact]
+    public async Task Restore_NamesAPipelineOfAnotherFlow_ThatTheServerStopped()
+    {
+        GivenTenant();
+        await GivenFlow1HasToBeUndeployed();
+        _tenant.AddPipeline(9, 2);
+        _tenant.AfterWrite = write =>
+        {
+            if (write.StartsWith("undeploy flow", StringComparison.Ordinal))
+            {
+                _tenant.Pipelines[Id('a', 9)].State = "UNDEPLOYED";
+            }
+        };
+
+        var exit = await Assert.ThrowsAsync<CommandExitException>(() => Restore("-a", "-y"));
+
+        Assert.Equal(-11, exit.ExitCode);
+        Assert.EndsWith($"another run does not start them:\n  Pipeline 'pipeline-9' ({Id('a', 9)})", Output);
+    }
+
+    [Fact]
+    public async Task Restore_StopsWhenTheTenantChangedWhileThePromptWaited()
+    {
+        GivenTenant();
+        await GivenFlow1HasToBeUndeployed();
+        _confirmation = new(true, () => _tenant.AddPipeline(7, 1));
+
+        var exception = await Assert.ThrowsAsync<ToolException>(() => Restore("-a"));
+
+        Assert.Contains("changed since the plan was shown", exception.Message);
+        Assert.Empty(_tenant.Writes);
     }
 
     [Fact]

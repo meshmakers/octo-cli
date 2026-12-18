@@ -236,12 +236,18 @@ comparison proves it. Restore is the exception.
     it; the plan names them, the same run deploys them again, and the result names those it could not start;
   - a flow is not undeployed when that would push a pipeline or an enabled trigger out of a state nobody can set back
     (e.g. Error);
+  - the undeploy changes only pipelines an adapter has loaded, so a flow is undeployed only for a pipeline that runs
+    (Deployed and not switched off), never for one in Error or Pending;
+  - the deploy of a single pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed;
+    one that is switched on again is deployed, because its adapter has not loaded it;
   - the undeploy removes the schedules of the enabled triggers, and the deploy of a single pipeline adds none, so the
     affected triggers are scheduled again;
   - `PipelineTrigger.DeployAll-1` sets a trigger Undeployed when it is disabled or none of its pipelines is deployed. An
     enabled trigger of a deployed pipeline cannot be set Undeployed.
 - **Run** (`PipelineStateRestorer`): a failed step is logged and the others still run. The result is judged by reading the
-  tenant again, for at most 60 seconds while an open item is Pending.
+  tenant again, for at most 60 seconds while an open item is Pending. An item a step failed for is reported even when its
+  state reads right, and so is every item outside the plan that was Deployed before and is not any more. Triggers that shall
+  become Undeployed are checked again before the call, because it would start them when an earlier step failed.
 - **Left alone**: items saved as Pending, Error or Disabled (their Enabled flag included), missing and new items, and
   changes of cron expression, definition, name, type, data flow and adapter.
 - **Exit codes**: `-10` differences (compare), `-11` not restored (restore). Git Bash on Windows shows every negative code

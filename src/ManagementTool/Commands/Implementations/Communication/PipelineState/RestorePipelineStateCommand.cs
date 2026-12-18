@@ -63,6 +63,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
                 "Items saved as Pending, Error or Disabled, items that no longer exist and items added since are reported and left alone.",
                 "A single pipeline cannot be undeployed. To undeploy one, the whole data flow is undeployed and its other pipelines are deployed again; the plan names the pipelines that stop for that time.",
                 "When such a data flow also runs pipelines or triggers whose state the file does not decide (not in the file, or saved as Pending, Error or Disabled), it is not undeployed: the plan names them and the item is reported as not restored. --stopOthers allows it. They are deployed again by the same run, but a second run does not know them. Run SavePipelineState into another file first: after an interrupted run, a restore of that file starts them again.",
+                "A pipeline saved as switched off (Enabled false) is never deployed, because the deployment would start it. Switching an item off does not stop what already runs: the plan names it, and it runs until its next deployment.",
                 "A failed step does not stop the others. Afterwards the tenant is read again and every item is reported. Run the command again to repeat what is still open; a run without open items changes nothing.",
                 "Exit code 0: every item has its saved state, or only the plan was shown. Exit code -11: at least one item does not have it (Linux and macOS shells report 245).",
                 "--apply needs the role CommunicationManagement in the tenant, and System.Communication 4.24.0 or newer for the triggers."
@@ -89,21 +90,45 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         }
 
         var after = before;
+        IReadOnlySet<string> failedItems = new HashSet<string>();
         if (plan.HasSteps)
         {
-            if (!CommandArgumentValue.IsArgumentUsed(_yesArg) && !_confirmationService.Confirm(
-                    $"restore the pipeline state of tenant '{tenantId}' at '{PipelineStateReader.ClusterOf(ServiceClient)}' as planned above?"))
+            if (!CommandArgumentValue.IsArgumentUsed(_yesArg))
             {
-                throw ToolException.OperationCancelledByUser();
+                if (!_confirmationService.Confirm(
+                        $"restore the pipeline state of tenant '{tenantId}' at '{PipelineStateReader.ClusterOf(ServiceClient)}' as planned above?"))
+                {
+                    throw ToolException.OperationCancelledByUser();
+                }
+
+                await EnsureAuthenticatedAsync();
+                var now = await reader.ReadAsync();
+                if ((now with { SavedAt = before.SavedAt }).ToJson() != before.ToJson())
+                {
+                    throw new ToolException(
+                        "The pipelines of the tenant changed since the plan was shown. Nothing was changed. Run the command again.");
+                }
             }
 
             var restorer = SettleInterval is { } interval
                 ? new PipelineStateRestorer(reader, _methods, Logger, EnsureAuthenticatedAsync) { SettleInterval = interval }
                 : new PipelineStateRestorer(reader, _methods, Logger, EnsureAuthenticatedAsync);
-            after = await restorer.RunAsync(plan);
+            try
+            {
+                after = await restorer.RunAsync(plan, before);
+            }
+            catch (Exception e)
+            {
+                // The steps catch their own failures: only the read of the result can end here.
+                throw new CommandExitException(PipelineStateCommandSupport.ExitCodeNotRestored,
+                    $"The steps of the plan ran, but the result could not be read: {e.Message} Run ComparePipelineState, and " +
+                    "check the items that only this run starts again.");
+            }
+
+            failedItems = restorer.FailedItems;
         }
 
-        WriteResult(plan, before, after);
+        WriteResult(plan, before, after, failedItems);
     }
 
     private void WritePlan(PipelineStateRestorePlan plan, PipelineStateFile saved, string tenantId)
@@ -151,6 +176,7 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
 
         WriteSteps("Pause", PipelineStateKind.Trigger, plan.TriggerPauses);
         PipelineStateCommandSupport.WriteRemarks(_consoleService, "Cannot be restored", plan.NotRestorable);
+        PipelineStateCommandSupport.WriteRemarks(_consoleService, "Switched off, but still running", plan.StillRunning);
         PipelineStateCommandSupport.WriteRemarks(_consoleService, "Left alone", plan.LeftAlone);
     }
 
@@ -162,37 +188,58 @@ internal class RestorePipelineStateCommand : ServiceClientOctoCommand<IAssetServ
         }
     }
 
-    private void WriteResult(PipelineStateRestorePlan plan, PipelineStateFile before, PipelineStateFile after)
+    private void WriteResult(PipelineStateRestorePlan plan, PipelineStateFile before, PipelineStateFile after,
+        IReadOnlySet<string> failedItems)
     {
         var changed = PipelineStateRestorer.Unreached(plan, before).Select(u => u.Expected.RtId).ToHashSet();
         var unreached = PipelineStateRestorer.Unreached(plan, after).ToDictionary(u => u.Expected.RtId);
+        var uncertain = new List<(PipelineStateKind Kind, PipelineStateItem Item)>();
         _consoleService.WriteLine("Result:");
         foreach (var ((kind, rtId), expected) in plan.Expected)
         {
             var text = $"{PipelineStateCommandSupport.Describe(kind, expected)}: {StateText(expected)}";
             if (!unreached.TryGetValue(rtId, out var item))
             {
+                if (failedItems.Contains(rtId))
+                {
+                    uncertain.Add((kind, expected));
+                    _consoleService.WriteLine($"  Not certain:   {text}; its state is right, but a step for it failed (see above)");
+                    continue;
+                }
+
                 _consoleService.WriteLine($"  {(changed.Contains(rtId) ? "Restored:     " : "Already right:")} {text}");
                 continue;
             }
 
             var reason = plan.NotRestorable.FirstOrDefault(r => r.Item.RtId == rtId)?.Reason ??
+                         (kind == PipelineStateKind.Pipeline && expected is { Enabled: false, DeploymentState: DeploymentStates.Deployed }
+                             ? PipelineStateRestorePlan.SwitchedOffReason
+                             : null) ??
                          "see the failed step above, or the deployment error of the item";
             _consoleService.WriteLine(
                 $"  Not restored:  {text}; it is {(item.Current == null ? "gone" : StateText(item.Current))} ({reason})");
         }
 
+        PipelineStateCommandSupport.WriteRemarks(_consoleService, "Switched off, but still running", plan.StillRunning);
         PipelineStateCommandSupport.WriteRemarks(_consoleService, "Left alone", plan.LeftAlone);
-        var stillStopped = plan.DataFlowUndeploys.SelectMany(u => u.StoppedOthers)
-            .Where(o => unreached.ContainsKey(o.Item.RtId)).DistinctBy(o => o.Item.RtId).ToList();
-        if (stillStopped.Count > 0)
+        var lost = PipelineStateRestorer.Lost(plan, before, after);
+        var toDeploy = plan.DataFlowUndeploys.SelectMany(u => u.StoppedOthers)
+            .Where(o => unreached.ContainsKey(o.Item.RtId)).Concat(lost).Concat(uncertain)
+            .DistinctBy(o => o.Item.RtId).ToList();
+        if (toDeploy.Count > 0)
         {
             _consoleService.WriteLine(
-                "Deploy these yourself. They ran before, but the file does not decide about them, so another run does not start them:");
-            foreach (var (kind, item) in stillStopped)
+                "Check these and deploy them yourself. They ran before or a step for them failed, and another run does not start them:");
+            foreach (var (kind, item) in toDeploy)
             {
                 _consoleService.WriteLine($"  {PipelineStateCommandSupport.Describe(kind, item)}");
             }
+        }
+
+        if (unreached.Count == 0 && toDeploy.Count > 0)
+        {
+            throw new CommandExitException(PipelineStateCommandSupport.ExitCodeNotRestored,
+                $"{toDeploy.Count} items have to be checked, see the list above.");
         }
 
         if (unreached.Count > 0)

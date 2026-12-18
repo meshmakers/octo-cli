@@ -19,12 +19,17 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
 
     internal TimeSpan SettleInterval { get; init; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    ///     Items a step failed for or that were skipped after one: their state alone does not prove that they run as saved.
+    /// </summary>
+    public HashSet<string> FailedItems { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Runs the plan and returns the state of the tenant afterwards.</summary>
-    public async Task<PipelineStateFile> RunAsync(PipelineStateRestorePlan plan)
+    public async Task<PipelineStateFile> RunAsync(PipelineStateRestorePlan plan, PipelineStateFile before)
     {
         foreach (var (kind, item) in plan.EnabledChanges)
         {
-            await StepAsync($"Set Enabled={item.Enabled} of {kind} '{item.Name}' ({item.RtId})", async () =>
+            await StepAsync($"Set Enabled={item.Enabled} of {kind} '{item.Name}' ({item.RtId})", [item.RtId], async () =>
             {
                 await ensureAuthenticated();
                 await reader.SetEnabledAsync(kind, item.RtId, item.Enabled);
@@ -33,22 +38,23 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
 
         foreach (var dataFlow in plan.DataFlowUndeploys.Select(u => u.DataFlow))
         {
-            await StepAsync($"Undeploy data flow '{dataFlow.Name}' ({dataFlow.RtId})", () =>
+            await StepAsync($"Undeploy data flow '{dataFlow.Name}' ({dataFlow.RtId})", [], () =>
                 methods.RunAsync(RtDataFlowMethodClient.UndeployMethodId,
                     () => new RtDataFlowMethodClient(methods.TenantClient).UndeployAsync(dataFlow.RtId)));
         }
 
-        foreach (var pipeline in plan.PipelineDeploys)
+        // A pipeline that could not be switched on is not deployed: it would run although it is switched off.
+        foreach (var pipeline in plan.PipelineDeploys.Where(p => !FailedItems.Contains(p.RtId)))
         {
             // Without adapter and definition: the assigned adapter and the stored definition.
-            await StepAsync($"Deploy pipeline '{pipeline.Name}' ({pipeline.RtId})", () =>
+            await StepAsync($"Deploy pipeline '{pipeline.Name}' ({pipeline.RtId})", [pipeline.RtId], () =>
                 methods.RunAsync(RtPipelineMethodClient.DeployMethodId,
                     () => new RtPipelineMethodClient(methods.TenantClient).DeployAsync(pipeline.RtId, null, null)));
         }
 
-        foreach (var rtIds in plan.TriggerDeploys.Select(t => t.RtId).Chunk(TriggersPerCall))
+        foreach (var rtIds in (await SafeTriggerDeploysAsync(plan)).Chunk(TriggersPerCall))
         {
-            await StepAsync($"Deploy triggers {string.Join(", ", rtIds)}", () =>
+            await StepAsync($"Deploy triggers {string.Join(", ", rtIds)}", rtIds, () =>
                 methods.RunAsync(RtPipelineTriggerMethodClient.DeployAllMethodId,
                     () => new RtPipelineTriggerMethodClient(methods.TenantClient).DeployAllAsync(rtIds, null, null),
                     requiredVersion: CommunicationMethodCall.TriggerSelectionSystemCommunicationVersion));
@@ -56,13 +62,49 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
 
         foreach (var rtIds in plan.TriggerPauses.Select(t => t.RtId).Chunk(TriggersPerCall))
         {
-            await StepAsync($"Pause triggers {string.Join(", ", rtIds)}", () =>
+            await StepAsync($"Pause triggers {string.Join(", ", rtIds)}", rtIds, () =>
                 methods.RunAsync(RtPipelineTriggerMethodClient.UndeployAllMethodId,
                     () => new RtPipelineTriggerMethodClient(methods.TenantClient).UndeployAllAsync(rtIds, null, null),
                     requiredVersion: CommunicationMethodCall.TriggerSelectionSystemCommunicationVersion));
         }
 
-        return await ReadSettledAsync(plan);
+        return await ReadSettledAsync(plan, before);
+    }
+
+    /// <summary>
+    ///     The triggers to deploy. A trigger that shall become Undeployed is left out when an earlier step failed and the call
+    ///     would start it instead: it is still enabled and one of its pipelines is still deployed.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> SafeTriggerDeploysAsync(PipelineStateRestorePlan plan)
+    {
+        var rtIds = plan.TriggerDeploys.Select(t => t.RtId).Where(id => !FailedItems.Contains(id)).ToList();
+        var toUndeploy = rtIds
+            .Where(id => plan.Expected[(PipelineStateKind.Trigger, id)].DeploymentState == DeploymentStates.Undeployed)
+            .ToList();
+        if (toUndeploy.Count == 0)
+        {
+            return rtIds;
+        }
+
+        var safe = new HashSet<string>(StringComparer.Ordinal);
+        await StepAsync($"Check the pipelines of triggers {string.Join(", ", toUndeploy)}", toUndeploy, async () =>
+        {
+            await ensureAuthenticated();
+            var now = await reader.ReadAsync();
+            var deployed = now.Pipelines.Where(p => p.DeploymentState != DeploymentStates.Undeployed).Select(p => p.RtId)
+                .ToHashSet(StringComparer.Ordinal);
+            safe.UnionWith(now.Triggers
+                .Where(t => t.Enabled != true || !t.TriggeredPipelineRtIds.Any(deployed.Contains)).Select(t => t.RtId));
+        });
+        foreach (var rtId in toUndeploy.Where(id => !safe.Contains(id)))
+        {
+            logger.LogWarning("Trigger {RtId} is not changed: the call would start it, because it or its pipeline is still active",
+                rtId);
+            FailedItems.Add(rtId);
+            rtIds.Remove(rtId);
+        }
+
+        return rtIds;
     }
 
     /// <summary>The expected items that do not have their expected <c>Enabled</c> and state.</summary>
@@ -77,7 +119,22 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
             .ToList();
     }
 
-    private async Task StepAsync(string step, Func<Task> run)
+    /// <summary>
+    ///     Items the plan does not answer for that were deployed before the run and are not any more, e.g. a pipeline of another
+    ///     data flow on the same adapter.
+    /// </summary>
+    public static IReadOnlyList<(PipelineStateKind Kind, PipelineStateItem Item)> Lost(PipelineStateRestorePlan plan,
+        PipelineStateFile before, PipelineStateFile after)
+    {
+        var items = after.Items().ToDictionary(i => (i.Kind, i.Item.RtId), i => i.Item);
+        return before.Items()
+            .Where(i => i.Item.DeploymentState == DeploymentStates.Deployed && !plan.Expected.ContainsKey((i.Kind, i.Item.RtId)) &&
+                        items.TryGetValue((i.Kind, i.Item.RtId), out var now) && now.DeploymentState != DeploymentStates.Deployed)
+            .Select(i => (i.Kind, items[(i.Kind, i.Item.RtId)]))
+            .ToList();
+    }
+
+    private async Task StepAsync(string step, IEnumerable<string> rtIds, Func<Task> run)
     {
         logger.LogInformation("{Step}", step);
         try
@@ -88,6 +145,7 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
         {
             // Every kind of failure: the remaining items must still be restored and reported.
             logger.LogError("{Step} failed: {Message}", step, MessageOf(e));
+            FailedItems.UnionWith(rtIds);
         }
     }
 
@@ -103,14 +161,15 @@ internal sealed class PipelineStateRestorer(PipelineStateReader reader, Communic
     ///     Adapters report a pushed configuration on their own time; until then their pipelines are Pending. Waits only while
     ///     an item that is not yet reached is Pending.
     /// </summary>
-    private async Task<PipelineStateFile> ReadSettledAsync(PipelineStateRestorePlan plan)
+    private async Task<PipelineStateFile> ReadSettledAsync(PipelineStateRestorePlan plan, PipelineStateFile before)
     {
         var deadline = DateTime.UtcNow + SettleTimeout;
         while (true)
         {
             await ensureAuthenticated();
             var current = await reader.ReadAsync();
-            if (Unreached(plan, current).All(u => u.Current?.DeploymentState != DeploymentStates.Pending) ||
+            if ((Unreached(plan, current).All(u => u.Current?.DeploymentState != DeploymentStates.Pending) &&
+                 Lost(plan, before, current).All(l => l.Item.DeploymentState != DeploymentStates.Pending)) ||
                 DateTime.UtcNow >= deadline)
             {
                 return current;
