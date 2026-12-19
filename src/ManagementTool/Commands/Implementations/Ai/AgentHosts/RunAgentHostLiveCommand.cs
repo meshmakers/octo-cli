@@ -1,0 +1,83 @@
+using Meshmakers.Common.CommandLineParser;
+using Meshmakers.Common.CommandLineParser.Commands;
+using Meshmakers.Common.Shared.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHostLive;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentHosts;
+
+/// <summary>
+///     Runs the live connection of the agent host of the context in the foreground: one outbound connection to the AI
+///     service's agent host hub with the host's own client, an owner-only local socket for the session publisher's
+///     batches, and wake files for waiting messages. Runs until stopped (Ctrl+C or a termination signal).
+/// </summary>
+internal class RunAgentHostLiveCommand : Command<OctoToolOptions>
+{
+    private readonly IConsoleService _consoleService;
+    private readonly IContextManager _contextManager;
+    private readonly AgentHostLiveRunner _runner;
+    private readonly IArgument _socketDirArg;
+
+    public RunAgentHostLiveCommand(ILogger<RunAgentHostLiveCommand> logger, IOptions<OctoToolOptions> options,
+        IContextManager contextManager, AgentHostLiveRunner runner, IConsoleService consoleService)
+        : base(logger, Constants.AiServicesGroup, "RunAgentHostLive",
+            "Runs the live connection of the agent host of the context until stopped: one outbound hub connection with the host's own client and an owner-only local socket for session batches.",
+            options)
+    {
+        _contextManager = contextManager;
+        _runner = runner;
+        _consoleService = consoleService;
+        _socketDirArg = CommandArgumentValue.AddArgument("sd", "socket-dir",
+            ["Owner-only folder of the local socket and the wake files (default: ~/.octo-cli/agent-host-live/<context>)"],
+            false, 1);
+    }
+
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [], description: "Run the live connection of the host of the context in use")
+            ],
+            Notes:
+            [
+                "Needs an enrolled agent host (EnrolAgentHost); the token of the host's own client is fetched for every connect and never printed. It travels in the Authorization header of the WebSocket connection, never in the URL.",
+                "The folder holds the socket live.sock (mode 0600) and the folder wake/ (one empty file per session with a waiting message). The folder is created with mode 0700; an existing folder that group or others can access is refused, and a connection from another user is closed before it is read.",
+                "The socket takes one JSON object per line ({sessionId, fromSeq, entries, sessionName}) and answers one line: the hub's answer with forwarded true, forwarded false with status 503 'live-unavailable' when the hub is not connected (the publisher then sends the batch itself), or forwarded null with 'live-lost' when the outcome is unknown.",
+                "Standard output holds one line once the hub is connected; log lines (sequences, counts, times, never content) go to standard error. Exit codes: 0 stopped; -9 no host enrolled for this context."
+            ]);
+
+    public override async Task Execute()
+    {
+        var contextName = AgentHostContext.Name(_contextManager);
+        var directory = CommandArgumentValue.IsArgumentUsed(_socketDirArg)
+            ? CommandArgumentValue.GetArgumentScalarValue<string>(_socketDirArg)
+            : AgentHostLiveRunner.DefaultDirectory(contextName);
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
+        using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(
+            System.Runtime.InteropServices.PosixSignal.SIGTERM, c =>
+            {
+                c.Cancel = true;
+                stop.Cancel();
+            });
+        try
+        {
+            await _runner.RunAsync(contextName, directory, line => _consoleService.WriteLine(line), stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // stopped before the hub connected
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
+}
