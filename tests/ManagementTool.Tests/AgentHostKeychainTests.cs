@@ -32,6 +32,46 @@ public sealed class AgentHostKeychainTests
         Assert.All(runner.Calls, c => Assert.Equal("/usr/bin/security", c.FileName));
     }
 
+    /// <summary>
+    ///     AB#11411: one Keychain identity with the octo-claude-pm plugin. The plugin's agent_host.py reads the item of
+    ///     a host octo-cli enrolled under this service and account, and its settings file under these JSON names; the
+    ///     same vector is pinned in the plugin's test_agent_host.py (OctoCliHostTests). Changing either breaks the
+    ///     plugin's session reports.
+    /// </summary>
+    [Fact]
+    public void ServiceAccountAndSettingsNames_AreTheContractTheClaudePluginReads()
+    {
+        Assert.Equal("octo-cli.agent-host", MacKeychainAgentHostSecretStore.ServiceName);
+        var settings = new AgentHostSettings
+        {
+            Kind = AgentHostKind.Mac, AiServiceUrl = "https://octo.example/ai/",
+            IdentityServiceUrl = "https://localhost:5303/", TenantId = "meshtest", WorkstationId = "wks-1",
+            ClientId = "agent-host-wks-1", Keychain = "/tmp/lane.keychain-db"
+        };
+        Assert.Equal("meshtest/wks-1/15fe8b0dfccbe8b7", AgentHostService.Account("Lane-1", settings));
+
+        var folder = Directory.CreateTempSubdirectory("agent-host-contract");
+        try
+        {
+            var store = new AgentHostSettingsStore(Path.Combine(folder.FullName, "contexts.json"));
+            store.Save("Lane-1", settings);
+            var file = Path.Combine(folder.FullName, "agent-hosts", "lane-1.json");
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            var root = json.RootElement;
+            Assert.Equal("Mac", root.GetProperty("kind").GetString());
+            Assert.Equal(settings.AiServiceUrl, root.GetProperty("aiServiceUrl").GetString());
+            Assert.Equal(settings.IdentityServiceUrl, root.GetProperty("identityServiceUrl").GetString());
+            Assert.Equal("meshtest", root.GetProperty("tenantId").GetString());
+            Assert.Equal("wks-1", root.GetProperty("workstationId").GetString());
+            Assert.Equal("agent-host-wks-1", root.GetProperty("clientId").GetString());
+            Assert.Equal(settings.Keychain, root.GetProperty("keychain").GetString());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData("octo-cli context lane\" -A \"x")]
     [InlineData("other owner")]
