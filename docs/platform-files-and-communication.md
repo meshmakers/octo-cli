@@ -291,7 +291,8 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   `Authorization` header (never the query string; fetched again for every connect through
   `AgentHostService.HostTokenAsync`). It opens a Unix socket `live.sock` (0600) in an owner-only folder (0700;
   `--socket-dir`, default `~/.octo-cli/agent-host-live/<context>`; an existing folder open to group or others, or a
-  link, is refused), and closes every connection whose peer user id (getpeereid / SO_PEERCRED) is not its own before
+  link, is refused; a socket path longer than the system's limit - 103 bytes on macOS, 107 on Linux - is refused
+  before the folder is created, with a message naming the length and `--socket-dir`), and closes every connection whose peer user id (getpeereid / SO_PEERCRED) is not its own before
   reading it. The socket takes one JSON batch per line (`{sessionId, fromSeq, entries, sessionName}`, already redacted
   and sequenced by the session publisher, passed through unchanged plus `hostSentAt`) and answers one line: the hub's
   answer verbatim with `forwarded: true`; `forwarded: false` (503 `live-unavailable`, 400, 413) when nothing reached the

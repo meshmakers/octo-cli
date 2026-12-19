@@ -43,7 +43,7 @@ internal class RunAgentHostLiveCommand : Command<OctoToolOptions>
             Notes:
             [
                 "Needs an enrolled agent host (EnrolAgentHost); the token of the host's own client is fetched for every connect and never printed. It travels in the Authorization header of the WebSocket connection, never in the URL.",
-                "The folder holds the socket live.sock (mode 0600) and the folder wake/ (one empty file per session with a waiting message). The folder is created with mode 0700; an existing folder that group or others can access is refused, and a connection from another user is closed before it is read.",
+                "The folder holds the socket live.sock (mode 0600) and the folder wake/ (one empty file per session with a waiting message). The folder is created with mode 0700; an existing folder that group or others can access is refused, and a connection from another user is closed before it is read. The socket path must fit the system's limit (103 bytes on macOS, 107 on Linux); a longer one is refused - pass a short folder with --socket-dir, e.g. /tmp/octo-live-<name>.",
                 "The socket takes one JSON object per line ({sessionId, fromSeq, entries, sessionName}) and answers one line: the hub's answer with forwarded true, forwarded false with status 503 'live-unavailable' when the hub is not connected (the publisher then sends the batch itself), or forwarded null with 'live-lost' when the outcome is unknown.",
                 "Standard output holds one line once the hub is connected; log lines (sequences, counts, times, never content) go to standard error. Exit codes: 0 stopped; -9 no host enrolled for this context."
             ]);

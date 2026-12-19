@@ -76,6 +76,7 @@ public sealed class LiveSocketServer : IAsyncDisposable
     public void Start()
     {
         if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
+        EnsureSocketPathFits(SocketPath);
         EnsureOwnerOnlyDirectory(Directory);
         if (File.Exists(SocketPath) || System.IO.Directory.Exists(SocketPath))
         {
@@ -103,6 +104,26 @@ public sealed class LiveSocketServer : IAsyncDisposable
 
         _listener = listener;
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_stop.Token));
+    }
+
+    /// <summary>
+    ///     The longest socket path in bytes (UTF-8) the system takes: the kernel's <c>sun_path</c> holds 104 bytes on
+    ///     macOS and 108 on Linux, one of them the terminating zero.
+    /// </summary>
+    public static int MaxSocketPathBytes => OperatingSystem.IsMacOS() ? 103 : 107;
+
+    /// <summary>
+    ///     Refuses a socket path the system cannot bind with a message that names the path, its length, the limit and the
+    ///     way out, before any folder is created (the runtime would only throw an ArgumentOutOfRangeException).
+    /// </summary>
+    public static void EnsureSocketPathFits(string socketPath)
+    {
+        var bytes = Encoding.UTF8.GetByteCount(socketPath);
+        if (bytes > MaxSocketPathBytes)
+        {
+            throw new ToolException(
+                $"The live socket path {socketPath} is {bytes} bytes long; {(OperatingSystem.IsMacOS() ? "macOS" : "this system")} allows at most {MaxSocketPathBytes}. Pass a shorter owner-only folder with --socket-dir (-sd), e.g. /tmp/octo-live-<name>.");
+        }
     }
 
     /// <summary>

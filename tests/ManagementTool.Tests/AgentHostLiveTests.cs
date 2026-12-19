@@ -78,6 +78,54 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
         }
     }
 
+    // A socket path over the kernel's sun_path limit (macOS 104 bytes with the zero) is refused with a clear message
+    // that names the length, the limit and --socket-dir, before the folder is created.
+    [Fact]
+    public void Start_RefusesASocketPathOverTheSystemLimitWithAClearMessage()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var tooLong = Path.Combine(_dir, new string('d', 120));
+        var server = new LiveSocketServer(tooLong, new FakeForwarder(), new FakePeer(501, 501), NullLogger.Instance);
+
+        var e = Assert.Throws<ToolException>(server.Start);
+
+        var bytes = Encoding.UTF8.GetByteCount(server.SocketPath);
+        Assert.Contains($"{bytes} bytes", e.Message);
+        Assert.Contains($"at most {LiveSocketServer.MaxSocketPathBytes}", e.Message);
+        Assert.Contains("--socket-dir", e.Message);
+        Assert.False(Directory.Exists(tooLong));
+    }
+
+    // The limit counts UTF-8 bytes, not characters; a path of exactly the limit is accepted
+    [Fact]
+    public void EnsureSocketPathFits_CountsUtf8BytesAndAcceptsThePathAtTheLimit()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var max = LiveSocketServer.MaxSocketPathBytes;
+        LiveSocketServer.EnsureSocketPathFits("/" + new string('a', max - 1));
+        Assert.Throws<ToolException>(() => LiveSocketServer.EnsureSocketPathFits("/" + new string('a', max)));
+        // 'ä' is two bytes: fewer characters than the limit, more bytes
+        Assert.Throws<ToolException>(() => LiveSocketServer.EnsureSocketPathFits("/" + new string('ä', max / 2 + 1)));
+    }
+
+    // At the limit the real bind works (the limit is not set too low)
+    [Fact]
+    public async Task Start_BindsASocketPathAtTheLimit()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var fill = LiveSocketServer.MaxSocketPathBytes - Encoding.UTF8.GetByteCount(Path.GetFullPath(_dir)) -
+                   1 - LiveSocketServer.SocketFileName.Length - 1;
+        Assert.True(fill > 0);
+        var dir = Path.Combine(_dir, new string('e', fill));
+        await using var server = new LiveSocketServer(dir, new FakeForwarder(), new FakePeer(501, 501),
+            NullLogger.Instance);
+        Assert.Equal(LiveSocketServer.MaxSocketPathBytes, Encoding.UTF8.GetByteCount(server.SocketPath));
+
+        server.Start();
+
+        Assert.True(File.Exists(server.SocketPath));
+    }
+
     // A12: a peer of another user id is closed before a byte is read; nothing reaches the hub
     [Fact]
     public async Task Socket_ClosesAPeerOfAnotherUser()
