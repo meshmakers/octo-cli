@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11411 Test: the Keychain service `octo-cli.agent-host`, the account of an enrolled Mac host and the JSON names of
+  its settings file are pinned as the contract the octo-claude-pm plugin reads, so a host enrolled with
+  `EnrolAgentHost` reports sessions through the plugin's hooks with the same Keychain item. No behaviour change.
+
 - AB#11181 New: `ServeKnowledgeMcp` (AI Services) runs a stdio MCP server for Claude Code and Codex in front of the MCP
   service of the context's tenant, replacing the Python proxy of the agent tooling. Sign-in is the user's login of the
   context, or with `--host` the client-credentials token of the agent host enrolled for the context; the token stays in
