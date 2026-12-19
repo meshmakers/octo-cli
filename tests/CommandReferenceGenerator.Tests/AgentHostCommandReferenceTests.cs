@@ -12,7 +12,7 @@ namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 public class AgentHostCommandReferenceTests
 {
     public static TheoryData<string> Verbs =>
-        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost" };
+        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost", "RunAgentHostLive" };
 
     [Theory]
     [MemberData(nameof(Verbs))]

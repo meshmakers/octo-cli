@@ -168,6 +168,25 @@ public sealed class AgentHostService(
     public async Task<string> HeartbeatAsync(string contextName, string? clientFileOverride, string? pluginVersion,
         string diskPath, CancellationToken cancellationToken = default)
     {
+        var (settings, ai, token) = await HostTokenAsync(contextName, clientFileOverride, cancellationToken);
+        var body = new JsonObject
+        {
+            ["pluginVersion"] = CheckVersion(pluginVersion), ["capabilities"] = Capabilities(),
+            ["freeDiskShare"] = machine.FreeDiskShare(diskPath)
+        };
+        var answer = await channel.PostAsync(ai, settings.TenantId, "heartbeat", body, token, "the heartbeat",
+            cancellationToken);
+        return $"heartbeat {settings.WorkstationId} ok ({Text(answer, "enrolmentState") ?? "?"})";
+    }
+
+    /// <summary>
+    ///     A client-credentials token of the host bound to the context, for the host's own channels (heartbeat, live
+    ///     connection). The secret is read from the credential store or the client file for this call only and never
+    ///     leaves this method; the token is returned to the caller and must never be printed or logged.
+    /// </summary>
+    public async Task<(AgentHostSettings Settings, Uri AiServiceUrl, string Token)> HostTokenAsync(string contextName,
+        string? clientFileOverride, CancellationToken cancellationToken = default)
+    {
         var settings = LoadEnrolled(contextName);
         var ai = AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL");
         var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
@@ -191,14 +210,7 @@ public sealed class AgentHostService(
         }
 
         var token = await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
-        var body = new JsonObject
-        {
-            ["pluginVersion"] = CheckVersion(pluginVersion), ["capabilities"] = Capabilities(),
-            ["freeDiskShare"] = machine.FreeDiskShare(diskPath)
-        };
-        var answer = await channel.PostAsync(ai, settings.TenantId, "heartbeat", body, token, "the heartbeat",
-            cancellationToken);
-        return $"heartbeat {settings.WorkstationId} ok ({Text(answer, "enrolmentState") ?? "?"})";
+        return (settings, ai, token);
     }
 
     /// <summary>The settings of the host bound to the context (never a secret).</summary>

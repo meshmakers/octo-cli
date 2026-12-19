@@ -286,6 +286,29 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   group or other bit is refused.
 - **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
   `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Live connection.** `RunAgentHostLive` (`Services/AgentHostLive/**`) runs in the foreground until stopped. It holds
+  one outbound WebSocket connection to `{aiServiceUrl}/{tenant}/agentHostHub` with the host client's token in the
+  `Authorization` header (never the query string; fetched again for every connect through
+  `AgentHostService.HostTokenAsync`). It opens a Unix socket `live.sock` (0600) in an owner-only folder (0700;
+  `--socket-dir`, default `~/.octo-cli/agent-host-live/<context>`; an existing folder open to group or others, or a
+  link, is refused; a socket path longer than the system's limit - 103 bytes on macOS, 107 on Linux - is refused
+  before the folder is created, with a message naming the length and `--socket-dir`), and closes every connection whose peer user id (getpeereid / SO_PEERCRED) is not its own before
+  reading it. The socket takes one JSON batch per line (`{sessionId, fromSeq, entries, sessionName}`, already redacted
+  and sequenced by the session publisher; the host forwards these four fields as they are, plus `hostSentAt`) and answers one line: the hub's
+  answer verbatim with `forwarded: true`; `forwarded: false` (503 `live-unavailable`, 400, 413) when nothing reached the
+  hub, so the publisher may send the batch itself; `forwarded: null` (`live-lost`) when the outcome is unknown. A line
+  without its newline is never forwarded. The hub's content-free "message waiting" push makes `wake/<session id>` exist
+  and empty (0600); the log line names session, hub send time and receive time, never content. A lost hub (network,
+  sleep, a restart of the AI service, or a close by the hub that the client's own reconnect does not cover) is
+  connected again by `LiveHubSupervisor` with backoff, 1 s doubling to 30 s with up to 20 % jitter, for as long as the
+  command runs; the backoff starts again at 1 s only after a connection stayed up for 30 s, so a hub that closes every
+  connection right after the handshake (e.g. its database is down) is not retried every second. Meanwhile the socket
+  answers `forwarded: false` and the publisher uses REST. The command ends only when stopped (exit 0) or when the host
+  is refused (exit -10: HTTP 401/403 at the connect, the hub's refusal of a host that is not enrolled or revoked, or the
+  identity service refusing the host client with 400/401/403, also at the first token request before the socket is
+  opened; no local enrolment ends with -9, an identity service that fails otherwise with -4). The SignalR client's own reconnect after a lost
+  connection (0, 2, 5, then every 10 s, `LiveHubRetryPolicy`) gives up on such a refusal too - a host revoked while its
+  connection was lost ends with -10 at its first reconnect, it never retries for ever.
 - **Token scope.** A container host requests its token with scope `octo_agent_host` (AB#11225): the per-workload client
   `octo-agent-host-workload-*` holds only that scope, which the AI service accepts on the agent host channel routes and
   every other platform API refuses. It needs identity-services with `System.Identity.Bootstrap` 1.17.0 (the scope) and an
