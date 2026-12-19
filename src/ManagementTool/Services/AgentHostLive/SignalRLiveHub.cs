@@ -11,7 +11,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHostLive;
 ///     client-credentials token travels in the <c>Authorization</c> header of the WebSocket upgrade - never in the query
 ///     string - and is fetched again for every (re)connect. The hub pushes only a content-free "message waiting" hint.
 /// </summary>
-public sealed class SignalRLiveHub : ILiveHub, IAsyncDisposable
+public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
 {
     /// <summary>The hub method that stores a batch.</summary>
     public const string AppendMethod = "AppendTranscriptAsync";
@@ -22,7 +22,7 @@ public sealed class SignalRLiveHub : ILiveHub, IAsyncDisposable
     private readonly HubConnection _connection;
     private readonly ILogger _logger;
 
-    /// <summary>Builds the connection; nothing is sent before <see cref="StartAsync" />.</summary>
+    /// <summary>Builds the connection; nothing is sent before <see cref="ConnectOnceAsync" />.</summary>
     public SignalRLiveHub(Uri hubUrl, Func<Task<string?>> accessToken, ILogger logger,
         Action<string, DateTime?> onMessageWaiting)
     {
@@ -59,7 +59,19 @@ public sealed class SignalRLiveHub : ILiveHub, IAsyncDisposable
             _logger.LogInformation("Live hub: reconnected");
             return Task.CompletedTask;
         };
+        // a close the client does not reconnect from itself (the hub closed it, e.g. at a restart or a refusal):
+        // LiveHubSupervisor connects again or stops on a refusal
+        _connection.Closed += async e =>
+        {
+            if (Closed is { } handler)
+            {
+                await handler(e);
+            }
+        };
     }
+
+    /// <inheritdoc />
+    public event Func<Exception?, Task>? Closed;
 
     /// <inheritdoc />
     public bool IsConnected => _connection.State == HubConnectionState.Connected;
@@ -86,29 +98,8 @@ public sealed class SignalRLiveHub : ILiveHub, IAsyncDisposable
         return JsonNode.Parse(answer.GetRawText()) as JsonObject ?? new JsonObject { ["status"] = 0 };
     }
 
-    /// <summary>Connects; retries every few seconds until connected or cancelled (a refusal is logged, never thrown).</summary>
-    public async Task StartAsync(CancellationToken cancellationToken)
-    {
-        var delay = TimeSpan.FromSeconds(2);
-        while (true)
-        {
-            try
-            {
-                await _connection.StartAsync(cancellationToken);
-                _logger.LogInformation("Live hub: connected");
-                return;
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                // the type only: an HTTP refusal text may echo request details
-                _logger.LogWarning("Live hub: connect refused or failed ({Type}); retry in {Seconds} s",
-                    e.GetType().Name, (int)delay.TotalSeconds);
-            }
-
-            await Task.Delay(delay, cancellationToken);
-            delay = TimeSpan.FromSeconds(Math.Min(30, delay.TotalSeconds * 2));
-        }
-    }
+    /// <inheritdoc />
+    public Task ConnectOnceAsync(CancellationToken cancellationToken) => _connection.StartAsync(cancellationToken);
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
