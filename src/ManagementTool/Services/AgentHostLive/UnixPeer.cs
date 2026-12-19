@@ -25,6 +25,9 @@ public sealed class UnixPeer : IUnixPeer
     /// <inheritdoc />
     public uint OwnUid() => GetUid();
 
+    /// <summary>The real user id of this process (getuid), whatever peer check a caller injects.</summary>
+    public static uint RealUid() => GetUid();
+
     /// <inheritdoc />
     public uint? PeerUid(Socket socket)
     {
@@ -60,4 +63,39 @@ public sealed class UnixPeer : IUnixPeer
 
     [DllImport("libc", EntryPoint = "getsockopt", SetLastError = true)]
     private static extern int GetSockOpt(int socket, int level, int name, ref UCred value, ref int length);
+}
+
+/// <summary>
+///     What lstat says about a path without following a link: the type and permission bits of <c>st_mode</c> and the
+///     owner's user id. Read through the runtime's own System.Native shim, whose <c>FileStatus</c> starts with the same
+///     fields on macOS and Linux (Flags, Mode, Uid, Gid, ...; the fields .NET's own file APIs read), so no per-platform
+///     layout of libc's <c>struct stat</c> is needed.
+/// </summary>
+public readonly record struct UnixFileStatus(int Mode, uint Uid)
+{
+    private const int TypeMask = 0xF000; // S_IFMT
+    private const int DirectoryType = 0x4000; // S_IFDIR
+    private const int LinkType = 0xA000; // S_IFLNK
+
+    /// <summary>Whether the path itself is a directory (a link to one is not).</summary>
+    public bool IsDirectory => (Mode & TypeMask) == DirectoryType;
+
+    /// <summary>Whether the path itself is a symbolic link.</summary>
+    public bool IsLink => (Mode & TypeMask) == LinkType;
+
+    /// <summary>The permission bits (rwx for user, group and other).</summary>
+    public UnixFileMode Permissions => (UnixFileMode)(Mode & 0x1FF);
+
+    /// <summary>lstat of <paramref name="path" />; <c>null</c> when nothing is there or it cannot be read.</summary>
+    public static UnixFileStatus? LStat(string path)
+    {
+        // FileStatus is 120 bytes in .NET 10; the buffer leaves room for fields a later runtime appends
+        var buffer = new byte[512];
+        if (SystemNativeLStat(path, buffer) != 0) return null;
+        return new UnixFileStatus(BitConverter.ToInt32(buffer, 4), BitConverter.ToUInt32(buffer, 8));
+    }
+
+    [DllImport("libSystem.Native", EntryPoint = "SystemNative_LStat", SetLastError = true)]
+    private static extern int SystemNativeLStat([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [Out] byte[] output);
 }

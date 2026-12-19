@@ -290,15 +290,16 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   one outbound WebSocket connection to `{aiServiceUrl}/{tenant}/agentHostHub` with the host client's token in the
   `Authorization` header (never the query string; fetched again for every connect through
   `AgentHostService.HostTokenAsync`). It opens a Unix socket `live.sock` (0600) in an owner-only folder (0700;
-  `--socket-dir`, default `~/.octo-cli/agent-host-live/<context>`; an existing folder open to group or others, or a
-  link, is refused; a socket path longer than the system's limit - 103 bytes on macOS, 107 on Linux - is refused
+  `--socket-dir`, default `~/.octo-cli/agent-host-live/<context>`; an existing folder of another user - also at 0700 -, open to group or others, or a
+  link, is refused (checked with lstat: owner uid against getuid, type and mode); a socket path longer than the system's limit - 103 bytes on macOS, 107 on Linux - is refused
   before the folder is created, with a message naming the length and `--socket-dir`), and closes every connection whose peer user id (getpeereid / SO_PEERCRED) is not its own before
   reading it. The socket takes one JSON batch per line (`{sessionId, fromSeq, entries, sessionName}`, already redacted
   and sequenced by the session publisher; the host forwards these four fields as they are, plus `hostSentAt`) and answers one line: the hub's
   answer verbatim with `forwarded: true`; `forwarded: false` (503 `live-unavailable`, 400, 413) when nothing reached the
   hub, so the publisher may send the batch itself; `forwarded: null` (`live-lost`) when the outcome is unknown. A line
   without its newline is never forwarded. The hub's content-free "message waiting" push makes `wake/<session id>` exist
-  and empty (0600); the log line names session, hub send time and receive time, never content. A lost hub (network,
+  as a new, empty file (0600): after both folders passed the owner and mode check, an old entry is unlinked and the
+  file created with O_CREAT|O_EXCL, so a planted link is never followed and no existing file is ever truncated; the log line names session, hub send time and receive time, never content. A lost hub (network,
   sleep, a restart of the AI service, or a close by the hub that the client's own reconnect does not cover) is
   connected again by `LiveHubSupervisor` with backoff, 1 s doubling to 30 s with up to 20 % jitter, for as long as the
   command runs; the backoff starts again at 1 s only after a connection stayed up for 30 s, so a hub that closes every

@@ -6,8 +6,9 @@ All notable changes to octo-cli are listed here. Newest first.
 
 - AB#11410 New: `RunAgentHostLive` holds the enrolled agent host's one live connection to the AI service's
   `agentHostHub` (host client token in the `Authorization` header, fetched for every connect) and an owner-only local
-  Unix socket (folder 0700, socket 0600, peer user id checked) for the session publisher's redacted batches; the hub's
-  content-free "message waiting" hint touches an empty wake file. A lost hub is connected again with backoff (1 s
+  Unix socket (folder 0700 and owned by the user - a folder another user created first is refused even at 0700 -, socket
+  0600, peer user id checked) for the session publisher's redacted batches; the hub's content-free "message waiting"
+  hint creates a new, empty wake file (old entry unlinked, then O_CREAT|O_EXCL: no link followed, no file truncated). A lost hub is connected again with backoff (1 s
   doubling to 30 s, with jitter; it starts again at 1 s only after a connection stayed up for 30 s) for as long as the
   command runs; it exits only when stopped (0) or when the host is refused (-10), also when the refusal comes during the
   client's own reconnect (a host revoked while its connection was lost) or at the first token request. A socket path over the system limit is refused with a message naming `--socket-dir`.

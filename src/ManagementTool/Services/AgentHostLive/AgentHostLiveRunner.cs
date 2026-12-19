@@ -63,7 +63,19 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
             (sessionId, sentAt) =>
             {
                 var receivedAt = DateTime.UtcNow;
-                var woke = wake.Touch(sessionId, receivedAt);
+                bool woke;
+                try
+                {
+                    woke = wake.Touch(sessionId, receivedAt);
+                }
+                catch (Exception e) when (e is ToolException or IOException or UnauthorizedAccessException)
+                {
+                    // a refused folder (another user's, open to others, a link) or a wake path taken meanwhile: no wake,
+                    // the hook's regular poll still fetches the message
+                    logger.LogWarning("Message waiting {Session}: wake file not touched: {Reason}", sessionId, e.Message);
+                    return;
+                }
+
                 logger.LogInformation(
                     "Message waiting {Session}: hub sentAt {SentAt:O}, received {ReceivedAt:O}, wake file {Woke}",
                     sessionId, sentAt, receivedAt, woke ? "touched" : "refused (not a session id)");

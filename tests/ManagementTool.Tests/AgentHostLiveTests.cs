@@ -78,6 +78,44 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
         }
     }
 
+    // A12: a folder another local user created first is refused even at 0700 (the owner is checked with lstat against
+    // getuid; the test names another uid as its own, as no second user exists here); nothing is created in it
+    [Fact]
+    public void EnsureOwnerOnlyDirectory_RefusesAFolderOfAnotherUserEvenAt0700()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        Directory.CreateDirectory(_dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var owner = UnixPeer.RealUid();
+
+        var e = Assert.Throws<ToolException>(() => LiveSocketServer.EnsureOwnerOnlyDirectory(_dir, owner + 1));
+
+        Assert.Contains("belongs to another user", e.Message);
+        Assert.Contains($"uid {owner}", e.Message);
+        Assert.Contains("--socket-dir", e.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_dir, owner); // the same folder passes for its real owner
+    }
+
+    // lstat reads the path itself: the owner and type of a real folder, a link as a link (never its target)
+    [Fact]
+    public void LStat_ReadsOwnerAndTypeWithoutFollowingALink()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        Directory.CreateDirectory(_dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var link = Path.Combine(_dir, "link");
+        Directory.CreateSymbolicLink(link, _dir);
+
+        var folder = UnixFileStatus.LStat(_dir)!.Value;
+        var linked = UnixFileStatus.LStat(link)!.Value;
+
+        Assert.True(folder.IsDirectory);
+        Assert.Equal(UnixPeer.RealUid(), folder.Uid);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, folder.Permissions);
+        Assert.True(linked.IsLink);
+        Assert.False(linked.IsDirectory);
+        Assert.Null(UnixFileStatus.LStat(Path.Combine(_dir, "missing")));
+    }
+
     // A socket path over the kernel's sun_path limit (macOS 104 bytes with the zero) is refused with a clear message
     // that names the length, the limit and --socket-dir, before the folder is created.
     [Fact]
@@ -153,6 +191,7 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
 
         Assert.Null(await SendAsync(server.SocketPath, Batch()));
         Assert.Equal(0, forwarder.Calls);
+        Assert.Equal(1, server.RefusedPeers);
     }
 
     // the real operating system check: this test process is the socket's own user
@@ -349,9 +388,71 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
         Assert.Null(new FileInfo(Path.Combine(wake.Folder, Session)).LinkTarget);
     }
 
-    // the hook marks a wake consumed by writing a marker; the next touch empties the file again
+    // A12: a hard link planted at the wake path is never truncated through: the touch unlinks the entry (only after
+    // both folders passed the owner and mode check) and creates a new file with O_CREAT|O_EXCL, so the linked file
+    // keeps its content
     [Fact]
-    public void Wake_TruncatesAConsumedMark()
+    public void Wake_NeverTruncatesAFileHardLinkedAtTheWakePath()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var wake = new WakeFiles(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(wake.Folder);
+        var victim = Path.Combine(_dir, "victim.txt");
+        File.WriteAllText(victim, "keep");
+        Assert.Equal(0, HardLink(victim, Path.Combine(wake.Folder, Session)));
+
+        Assert.True(wake.Touch(Session, DateTime.UtcNow));
+
+        Assert.Equal("keep", File.ReadAllText(victim));
+        Assert.Equal(0, new FileInfo(Path.Combine(wake.Folder, Session)).Length);
+    }
+
+    // the touch checks the folders' owner and mode before it unlinks or creates anything: a folder of another user (even
+    // at 0700) or one open to others is refused and the entry in it stays
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Wake_ChecksTheFolderOwnerAndModeBeforeItUnlinksAnything(bool foreignOwner)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var own = new WakeFiles(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(own.Folder);
+        var entry = Path.Combine(own.Folder, Session);
+        File.WriteAllText(entry, "consumed");
+        var wake = foreignOwner ? new WakeFiles(_dir, UnixPeer.RealUid() + 1) : own;
+        if (!foreignOwner)
+        {
+            File.SetUnixFileMode(own.Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                                             UnixFileMode.UserExecute | UnixFileMode.OtherWrite |
+                                             UnixFileMode.OtherExecute);
+        }
+
+        var e = Assert.Throws<ToolException>(() => wake.Touch(Session, DateTime.UtcNow));
+
+        Assert.Contains(foreignOwner ? "belongs to another user" : "open to group or others", e.Message);
+        Assert.Equal("consumed", File.ReadAllText(entry));
+    }
+
+    // a folder at the wake path is refused, never removed
+    [Fact]
+    public void Wake_RefusesAFolderAtTheWakePath()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
+        var wake = new WakeFiles(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_dir);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(wake.Folder);
+        Directory.CreateDirectory(Path.Combine(wake.Folder, Session));
+
+        Assert.Throws<ToolException>(() => wake.Touch(Session, DateTime.UtcNow));
+
+        Assert.True(Directory.Exists(Path.Combine(wake.Folder, Session)));
+    }
+
+    // the hook marks a wake consumed by writing a marker; the next touch replaces it with a new, empty file
+    [Fact]
+    public void Wake_ReplacesAConsumedMarkWithANewEmptyFile()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
         var wake = new WakeFiles(_dir);
@@ -434,6 +535,9 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
 
         return line == null ? null : JsonNode.Parse(line);
     }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int HardLink(string existing, string newPath);
 
     private sealed class FakePeer(uint own, uint? peer) : IUnixPeer
     {

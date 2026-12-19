@@ -81,11 +81,13 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
 
 /// <summary>
 ///     The wake files of the plugin's message hook: <c>&lt;directory&gt;/wake/&lt;session id&gt;</c>, owner-only. A touch
-///     makes the file exist and empty ("a message is waiting"); the hook marks it consumed by writing a marker into it and
+///     makes the file exist as a new, empty file ("a message is waiting"); the hook marks it consumed by writing a marker into it and
 ///     never uses what the file holds. A touch only shortens the hook's wait: the message itself is fetched and
 ///     acknowledged over the inbox.
 /// </summary>
-public sealed class WakeFiles(string directory)
+/// <param name="directory">The live folder.</param>
+/// <param name="ownUid">The expected owner of the folders; <c>null</c> = this process's user (getuid). Tests pass another.</param>
+public sealed class WakeFiles(string directory, uint? ownUid = null)
 {
     private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
@@ -94,7 +96,14 @@ public sealed class WakeFiles(string directory)
     /// <summary>The folder of the wake files.</summary>
     public string Folder => Path.Combine(_root, "wake");
 
-    /// <summary>Creates or truncates the session's wake file; <c>false</c> for an id that is not a UUID.</summary>
+    /// <summary>
+    ///     Makes the session's wake file a new, empty, owner-only file; <c>false</c> for an id that is not a UUID. Order
+    ///     (abuse case A12): first both folders must pass <see cref="LiveSocketServer.EnsureOwnerOnlyDirectory(string)" />
+    ///     (lstat: a real directory of this user, 0700), only then is an old entry unlinked - so the unlink can only ever
+    ///     remove an entry of a folder this user owns, and it removes the entry, never the file a link points to - and a
+    ///     new file created with O_CREAT|O_EXCL (<see cref="FileMode.CreateNew" />), which never follows a link and never
+    ///     truncates an existing file: whatever appears at the path in between makes the touch fail instead.
+    /// </summary>
     public bool Touch(string sessionId, DateTime now)
     {
         if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
@@ -103,17 +112,25 @@ public sealed class WakeFiles(string directory)
             return false;
         }
 
-        LiveSocketServer.EnsureOwnerOnlyDirectory(_root);
-        LiveSocketServer.EnsureOwnerOnlyDirectory(Folder);
+        // the owner and mode check of both folders comes before any unlink or create in them
+        var owner = ownUid ?? UnixPeer.RealUid();
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_root, owner);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(Folder, owner);
         var path = Path.Combine(Folder, sessionId.ToLowerInvariant());
-        if (new FileInfo(path).LinkTarget != null)
+        var existing = UnixFileStatus.LStat(path);
+        if (existing is { IsDirectory: true })
         {
-            File.Delete(path); // never follow a planted link (also a dangling one)
+            throw new ToolException($"{path} is a directory, not a wake file; remove it.");
+        }
+
+        if (existing != null)
+        {
+            File.Delete(path); // unlinks the entry itself (a planted link too, never its target)
         }
 
         using (new FileStream(path, new FileStreamOptions
                {
-                   Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = OwnerOnlyFile
+                   Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = OwnerOnlyFile
                }))
         {
         }

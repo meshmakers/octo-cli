@@ -20,7 +20,7 @@ public interface ILiveBatchForwarder
 /// <summary>
 ///     The owner-only local socket of the live host agent. Invariant: only a process of this machine's user reaches the
 ///     live connection - the directory is 0700 and the socket 0600, both created by this process (an existing directory
-///     with group or other bits, or a path that is not a directory, is refused), and every accepted connection whose peer
+///     of another user, with group or other bits, or a path that is not a directory, is refused), and every accepted connection whose peer
 ///     user id differs from this process's is closed before a byte is read. The socket carries batches that the
 ///     publisher already redacted and sequenced; this side never logs their content.
 /// </summary>
@@ -127,30 +127,49 @@ public sealed class LiveSocketServer : IAsyncDisposable
     }
 
     /// <summary>
-    ///     Creates <paramref name="directory" /> with mode 0700, or accepts an existing one only when it is a real
-    ///     directory with no group or other bits. A directory of another user with mode 0700 cannot be used by this
-    ///     process at all, so binding in it fails as well.
+    ///     Creates <paramref name="directory" /> with mode 0700, or accepts an existing one only when lstat (no link
+    ///     followed) shows a real directory owned by this process's user (getuid) with no group or other bits. Abuse case
+    ///     A12: a folder another local user created first - even at 0700 - is refused, so nothing of this process is ever
+    ///     created, emptied or removed in a folder another user controls. The owner of a directory cannot be changed by an
+    ///     unprivileged user afterwards, so the check holds for the rest of the run.
     /// </summary>
-    public static void EnsureOwnerOnlyDirectory(string directory)
+    public static void EnsureOwnerOnlyDirectory(string directory) =>
+        EnsureOwnerOnlyDirectory(directory, UnixPeer.RealUid());
+
+    /// <summary>
+    ///     <see cref="EnsureOwnerOnlyDirectory(string)" /> against <paramref name="ownUid" /> as the expected owner (the
+    ///     tests pass another id to see the foreign-owner refusal without a second user).
+    /// </summary>
+    public static void EnsureOwnerOnlyDirectory(string directory, uint ownUid)
     {
         if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
-        if (!System.IO.Directory.Exists(directory))
+        var status = UnixFileStatus.LStat(directory);
+        if (status == null)
         {
-            if (File.Exists(directory))
-            {
-                throw new ToolException($"{directory} is a file, not a directory.");
-            }
-
+            // CreateDirectory accepts a folder that appeared meanwhile; the lstat below checks whatever is there now
             System.IO.Directory.CreateDirectory(directory, OwnerOnlyDirectory);
+            status = UnixFileStatus.LStat(directory)
+                     ?? throw new ToolException($"{directory} could not be created or read.");
         }
 
-        var info = new DirectoryInfo(directory);
-        if (info.LinkTarget != null)
+        var st = status.Value;
+        if (st.IsLink)
         {
             throw new ToolException($"{directory} is a symbolic link; the live socket needs a real owner-only directory.");
         }
 
-        if ((info.UnixFileMode & GroupOrOther) != 0)
+        if (!st.IsDirectory)
+        {
+            throw new ToolException($"{directory} is a file, not a directory.");
+        }
+
+        if (st.Uid != ownUid)
+        {
+            throw new ToolException(
+                $"{directory} belongs to another user (uid {st.Uid}, this process runs as uid {ownUid}); the live socket needs a folder of its own user. Remove it or pass another folder with --socket-dir (-sd).");
+        }
+
+        if ((st.Permissions & GroupOrOther) != 0)
         {
             throw new ToolException(
                 $"{directory} is open to group or others; it must be owner-only (chmod 700) before the live socket starts.");
