@@ -40,8 +40,22 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
     public async Task RunAsync(string contextName, string directory, Action<string> started,
         CancellationToken cancellationToken)
     {
-        // checks the enrolment and the host client before anything is opened (the token itself is dropped)
-        var (settings, ai, _) = await service.HostTokenAsync(contextName, null, cancellationToken);
+        // checks the enrolment and the host client before anything is opened (the token itself is dropped); the identity
+        // service refusing the host client here is the same refusal as at a reconnect and ends with -10, while no local
+        // enrolment stays -9 and an unreachable or failing identity service keeps its own exit code
+        AgentHostSettings settings;
+        Uri ai;
+        try
+        {
+            (settings, ai, _) = await service.HostTokenAsync(contextName, null, cancellationToken);
+        }
+        catch (CommandExitException e) when (IsStartRefusal(e))
+        {
+            logger.LogError("Live hub: the identity service refused this host at the start; stopping");
+            throw new CommandExitException(HostRefusedExitCode,
+                "The identity service refused this host (revoked, not enrolled on the tenant, or its client disabled).");
+        }
+
         var wake = new WakeFiles(directory);
         await using var hub = new SignalRLiveHub(HubUrl(ai, settings.TenantId),
             async () => (await service.HostTokenAsync(contextName, null, cancellationToken)).Token,
@@ -75,6 +89,13 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
             throw new CommandExitException(HostRefusedExitCode, refused.Message);
         }
     }
+
+    /// <summary>
+    ///     The first token request was refused by the identity service (HTTP 400/401/403 for the host client): the run
+    ///     ends with <see cref="HostRefusedExitCode" />. No local enrolment (-9) and other failures are not a refusal here.
+    /// </summary>
+    internal static bool IsStartRefusal(CommandExitException e) =>
+        e.ExitCode == AgentHostChannel.AuthenticationExitCode && LiveHubSupervisor.IsRefusal(e);
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}$")]
     private static partial Regex ContextRx();

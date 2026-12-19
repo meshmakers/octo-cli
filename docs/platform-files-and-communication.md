@@ -305,7 +305,8 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   connection right after the handshake (e.g. its database is down) is not retried every second. Meanwhile the socket
   answers `forwarded: false` and the publisher uses REST. The command ends only when stopped (exit 0) or when the host
   is refused (exit -10: HTTP 401/403 at the connect, the hub's refusal of a host that is not enrolled or revoked, or the
-  identity service refusing the host client with 400/401/403). The SignalR client's own reconnect after a lost
+  identity service refusing the host client with 400/401/403, also at the first token request before the socket is
+  opened; no local enrolment ends with -9, an identity service that fails otherwise with -4). The SignalR client's own reconnect after a lost
   connection (0, 2, 5, then every 10 s, `LiveHubRetryPolicy`) gives up on such a refusal too - a host revoked while its
   connection was lost ends with -10 at its first reconnect, it never retries for ever.
 - **Token scope.** A container host requests its token with scope `octo_agent_host` (AB#11225): the per-workload client
