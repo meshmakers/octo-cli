@@ -39,16 +39,21 @@ public sealed class LiveHubSupervisor
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly ILiveHubLink _link;
     private readonly ILogger _logger;
+    private readonly Func<DateTimeOffset> _now;
     private readonly Func<double> _random;
 
-    /// <summary>Supervises <paramref name="link" />; <paramref name="delay" /> and <paramref name="random" /> are test seams.</summary>
+    /// <summary>
+    ///     Supervises <paramref name="link" />; <paramref name="delay" />, <paramref name="random" /> and
+    ///     <paramref name="now" /> are test seams.
+    /// </summary>
     public LiveHubSupervisor(ILiveHubLink link, ILogger logger, Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Func<double>? random = null)
+        Func<double>? random = null, Func<DateTimeOffset>? now = null)
     {
         _link = link;
         _logger = logger;
         _delay = delay ?? Task.Delay;
         _random = random ?? Random.Shared.NextDouble;
+        _now = now ?? (() => DateTimeOffset.UtcNow);
     }
 
     /// <summary>
@@ -139,7 +144,10 @@ public sealed class LiveHubSupervisor
                     continue;
                 }
 
-                failures = 0;
+                // the backoff starts again only after the connection stayed up for MaxDelay: the connect returns at the
+                // SignalR handshake, before the hub admitted the host, so a hub that closes every connection right after
+                // it (a database error in its host lookup) is retried with the growing backoff, not every second
+                var connectedAt = _now();
                 _logger.LogInformation("Live hub: connected");
                 connected(first);
                 first = false;
@@ -158,6 +166,11 @@ public sealed class LiveHubSupervisor
                         reason?.GetType().Name ?? "closed");
                     throw new LiveHostRefusedException(
                         "The agent host hub refused this host (not enrolled, revoked, or not its own client).");
+                }
+
+                if (_now() - connectedAt >= MaxDelay)
+                {
+                    failures = 0;
                 }
 
                 var again = Backoff(failures++, _random());

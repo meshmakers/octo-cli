@@ -21,6 +21,7 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
 
     private readonly HubConnection _connection;
     private readonly ILogger _logger;
+    private readonly LiveHubRetryPolicy _retry = new();
 
     /// <summary>Builds the connection; nothing is sent before <see cref="ConnectOnceAsync" />.</summary>
     public SignalRLiveHub(Uri hubUrl, Func<Task<string?>> accessToken, ILogger logger,
@@ -34,7 +35,7 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
                 options.Transports = HttpTransportType.WebSockets;
                 options.SkipNegotiation = true;
             })
-            .WithAutomaticReconnect(new RetryForever())
+            .WithAutomaticReconnect(_retry)
             .Build();
         _connection.On<JsonElement>(MessageWaitingMethod, envelope =>
         {
@@ -59,13 +60,13 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
             _logger.LogInformation("Live hub: reconnected");
             return Task.CompletedTask;
         };
-        // a close the client does not reconnect from itself (the hub closed it, e.g. at a restart or a refusal):
-        // LiveHubSupervisor connects again or stops on a refusal
+        // a close the client does not reconnect from itself (the hub closed it, e.g. at a restart or a refusal), or the
+        // client's own reconnect gave up on a refused host: LiveHubSupervisor connects again or stops on a refusal
         _connection.Closed += async e =>
         {
             if (Closed is { } handler)
             {
-                await handler(e);
+                await handler(_retry.Refusal ?? e);
             }
         };
     }
@@ -104,9 +105,29 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
 
-    private sealed class RetryForever : IRetryPolicy
+}
+
+/// <summary>
+///     The SignalR client's own reconnect after a lost connection (network loss, sleep, a restarted AI service): 0, 2, 5,
+///     then every 10 s, for as long as the host is not refused. When the last attempt failed because the host is refused
+///     (<see cref="LiveHubSupervisor.IsRefusal" />: a revoked or disabled host client at the token request, 401/403 at the
+///     upgrade, the hub's refusal) it gives up, keeps that reason in <see cref="Refusal" />, and the close reaches
+///     <see cref="LiveHubSupervisor" /> with it, which ends the host agent (exit -10) instead of retrying for ever.
+/// </summary>
+public sealed class LiveHubRetryPolicy : IRetryPolicy
+{
+    /// <summary>The refusal the reconnect gave up on, or null.</summary>
+    public Exception? Refusal { get; private set; }
+
+    /// <inheritdoc />
+    public TimeSpan? NextRetryDelay(RetryContext retryContext)
     {
-        public TimeSpan? NextRetryDelay(RetryContext retryContext) =>
-            TimeSpan.FromSeconds(Math.Min(30, retryContext.PreviousRetryCount switch { 0 => 0, 1 => 2, 2 => 5, _ => 10 }));
+        if (LiveHubSupervisor.IsRefusal(retryContext.RetryReason))
+        {
+            Refusal = retryContext.RetryReason;
+            return null;
+        }
+
+        return TimeSpan.FromSeconds(retryContext.PreviousRetryCount switch { 0 => 0, 1 => 2, 2 => 5, _ => 10 });
     }
 }
