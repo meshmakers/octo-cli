@@ -4,6 +4,9 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11411 Test: the Keychain service `octo-cli.agent-host`, the account of an enrolled Mac host and the JSON names of
+  its settings file are pinned as the contract the octo-claude-pm plugin reads, so a host enrolled with
+  `EnrolAgentHost` reports sessions through the plugin's hooks with the same Keychain item. No behaviour change.
 - AB#11253 Fix: `ExportRtByDeepGraph` accepts the semicolon separated lists its help text and samples show: every value
   of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id "rtId1;rtId2"` and
   `-far "roleA:Inbound;roleB:Inbound"` work (quote the list: an unquoted `;` ends the command in bash, zsh and

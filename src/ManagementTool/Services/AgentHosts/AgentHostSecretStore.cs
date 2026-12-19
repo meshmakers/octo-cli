@@ -79,7 +79,11 @@ public sealed class UnsupportedAgentHostSecretStore : IAgentHostSecretStore
 /// </summary>
 public sealed partial class MacKeychainAgentHostSecretStore(IAgentHostProcessRunner runner) : IAgentHostSecretStore
 {
-    /// <summary>The Keychain service name of the host secret.</summary>
+    /// <summary>
+    ///     The Keychain service name of the host secret. The octo-claude-pm plugin uses the same name (AB#11411), with
+    ///     the account of <see cref="AgentHostService.Account" />; the plugin takes its own earlier item
+    ///     (<c>octo-claude-pm.agent-host</c>) over once. Pinned by AgentHostKeychainTests.
+    /// </summary>
     public const string ServiceName = "octo-cli.agent-host";
 
     private const string ProbeServiceName = "octo-cli.agent-host-probe";
