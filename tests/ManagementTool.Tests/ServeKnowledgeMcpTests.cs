@@ -304,6 +304,36 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task Upsert_WithEveryArgumentOfTheServiceTool_IsForwarded_AndAnUnknownOneIsStillRefused()
+    {
+        // the parameters of the MCP service's knowledge_upsert_page besides slug, sections and expectedVersion
+        var arguments = new JsonObject
+        {
+            ["slug"] = "session-learned-x", ["title"] = "t",
+            ["sections"] = new JsonArray(new JsonObject { ["heading"] = "h", ["sectionContent"] = "c", ["sortOrder"] = 1 }),
+            ["citations"] = new JsonArray(), ["hallucinationFlags"] = new JsonArray(), ["summary"] = "s", ["kind"] = "k",
+            ["origin"] = "o", ["sourceRtIds"] = new JsonArray(), ["linksTo"] = new JsonArray(), ["changeNote"] = "n",
+            ["promptName"] = "p", ["promptVersion"] = "1", ["modelId"] = "m", ["inputTokens"] = 1, ["outputTokens"] = 1,
+            ["cost"] = 0.1, ["reviewerRounds"] = 1, ["latencySeconds"] = 1.5, ["runRef"] = "r", ["tenantId"] = Tenant,
+            ["scopeTeam"] = "core", ["scopePerson"] = "someone", ["scopeRepositories"] = new JsonArray("octo-cli"),
+            ["scopeSoftwarePart"] = "core", ["scopeFeature"] = "AB#1", ["reviewBy"] = "2027-01-01",
+            ["evidenceCommits"] = new JsonArray("abc"), ["evidenceWorkItems"] = new JsonArray("AB#1")
+        };
+        var unknown = arguments.DeepClone().AsObject();
+        unknown["scopeAnything"] = "x";
+
+        var run = await RunAsync([
+            Call(1, "knowledge_upsert_page", arguments),
+            Call(2, "knowledge_upsert_page", unknown)
+        ]);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        var forwarded = Assert.Single(_stub.SessionUpsertArguments());
+        Assert.Equal(arguments.Select(p => p.Key).Append("expectedVersion").Order(), forwarded.Select(p => p.Key).Order());
+        Assert.Contains("takes no argument scopeAnything", Message(run.Answer(2)));
+    }
+
+    [Fact]
     public async Task Upsert_WhenThePageCannotBeChecked_IsRefused()
     {
         _stub.Pages["x"] = "{\"isSuccess\":false,\"errorCode\":\"Forbidden\"}";

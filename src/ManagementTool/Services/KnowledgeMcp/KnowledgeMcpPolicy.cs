@@ -51,7 +51,8 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
     [
         "slug", "title", "sections", "citations", "hallucinationFlags", "summary", "kind", "origin", "sourceRtIds",
         "linksTo", "changeNote", "expectedVersion", "promptName", "promptVersion", "modelId", "inputTokens",
-        "outputTokens", "cost", "reviewerRounds", "latencySeconds", "runRef", "tenantId"
+        "outputTokens", "cost", "reviewerRounds", "latencySeconds", "runRef", "tenantId", "scopeTeam", "scopePerson",
+        "scopeRepositories", "scopeSoftwarePart", "scopeFeature", "reviewBy", "evidenceCommits", "evidenceWorkItems"
     ];
 
     /// <summary>The tenant every call is bound to.</summary>

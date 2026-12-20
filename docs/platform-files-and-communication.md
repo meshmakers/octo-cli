@@ -391,7 +391,9 @@ reach the service.
   two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is
   refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, takes only the arguments of
   the MCP service's tool (`slug`, `title`, `sections`, `citations`, `hallucinationFlags`, `summary`, `kind`, `origin`,
-  `sourceRtIds`, `linksTo`, `changeNote`, `expectedVersion`, the run metadata and `tenantId`), each only in this
+  `sourceRtIds`, `linksTo`, `changeNote`, `expectedVersion`, the run metadata, the scope and evidence fields
+  `scopeTeam`, `scopePerson`, `scopeRepositories`, `scopeSoftwarePart`, `scopeFeature`, `reviewBy`, `evidenceCommits`,
+  `evidenceWorkItems`, and `tenantId`), each only in this
   spelling, so a page is never addressed by anything but the checked slug (a new argument of the service is refused until
   the proxy lists it), and passes only when `knowledge_get` answers `NotFound` or a page whose
   current status is `Draft`. That check runs over a second MCP session of the server with the same token but the claims
