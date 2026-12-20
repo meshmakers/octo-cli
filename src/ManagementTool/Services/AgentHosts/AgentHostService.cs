@@ -59,10 +59,17 @@ public sealed class AgentHostService(
             throw new ArgumentException("Use EnrolContainerAsync for a container host.", nameof(kind));
         }
 
-        if (kind == AgentHostKind.Pc)
+        if (kind != machine.DefaultKind)
         {
+            // AB#11178: the kind names the credential store of this machine (Mac: Keychain, Pc: Windows Credential
+            // Manager); a kind of another machine would store the secret where its heartbeat never finds it
             throw new CommandExitException(-1,
-                "--kind Pc is not supported yet: there is no Windows credential store for the host secret (AB#11178); nothing was enrolled.");
+                $"--kind {kind} does not match this machine ({machine.DefaultKind}); nothing was enrolled.");
+        }
+
+        if (kind == AgentHostKind.Pc && keychain != null)
+        {
+            throw new CommandExitException(-1, "--keychain is for a Mac only; nothing was enrolled.");
         }
 
         var (ai, identity, tenant) = CheckTarget(target);

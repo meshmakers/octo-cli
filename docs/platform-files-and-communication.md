@@ -263,7 +263,7 @@ commands only read.
 - **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the query guard in
   `Enforce`.
 
-## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
+## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost, InstallAgentHostService, UninstallAgentHostService
 
 These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,
 `SetAgentHostTranscriptPublishing`) uses the signed-in user's token.
@@ -272,12 +272,17 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   enrolment and writes the non-secret settings to `agent-hosts/<context>.json` next to `contexts.json` (mode 0600).
   `RemoveContext` refuses while a host is enrolled for the context (a context name that cannot name a settings file has
   no host and is removed as before). `RemoveAgentHost` also removes a settings file that holds no valid settings, after
-  its confirmation (`-y`); the Keychain item of that host may then remain.
+  its confirmation (`-y`); the Keychain or Credential Manager entry of that host may then remain.
 - **Machine (Mac).** `EnrolAgentHost -w wks-1` redeems the one-time code (anonymous `POST {tenant}/v1/agentHosts/enrol`) and
   keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account
   `<tenant>/<workstation>/<hash of context name and identity URL>`, the context as item comment, so contexts never share
-  an item); `--keychain` selects a separate keychain file (a local test stack). `-k Pc` is refused with exit -1 until a
-  Windows store exists (AB#11178).
+  an item); `--keychain` selects a separate keychain file (a local test stack).
+- **Machine (Windows, `-k Pc`).** The secret goes to the Windows Credential Manager of the current user
+  (`WindowsCredentialAgentHostSecretStore`, generic credential `octo-cli.agent-host/<account>`, persisted for this user on
+  this machine, the context as comment) through the Win32 API (`IWindowsCredentialApi`, `NativeWindowsCredentialApi`),
+  never as a process argument or environment variable; it is read only for a token request. The kind must match the
+  machine (`IAgentHostMachine.DefaultKind`: Mac on macOS, Pc elsewhere), otherwise exit -1 before the code is read; a
+  Pc host takes no `--keychain`. Linux has no store (`UnsupportedAgentHostSecretStore`): enrolment is refused.
 - **Container.** `EnrolAgentHost -k Container --client-file <path> --host-id <workload rtId>` takes a client-credentials
   token of the per-workload client in the mounted file and calls `POST {tenant}/v1/agentHosts/enrol` with
   `{hostKind: "Container", hostId, osFamily, capabilities, pluginVersion}`; the AI service answers with the host's
@@ -286,6 +291,35 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   group or other bit is refused.
 - **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
   `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Background job.** `InstallAgentHostService` (`AgentHostJobInstaller`, definitions in `AgentHostJobDefinition`)
+  installs a user-level job that runs `<octo-cli> --context <context> -c SendAgentHostHeartbeat` at login and every 300
+  seconds; `--print` prints the definition and installs nothing. macOS: LaunchAgent
+  `io.meshmakers.octo-cli-agent-host.<context>` in `~/Library/LaunchAgents` (0600), `launchctl bootout` then
+  `bootstrap gui/<uid>`, PATH `/usr/bin:/bin`, log `~/Library/Logs/octo-cli-agent-host/<context>.log` (folder 0700,
+  refused when open to others or a link); the binary (`Environment.ProcessPath`, links resolved, file name `octo-cli`)
+  and every folder above it must belong to the user or root and not be writable by group or others (a root-owned sticky
+  folder aside), checked with `/usr/bin/stat`. On Windows the binary is checked by its access control list
+  (`AgentHostWindowsBinaryRule`, read through `IAgentHostFileSecurity` over `FileSystemAclExtensions`): from the binary
+  up to and including the first folder owned by Administrators, SYSTEM or TrustedInstaller every path must belong to
+  the user or one of those three, and no Allow entry that applies to the path itself (inherit-only entries skipped,
+  Deny entries ignored, generic write/all count as every right) may give Users, Everyone or Authenticated Users on the
+  binary WriteData, AppendData, Delete, ChangePermissions or TakeOwnership, on its folder also CreateFiles,
+  CreateDirectories or DeleteSubdirectoriesAndFiles, on a higher folder DeleteSubdirectoriesAndFiles, Delete,
+  ChangePermissions or TakeOwnership; an unreadable list is refused too. The refusal (exit -2) names the path, the
+  principal and the fix. `SendAgentHostHeartbeat` runs the same check of the running binary (macOS and Windows) before
+  it reads the host secret, only when the process is the `octo-cli` binary itself. Windows: Scheduled Task `\OctoMesh Agent Host <context>` in the
+  root folder of the Task Scheduler (a user without administrator rights may not create a folder there), registered with `schtasks /Create /XML` from a UTF-16 file that is deleted again, principal the user's SID with
+  `InteractiveToken` and `LeastPrivilege` (a system account is refused), logon and time triggers repeated every 5
+  minutes, then `schtasks /Run`. The action starts `%SystemRoot%\System32\conhost.exe --headless "<octo-cli>" --context
+  <context> -c SendAgentHostHeartbeat`: the headless console host (Windows 10 1809 and later) gives octo-cli a console
+  without a window, so no console window flashes every 5 minutes. The definition holds only the launcher, the binary
+  path, the context name and the command - never a secret, code or token. Install refuses without an enrolled host (exit -9, nothing written or started), for a container
+  host (exit -1), on Linux (exit -1) and from a binary that is not `octo-cli` (exit -2). `UninstallAgentHostService`
+  removes only the job of the context (never the octo-claude-pm plugin's `io.meshmakers.octo-agent-host*` jobs) and
+  needs no enrolment; on Windows it lists the tasks with `schtasks /Query /FO CSV /NH` and fails when that list cannot
+  be read, instead of reporting "not installed" for a task that may still run; on macOS it deletes the plist only when
+  `launchctl bootout` unloaded the job or found it not loaded (exit 3 or 113) - any other failure (for example an SSH
+  session without the desktop login domain) keeps the plist, fails and names the manual step. Child processes get only PATH and HOME (Windows: PATH, SystemRoot, USERPROFILE).
 - **Live connection.** `RunAgentHostLive` (`Services/AgentHostLive/**`) runs in the foreground until stopped. It holds
   one outbound WebSocket connection to `{aiServiceUrl}/{tenant}/agentHostHub` with the host client's token in the
   `Authorization` header (never the query string; fetched again for every connect through

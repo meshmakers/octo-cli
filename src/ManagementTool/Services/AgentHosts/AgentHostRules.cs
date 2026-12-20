@@ -63,6 +63,11 @@ public static class AgentHostRules
                     throw new ToolException("A machine host has no client file and no host id.");
                 }
 
+                if (settings.Kind == AgentHostKind.Pc && settings.Keychain != null)
+                {
+                    throw new ToolException("A Pc host keeps no keychain in its settings.");
+                }
+
                 MacKeychainAgentHostSecretStore.CheckKeychain(settings.Keychain);
                 break;
             case AgentHostKind.Container:

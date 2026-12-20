@@ -4,6 +4,22 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11178 New: `InstallAgentHostService` / `UninstallAgentHostService` (AI Services) install and remove a user-level
+  background job that sends the heartbeat of the agent host of the context at login and every 5 minutes, so the host
+  shows as online in Studio without Python: on macOS a LaunchAgent `io.meshmakers.octo-cli-agent-host.<context>`
+  (loaded into the user's `gui/<uid>` domain, log `~/Library/Logs/octo-cli-agent-host/<context>.log`, refused when the
+  octo-cli binary or a folder above it belongs to another user or is writable by group or others), on Windows a
+  Scheduled Task `\OctoMesh Agent Host <context>` in the root folder of the Task Scheduler, of the current user (`InteractiveToken`, `LeastPrivilege`, no
+  administrator rights, no stored password), started through `conhost.exe --headless` so no console window opens every
+  5 minutes, refused when, from the binary up to the first folder owned by Administrators, SYSTEM or TrustedInstaller,
+  a path belongs to another user or Users, Everyone or Authenticated Users may change it. `SendAgentHostHeartbeat`
+  repeats the binary check (macOS and Windows) on every run before it reads the host secret (exit -2). The job definition holds only the octo-cli path, the context name and the
+  command, never a secret, code or token (`--print` shows it); install refuses without an enrolled machine host (exit
+  -9, nothing written) and for a container host (exit -1). On Windows `EnrolAgentHost --kind Pc` now stores the host
+  secret in the Windows Credential Manager of the current user (generic credential `octo-cli.agent-host/<account>`,
+  through the Win32 API only, read only when a token is due; `RemoveAgentHost` deletes it); the kind must match the
+  machine. Linux still has no supported store and is refused.
+
 - AB#11181 New: `ServeKnowledgeMcp` (AI Services) runs a stdio MCP server for Claude Code and Codex in front of the MCP
   service of the context's tenant, replacing the Python proxy of the agent tooling. Sign-in is the user's login of the
   context, or with `--host` the client-credentials token of the agent host enrolled for the context; the token stays in

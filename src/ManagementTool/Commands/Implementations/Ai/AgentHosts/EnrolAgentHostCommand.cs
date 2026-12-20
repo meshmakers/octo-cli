@@ -33,7 +33,7 @@ internal class EnrolAgentHostCommand : Command<OctoToolOptions>
         IContextManager contextManager, AgentHostService service, IAgentHostMachine machine,
         ISecretConsole secretConsole, IConsoleService consoleService)
         : base(logger, Constants.AiServicesGroup, "EnrolAgentHost",
-            "Enrols this machine (one-time code on standard input or a hidden prompt; secret kept in the macOS Keychain) or a container (mounted client file, nothing stored) as the agent host of the context. Prints one line.",
+            "Enrols this machine (one-time code on standard input or a hidden prompt; secret kept in the macOS Keychain or the Windows Credential Manager) or a container (mounted client file, nothing stored) as the agent host of the context. Prints one line.",
             options)
     {
         _contextManager = contextManager;
@@ -78,7 +78,7 @@ internal class EnrolAgentHostCommand : Command<OctoToolOptions>
             [
                 "One host per context: the context's AI service URL, identity service URL and tenant are bound at enrolment. The settings (no secret) are written next to the context file, in agent-hosts/<context>.json, readable by the owner only.",
                 "The code is never accepted as an argument. Standard input may hold other lines (the banner of CreateAgentHostCode); exactly one line must be a code.",
-                "Mac: the secret goes to /usr/bin/security on its standard input and is stored as a generic password of the service octo-cli.agent-host. Without a supported credential store the command is refused; the secret is never written to a file.",
+                "Mac: the secret goes to /usr/bin/security on its standard input and is stored as a generic password of the service octo-cli.agent-host. Windows (--kind Pc): the secret is stored through the Win32 API as a generic credential of the current user, target octo-cli.agent-host/<account>. The kind must match this machine. Without a supported credential store (Linux) the command is refused; the secret is never written to a file.",
                 "Container: the client file is read on every call and never copied; it must not be readable by group or others. The context needs no sign-in.",
                 "Only https (plain http only to a service on this machine); redirects are not followed; the token endpoint must be on the identity service's origin.",
                 "Exit codes: 0 enrolled; -1 invalid argument (also a code given as an argument); -2 context incomplete; -3 the AI service refused; -4 the identity service refused the host client; -5 any other refusal. Standard output holds only the result line; log lines go to standard error."
