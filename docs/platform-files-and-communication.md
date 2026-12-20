@@ -272,7 +272,7 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   enrolment and writes the non-secret settings to `agent-hosts/<context>.json` next to `contexts.json` (mode 0600).
   `RemoveContext` refuses while a host is enrolled for the context (a context name that cannot name a settings file has
   no host and is removed as before). `RemoveAgentHost` also removes a settings file that holds no valid settings, after
-  its confirmation (`-y`); the Keychain item of that host may then remain.
+  its confirmation (`-y`); the Keychain or Credential Manager entry of that host may then remain.
 - **Machine (Mac).** `EnrolAgentHost -w wks-1` redeems the one-time code (anonymous `POST {tenant}/v1/agentHosts/enrol`) and
   keeps the returned secret in the macOS Keychain (service `octo-cli.agent-host`, account
   `<tenant>/<workstation>/<hash of context name and identity URL>`, the context as item comment, so contexts never share

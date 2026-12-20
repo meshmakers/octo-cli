@@ -49,7 +49,7 @@ internal class SendAgentHostHeartbeatCommand : Command<OctoToolOptions>
             Notes:
             [
                 "Standard output holds exactly one line, 'heartbeat <workstation> ok (<enrolment state>)'; log lines go to standard error. A background job runs it every few minutes; Studio shows a host as online after a heartbeat.",
-                "Exit codes: 0 sent; -9 no host enrolled for this context (or its Keychain item is missing); -3 the AI service refused (e.g. a revoked host); -4 the identity service refused the host client; -5 any other refusal. Never 2.",
+                "Exit codes: 0 sent; -9 no host enrolled for this context (or its Keychain or Credential Manager entry is missing); -3 the AI service refused (e.g. a revoked host); -4 the identity service refused the host client; -5 any other refusal. Never 2.",
                 "A container reads its client file on every call and never copies it; the file must not be readable by group or others."
             ]);
 
