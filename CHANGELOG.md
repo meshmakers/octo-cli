@@ -12,8 +12,11 @@ All notable changes to octo-cli are listed here. Newest first.
   `knowledge_get`, `knowledge_context` (at most 20 repositories, `maxChars` 1000-16000) and `knowledge_upsert_page`
   (only Draft, only for a new page or a page whose current version is Draft, pinned with `expectedVersion` to the checked
   version so a change between check and write is refused; `slug` and `expectedVersion` only in this spelling) reach the
-  service, never with another `tenantId`; everything else is a JSON-RPC error and is never forwarded. The page check
-  before an upsert is sent without the session id and as agent type `octo-cli-check`, so it is not recorded as a read.
+  service, never with another `tenantId`; everything else is a JSON-RPC error and is never forwarded. A case variant of a
+  JSON-RPC member (`Method`, `Params`, `Name`, `Arguments`, ...), a duplicate key at any level, a request without an id
+  and a notification with one are refused; what passes is forwarded as a new message of only the checked members. With
+  `--host` the MCP service must be exactly `mcp.<cluster>` of the host's AI service. The page check
+  before an upsert is sent without the session id and as agent type `octo-cli-check`, so it is not recorded as a read of the session.
   The proxy keeps the context it started with for its whole run (a `UseContext` in another process does not switch it). With the user login, the proxy reads the context's tokens from `contexts.json` again before every renewal and takes
   over tokens another octo-cli process stored, writes a renewed login only over the refresh token it used, and never
   uses the `OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET` fallback that would replace the interactive login. Session

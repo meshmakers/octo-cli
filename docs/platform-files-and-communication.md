@@ -377,9 +377,15 @@ reach the service.
   client-credentials token of the agent host enrolled for the context (`AgentHostService.HostTokenAsync`, secret from the
   Keychain or the client file only when a token is due), fetched again after 30 minutes or after a 401
   (`HostKnowledgeMcpTokenSource`); the host must be enrolled in the context's tenant and the MCP service must be on the
-  host's cluster (`mcp.<cluster>` next to `ai.<cluster>`, or both on this machine).
+  host's cluster: its host name is exactly `mcp.<cluster>`, where `<cluster>` is the AI service's host name without its
+  first label and has at least two labels (`mcp.prod-1.octo-mesh.com` next to `ai.prod-1.octo-mesh.com`), or both are on
+  this machine.
 - **Policy** (`KnowledgeMcpPolicy`). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; no
-  batches. `tools/list` shows and `tools/call` reaches only `knowledge_search`, `knowledge_get`, `knowledge_context` and
+  batches. Only JSON-RPC `2.0`; a request needs an id, a notification has none, and a message without a method passes
+  only as an answer of the client (an id and either `result` or `error`). A member that differs from `jsonrpc`, `id`,
+  `method`, `params`, `result` or `error` (or, in `tools/call` params, from `name`, `arguments` or `_meta`) only in its
+  casing is refused, and so is a message with a duplicate key at any level. What passes is never forwarded as the
+  session sent it: the proxy forwards a new message of only these members in their exact spelling (`KnowledgeMcpPolicy.Rebuild`). `tools/list` shows and `tools/call` reaches only `knowledge_search`, `knowledge_get`, `knowledge_context` and
   `knowledge_upsert_page`, in exactly this spelling. A `tenantId` argument (any casing) other than the context's tenant
   is refused. `knowledge_context` takes at most 20 repository names and `maxChars` 1000 to 16000 (an integer), and the
   two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is

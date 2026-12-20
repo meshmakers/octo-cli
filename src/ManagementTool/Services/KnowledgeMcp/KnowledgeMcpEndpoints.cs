@@ -5,8 +5,9 @@ public static class KnowledgeMcpEndpoints
 {
     /// <summary>
     ///     Why the host's token must not go to <paramref name="endpoint" />, or null. The MCP service must be on the host's
-    ///     cluster: its host name equals the AI service's but for the first label (<c>mcp.&lt;cluster&gt;</c> next to
-    ///     <c>ai.&lt;cluster&gt;</c>); on this machine both must be loopback hosts.
+    ///     cluster: its host name is exactly <c>mcp.&lt;cluster&gt;</c>, where <c>&lt;cluster&gt;</c> is the AI service's
+    ///     host name without its first label and has at least two labels (<c>mcp.prod-1.octo-mesh.com</c> next to
+    ///     <c>ai.prod-1.octo-mesh.com</c>); on this machine both must be loopback hosts.
     /// </summary>
     public static string? HostClusterProblem(Uri endpoint, Uri aiServiceUrl)
     {
@@ -19,10 +20,17 @@ public static class KnowledgeMcpEndpoints
                 : "The MCP service URL is not on the agent host's cluster.";
         }
 
-        var dot = host.IndexOf('.');
+        // exactly mcp.<cluster> for ai.<anything>.<cluster>'s suffix: a sibling host under the same parent domain
+        // (evil.<cluster>) or a bare top-level suffix (ai.example.com -> <x>.com) never gets the host token
         var aiDot = aiHost.IndexOf('.');
-        return dot < 0 || aiDot < 0 || host[(dot + 1)..] != aiHost[(aiDot + 1)..]
-            ? "The MCP service URL is not on the agent host's cluster."
-            : null;
+        if (aiDot < 0)
+        {
+            return "The MCP service URL is not on the agent host's cluster.";
+        }
+
+        var cluster = aiHost[(aiDot + 1)..];
+        return cluster.Contains('.') && host == "mcp." + cluster
+            ? null
+            : "The MCP service URL is not on the agent host's cluster.";
     }
 }

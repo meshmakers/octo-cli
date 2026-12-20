@@ -90,21 +90,29 @@ public sealed class KnowledgeMcpServer
             return;
         }
 
-        var isRequest = message.ContainsKey("method") && message.ContainsKey("id");
+        // every message with an id that is not an answer gets an answer, also one refused for a misspelt method
+        var isRequest = message.ContainsKey("id") && !message.ContainsKey("result") && !message.ContainsKey("error");
         var id = message["id"]?.DeepClone();
 
         string? refusal;
+        JsonObject? forward = null;
         try
         {
             refusal = await _policy.RefusalAsync(message, cancellationToken);
+            if (refusal == null)
+            {
+                // only the checked members go out, never the session's own object (AB#11181, Tyr's review of #144)
+                forward = KnowledgeMcpPolicy.Rebuild(message);
+            }
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             refusal = "the request could not be checked; nothing was sent";
         }
 
-        if (refusal != null)
+        if (refusal != null || forward == null)
         {
+            refusal ??= "the request could not be checked; nothing was sent";
             _logger.LogWarning("Knowledge MCP: a request was refused by the knowledge policy");
             if (isRequest)
             {
@@ -117,7 +125,7 @@ public sealed class KnowledgeMcpServer
         IReadOnlyList<JsonNode> answers;
         try
         {
-            answers = await _channel.SendAsync(message, cancellationToken);
+            answers = await _channel.SendAsync(forward, cancellationToken);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -133,7 +141,7 @@ public sealed class KnowledgeMcpServer
 
         foreach (var answer in answers)
         {
-            Write(KnowledgeMcpPolicy.FilterAnswer(message, answer));
+            Write(KnowledgeMcpPolicy.FilterAnswer(forward, answer));
         }
     }
 

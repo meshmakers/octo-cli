@@ -305,6 +305,7 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
             Call(i + 1, "knowledge_upsert_page", new JsonObject { ["slug"] = s })).ToArray());
 
         Assert.Empty(_stub.Requests);
+        Assert.Equal(slugs.Length, run.Protocol.Count);
         Assert.All(run.Protocol, a => Assert.Contains("slug", Message(a)));
     }
 
@@ -464,6 +465,7 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         ]);
 
         Assert.Empty(_stub.Requests);
+        Assert.Equal(3, run.Protocol.Count);
         Assert.All(run.Protocol, a => Assert.Contains("another tenant", Message(a)));
 
         var own = await RunAsync([Call(4, "knowledge_search", new JsonObject { ["query"] = "x", ["tenantId"] = Tenant })]);
@@ -538,6 +540,106 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
             _stub.Requests.Select(r => r.Method).Order());
     }
 
+    // ------------------------------------------------------------------ Tyr's review of #144: spelling, duplicates, form
+
+    [Fact]
+    public async Task EnvelopeAndParams_CaseVariants_AreRefused_AndNothingIsForwarded()
+    {
+        string[] lines =
+        [
+            // params: a second tool name beside the checked one
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","Name":"delete_tenant","arguments":{}}}""",
+            // params: unchecked arguments beside the checked ones (a Verified page of another tenant)
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"knowledge_upsert_page","arguments":{"slug":"new-x"},"Arguments":{"slug":"admin-index","status":"Verified","tenantId":"octosystem"}}}""",
+            // envelope: a second params beside the checked one
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_search","arguments":{}},"Params":{"name":"delete_tenant"}}""",
+            // envelope: a second method beside the checked one
+            """{"jsonrpc":"2.0","id":4,"method":"ping","Method":"tools/call","params":{"name":"delete_tenant"}}""",
+            // envelope: only the variant, so the message looked like an answer of the client
+            """{"jsonrpc":"2.0","id":5,"Method":"tools/call","params":{"name":"delete_tenant"}}""",
+            """{"jsonrpc":"2.0","id":6,"ID":7,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"knowledge_search","arguments":{},"_Meta":{}}}""",
+            """{"jsonrpc":"2.0","JsonRpc":"1.0","id":9,"method":"ping"}""",
+            """{"jsonrpc":"1.0","id":10,"method":"ping"}"""
+        ];
+
+        var run = await RunAsync(lines);
+
+        Assert.Empty(_stub.Requests);
+        Assert.Equal(lines.Length, run.Protocol.Count);
+        Assert.All(run.Protocol, a => Assert.StartsWith("OctoMesh MCP proxy:", Message(a)));
+    }
+
+    [Fact]
+    public async Task DuplicateKeys_AtEveryLevel_AreRefused_AndNothingIsForwarded()
+    {
+        string[] lines =
+        [
+            """{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call"}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"knowledge_search","name":"delete_tenant","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_upsert_page","arguments":{"slug":"new-x","slug":"admin-index"}}}""",
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x","filter":{"a":1,"a":2}}}}""",
+            """{"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":"2025-06-18","protocolVersion":"x"}}"""
+        ];
+
+        var run = await RunAsync(lines);
+
+        Assert.Empty(_stub.Requests);
+        Assert.Equal(lines.Length, run.Protocol.Count);
+        Assert.All(run.Protocol, a => Assert.NotNull(a["error"]));
+    }
+
+    [Fact]
+    public async Task RequestsInNotificationForm_AreRefused_AndNothingIsForwarded()
+    {
+        string[] lines =
+        [
+            """{"jsonrpc":"2.0","method":"tools/call","params":{"name":"delete_tenant","arguments":{}}}""",
+            """{"jsonrpc":"2.0","method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x"}}}""",
+            """{"jsonrpc":"2.0","method":"tools/list"}""",
+            // a notification with an id is no notification: answered with an error, not forwarded
+            """{"jsonrpc":"2.0","id":4,"method":"notifications/initialized"}"""
+        ];
+
+        var run = await RunAsync(lines);
+
+        Assert.Empty(_stub.Requests);
+        var answer = Assert.Single(run.Protocol);
+        Assert.Contains("no id", Message(answer));
+    }
+
+    [Fact]
+    public async Task AMessageWithoutAMethod_PassesOnlyAsAnAnswer()
+    {
+        string[] lines =
+        [
+            """{"jsonrpc":"2.0","id":1}""",
+            """{"jsonrpc":"2.0","id":2,"result":{},"error":{"code":1,"message":"x"}}""",
+            """{"jsonrpc":"2.0","result":{}}""",
+            """{"jsonrpc":"2.0","id":4,"result":{},"params":{"name":"delete_tenant"}}"""
+        ];
+
+        var run = await RunAsync(lines);
+
+        Assert.Empty(_stub.Requests);
+        var answer = Assert.Single(run.Protocol); // only id 1 is no answer itself, so only it is answered
+        Assert.Contains("must be an answer", Message(answer));
+    }
+
+    [Fact]
+    public async Task AForwardedCall_CarriesOnlyTheCheckedMembers()
+    {
+        await RunAsync([
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x"},"extra":"y"},"headers":{"Authorization":"Bearer other"},"other":1}"""
+        ]);
+
+        var request = Assert.Single(_stub.Requests);
+        var body = JsonNode.Parse(request.Body)!.AsObject();
+        Assert.Equal(["jsonrpc", "id", "method", "params"], body.Select(p => p.Key));
+        Assert.Equal(["name", "arguments"], body["params"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("x", body["params"]!["arguments"]!["query"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task TheClientCannotAddOrOverrideHeaders()
     {
@@ -585,6 +687,7 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
             Call(2, "knowledge_get", new JsonObject { ["slug"] = "x" })
         ]);
 
+        Assert.Equal(2, run.Protocol.Count);
         Assert.All(run.Protocol, a => Assert.Contains("LogIn", Message(a)));
         AssertNowhere(run, _access, _access2, _refresh);
     }
@@ -748,6 +851,8 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         });
         AssertNowhere(failed, _hostToken, _hostSecret);
         AssertNowhere(refused, _hostToken, _hostSecret);
+        // a child (security) inherits this process's environment: no token or secret may ever be put there
+        AssertNotInTheEnvironment(_hostToken, _hostSecret);
     }
 
     // ------------------------------------------------------------------ AC7: where the token goes
@@ -808,6 +913,18 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
             new Uri("http://localhost:5001/")));
         Assert.NotNull(KnowledgeMcpEndpoints.HostClusterProblem(new Uri("http://127.0.0.1:5000/acme/mcp"),
             new Uri("https://ai.c1.example.test/")));
+    }
+
+    [Theory]
+    [InlineData("https://evil.c1.example.test/acme/mcp", "https://ai.c1.example.test/")] // sibling under the parent
+    [InlineData("https://identity.c1.example.test/acme/mcp", "https://ai.c1.example.test/")] // another service there
+    [InlineData("https://mcp.c1.example.test.evil.test/acme/mcp", "https://ai.c1.example.test/")] // suffix extended
+    [InlineData("https://x.mcp.c1.example.test/acme/mcp", "https://ai.c1.example.test/")] // one label deeper
+    [InlineData("https://attacker.com/acme/mcp", "https://ai.example.com/")] // two-label AI host: suffix com only
+    [InlineData("https://mcp.com/acme/mcp", "https://ai.example.com/")]
+    public void HostMode_ASiblingHostOrABareSuffix_IsNotTheHostsCluster(string mcp, string ai)
+    {
+        Assert.NotNull(KnowledgeMcpEndpoints.HostClusterProblem(new Uri(mcp), new Uri(ai)));
     }
 
     // ------------------------------------------------------------------ AC8: session claims
@@ -1011,6 +1128,26 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         foreach (var value in values)
         {
             Assert.DoesNotContain(value, run.All, StringComparison.Ordinal);
+        }
+
+        AssertNotInTheEnvironment(values);
+    }
+
+    /// <summary>
+    ///     AC6: every child process inherits this process's environment, so no token or secret may be in any of its
+    ///     variables after a run.
+    /// </summary>
+    private static void AssertNotInTheEnvironment(params string[] values)
+    {
+        var environment = Environment.GetEnvironmentVariables();
+        foreach (System.Collections.DictionaryEntry variable in environment)
+        {
+            var text = $"{variable.Key}={variable.Value}";
+            foreach (var value in values)
+            {
+                Assert.False(text.Contains(value, StringComparison.Ordinal),
+                    $"a value of the run is in the environment variable {variable.Key}");
+            }
         }
     }
 

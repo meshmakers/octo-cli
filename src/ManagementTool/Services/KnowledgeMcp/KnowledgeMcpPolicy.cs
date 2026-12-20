@@ -51,30 +51,73 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,119}\\z")]
     private static partial Regex Slug();
 
+    /// <summary>The members of a JSON-RPC message the proxy reads and forwards, in their only accepted spelling.</summary>
+    private static readonly string[] EnvelopeMembers = ["jsonrpc", "id", "method", "params", "result", "error"];
+
+    /// <summary>The members of <c>tools/call</c> params the proxy reads and forwards, in their only accepted spelling.</summary>
+    private static readonly string[] CallMembers = ["name", "arguments", "_meta"];
+
     /// <summary>
-    ///     Why <paramref name="message" /> must not be forwarded, or null when it may. An answer of the client (no method)
-    ///     and a notification pass.
+    ///     Why <paramref name="message" /> must not be forwarded, or null when it may. A member whose name differs from a
+    ///     checked one (envelope or <c>tools/call</c> params) only in its casing is refused, since the server may bind it
+    ///     case-insensitively. A message without a method passes only as an answer of the client (an id and exactly one of
+    ///     result and error); a notification only without an id; every other method only with an id. Forward only what
+    ///     <see cref="Rebuild" /> makes of a message that passed, never the message itself.
     /// </summary>
     public async Task<string?> RefusalAsync(JsonObject message, CancellationToken cancellationToken = default)
     {
-        if (message["method"] is not JsonValue methodValue)
+        if (SpellingRefusal("a JSON-RPC message", message, EnvelopeMembers) is { } envelopeSpelling)
         {
-            return message.ContainsKey("method") ? "the method must be a string" : null;
+            return envelopeSpelling;
         }
 
-        if (!methodValue.TryGetValue<string>(out var method))
+        if (message["jsonrpc"] is not JsonValue version || !version.TryGetValue<string>(out var v) || v != "2.0")
+        {
+            return "only JSON-RPC 2.0 is available here";
+        }
+
+        if (message.ContainsKey("id") && !IsId(message["id"]))
+        {
+            return "the id must be a string or a number";
+        }
+
+        if (!message.ContainsKey("method"))
+        {
+            return message.ContainsKey("id") && message.ContainsKey("result") != message.ContainsKey("error") &&
+                   !message.ContainsKey("params")
+                ? null
+                : "a message without a method must be an answer (an id and either result or error)";
+        }
+
+        if (message.ContainsKey("result") || message.ContainsKey("error"))
+        {
+            return "a request carries no result or error";
+        }
+
+        if (message["method"] is not JsonValue methodValue || !methodValue.TryGetValue<string>(out var method))
         {
             return "the method must be a string";
         }
 
+        if (message.ContainsKey("params") && message["params"] is not JsonObject)
+        {
+            return "params must be an object";
+        }
+
         if (method.StartsWith("notifications/", StringComparison.Ordinal))
         {
-            return null;
+            return message.ContainsKey("id") ? "a notification carries no id" : null;
         }
 
         if (!Methods.Contains(method, StringComparer.Ordinal))
         {
             return $"method {Shorten(method)} is not available here";
+        }
+
+        if (!message.ContainsKey("id"))
+        {
+            // a request in notification form (no id) would run on the server without an answer: never forwarded
+            return $"method {method} needs an id here";
         }
 
         if (method != "tools/call")
@@ -83,6 +126,11 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
         }
 
         var parameters = message["params"] as JsonObject;
+        if (parameters != null && SpellingRefusal("tools/call", parameters, CallMembers) is { } callSpelling)
+        {
+            return callSpelling;
+        }
+
         var name = parameters?["name"] is JsonValue nameValue && nameValue.TryGetValue<string>(out var n) ? n : null;
         if (name == null || !Tools.Contains(name, StringComparer.Ordinal))
         {
@@ -112,6 +160,68 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
             _ => null
         };
     }
+
+    /// <summary>
+    ///     The message that is forwarded for a message <see cref="RefusalAsync" /> passed (with the upsert pinned there): a
+    ///     new object of only the checked members in their exact spelling - <c>jsonrpc</c>, <c>id</c>, <c>method</c> and
+    ///     <c>params</c> (for <c>tools/call</c> only <c>name</c>, <c>arguments</c> and <c>_meta</c>), or <c>result</c> or
+    ///     <c>error</c> of an answer - deep-copied, so no other member and no duplicate key reaches the server.
+    /// </summary>
+    public static JsonObject Rebuild(JsonObject message)
+    {
+        var rebuilt = new JsonObject { ["jsonrpc"] = "2.0" };
+        if (message.ContainsKey("id"))
+        {
+            rebuilt["id"] = Copy(message["id"]);
+        }
+
+        if (!message.ContainsKey("method"))
+        {
+            var member = message.ContainsKey("result") ? "result" : "error";
+            rebuilt[member] = Copy(message[member]);
+            return rebuilt;
+        }
+
+        var method = message["method"]!.GetValue<string>();
+        rebuilt["method"] = method;
+        if (message["params"] is not JsonObject parameters)
+        {
+            return rebuilt;
+        }
+
+        if (method != "tools/call")
+        {
+            rebuilt["params"] = Copy(parameters);
+            return rebuilt;
+        }
+
+        var call = new JsonObject();
+        foreach (var member in CallMembers)
+        {
+            if (parameters.ContainsKey(member))
+            {
+                call[member] = Copy(parameters[member]);
+            }
+        }
+
+        rebuilt["params"] = call;
+        return rebuilt;
+    }
+
+    /// <summary>
+    ///     A copy built member by member: reading every object materializes its members, so a duplicate key at any depth
+    ///     throws here (and the message is refused) instead of being cloned along as raw JSON.
+    /// </summary>
+    private static JsonNode? Copy(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Copy(p.Value)))),
+        JsonArray array => new JsonArray(array.Select(Copy).ToArray()),
+        _ => node.DeepClone()
+    };
+
+    private static bool IsId(JsonNode? id) =>
+        id is JsonValue value && value.GetValueKind() is JsonValueKind.String or JsonValueKind.Number;
 
     /// <summary>A <c>tools/list</c> answer lists only <see cref="Tools" />; every other answer is unchanged.</summary>
     public static JsonNode FilterAnswer(JsonObject request, JsonNode answer)
@@ -246,7 +356,7 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
             var name = names.FirstOrDefault(n => string.Equals(n, key, StringComparison.OrdinalIgnoreCase));
             if (name != null && !string.Equals(name, key, StringComparison.Ordinal))
             {
-                return $"{tool} takes the argument {name} only in its exact spelling here";
+                return $"{tool} takes {name} only in its exact spelling here";
             }
         }
 
