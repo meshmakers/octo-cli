@@ -633,6 +633,28 @@ public sealed class AgentSessionCommandsTests : IDisposable
         Assert.DoesNotContain(_secret, run.All, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    ///     A local setup error (here the credential store refuses the read) is no network fault: its own fixed line that
+    ///     names what to check, without the exception's text, nothing sent, nothing on standard output, exit 0.
+    /// </summary>
+    [Fact]
+    public async Task Hook_ALocalSetupError_ExitsZero_WithItsOwnLine_NotTheUnreachableOne()
+    {
+        Enrol();
+        _store.ReadFailure = "Reading the secret from the Keychain failed (exit 51) at /Users/planted/secret-path";
+
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Equal(ReportAgentSessionCommand.LocalSetupLine,
+            Assert.Single(run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim());
+        Assert.DoesNotContain("could not be reached", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("planted", run.All, StringComparison.Ordinal);
+        Assert.DoesNotContain(_secret, run.All, StringComparison.Ordinal);
+        Assert.Empty(_stub.Requests);
+    }
+
     /// <summary>A temporary state file left by a run the engine ended between write and move is removed once it is stale.</summary>
     [Fact]
     public async Task Hook_AStaleTemporaryStateFile_IsRemoved()
@@ -1085,9 +1107,17 @@ public sealed class AgentSessionCommandsTests : IDisposable
         public Task<string?> OwnerAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
             Task.FromResult<string?>(null);
 
+        /// <summary>When set, a read fails with this message, as a refusing credential store does.</summary>
+        public string? ReadFailure { get; set; }
+
         public Task<string?> ReadAsync(string account, string? keychain, CancellationToken cancellationToken = default)
         {
             Reads.Add(account);
+            if (ReadFailure != null)
+            {
+                throw new ToolException(ReadFailure);
+            }
+
             return Task.FromResult(Items.GetValueOrDefault(account));
         }
 

@@ -92,14 +92,24 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         var (status, node) = await SendAsync(request, identityServiceUrl, "the identity service", cancellationToken);
         if (status != HttpStatusCode.OK)
         {
-            throw new ToolException($"The identity discovery failed (HTTP {(int)status}).");
+            throw new AgentHostServiceUnreachableException($"The identity discovery failed (HTTP {(int)status}).");
         }
 
-        var tokenUrl = Member(node, "token_endpoint");
-        var tokenEndpoint = AgentHostRules.CheckUrl(tokenUrl, "The token endpoint of the identity service");
+        Uri tokenEndpoint;
+        try
+        {
+            tokenEndpoint = AgentHostRules.CheckUrl(Member(node, "token_endpoint"),
+                "The token endpoint of the identity service");
+        }
+        catch (ToolException e)
+        {
+            // the discovery document is the service's answer, not this machine's setup
+            throw new AgentHostServiceUnreachableException(e.Message);
+        }
+
         if (!AgentHostRules.SameOrigin(tokenEndpoint, identityServiceUrl))
         {
-            throw new ToolException(
+            throw new AgentHostServiceUnreachableException(
                 "Refused: the token endpoint is not on the configured identity service (same scheme, host and port).");
         }
 
@@ -207,7 +217,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         catch (Exception e) when (e is HttpRequestException ||
                                    (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            throw new ToolException(
+            throw new AgentHostServiceUnreachableException(
                 $"{char.ToUpperInvariant(service[0])}{service[1..]} is not reachable at {configured.GetLeftPart(UriPartial.Authority)} ({e.GetType().Name}).");
         }
 
@@ -216,7 +226,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             var code = (int)response.StatusCode;
             if (code is >= 300 and < 400)
             {
-                throw new ToolException($"Refused: {service} answered with a redirect (HTTP {code}); redirects are never followed.");
+                throw new AgentHostServiceUnreachableException($"Refused: {service} answered with a redirect (HTTP {code}); redirects are never followed.");
             }
 
             var text = await response.Content.ReadAsStringAsync(cancellationToken);

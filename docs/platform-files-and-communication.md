@@ -422,7 +422,11 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   line to standard error (`ReportAgentSession: the server refused the report (code -3|-4); the hook goes on`, never the
   service's answer or the payload) and exits 0. A service that cannot be reached at all (connection refused, DNS) also
   exits 0 with one fixed line (`ReportAgentSession: the service could not be reached; the report was given up and the
-  hook goes on`, without the address or the exception text).
+  hook goes on`, without the address or the exception text); so does an answer outside the contract (a redirect, a
+  failed discovery). A local setup error of this machine (settings file, credential store, client file) has a line of
+  its own, also exit 0, nothing sent: `ReportAgentSession: the agent host setup on this machine could not be used
+  (settings, credential store or client file); run SendAgentHostHeartbeat to see why; the report was given up and the
+  hook goes on` (one line; `SendAgentHostHeartbeat` names the reason outside the hook).
 - **Hook cost.** A hook fires on every tool call (PreToolUse and PostToolUse both mean Working). An identical report of
   the same session within `--dedup-window` seconds (default 60, 0 = off, at most 3600) is sent only once: no token
   request, no call, one line on standard error, exit 0. `AgentSessionHookWindow` keeps one owner-only file per session,
