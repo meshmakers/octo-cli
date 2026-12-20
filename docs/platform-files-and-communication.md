@@ -298,7 +298,16 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   `bootstrap gui/<uid>`, PATH `/usr/bin:/bin`, log `~/Library/Logs/octo-cli-agent-host/<context>.log` (folder 0700,
   refused when open to others or a link); the binary (`Environment.ProcessPath`, links resolved, file name `octo-cli`)
   and every folder above it must belong to the user or root and not be writable by group or others (a root-owned sticky
-  folder aside), checked with `/usr/bin/stat`. Windows: Scheduled Task `\OctoMesh Agent Host <context>` in the
+  folder aside), checked with `/usr/bin/stat`. On Windows the binary is checked by its access control list
+  (`AgentHostWindowsBinaryRule`, read through `IAgentHostFileSecurity` over `FileSystemAclExtensions`): from the binary
+  up to and including the first folder owned by Administrators, SYSTEM or TrustedInstaller every path must belong to
+  the user or one of those three, and no Allow entry that applies to the path itself (inherit-only entries skipped,
+  Deny entries ignored, generic write/all count as every right) may give Users, Everyone or Authenticated Users on the
+  binary WriteData, AppendData, Delete, ChangePermissions or TakeOwnership, on its folder also CreateFiles,
+  CreateDirectories or DeleteSubdirectoriesAndFiles, on a higher folder DeleteSubdirectoriesAndFiles, Delete,
+  ChangePermissions or TakeOwnership; an unreadable list is refused too. The refusal (exit -2) names the path, the
+  principal and the fix. `SendAgentHostHeartbeat` runs the same check of the running binary (macOS and Windows) before
+  it reads the host secret, only when the process is the `octo-cli` binary itself. Windows: Scheduled Task `\OctoMesh Agent Host <context>` in the
   root folder of the Task Scheduler (a user without administrator rights may not create a folder there), registered with `schtasks /Create /XML` from a UTF-16 file that is deleted again, principal the user's SID with
   `InteractiveToken` and `LeastPrivilege` (a system account is refused), logon and time triggers repeated every 5
   minutes, then `schtasks /Run`. The action starts `%SystemRoot%\System32\conhost.exe --headless "<octo-cli>" --context

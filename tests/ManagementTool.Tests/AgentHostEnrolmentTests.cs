@@ -878,7 +878,12 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         l =>
         {
             var command = new SendAgentHostHeartbeatCommand(l.CreateLogger<SendAgentHostHeartbeatCommand>(),
-                Options(), Contexts(), Service(), new ConsoleService());
+                Options(), Contexts(), Service(),
+                // no scheduler platform: the binary check of the background job is covered in AgentHostBackgroundJobTests
+                new AgentHostJobInstaller(Service(), new RecordingProcessRunner(),
+                    new AgentHostJobEnvironment(null, Path.GetTempPath(), null, () => string.Empty, () => DateTime.Now,
+                        Path.GetTempPath()), new UnsupportedAgentHostFileSecurity()),
+                new ConsoleService());
             command.CommandArgumentValue.ParseLayer(args);
             return command.Execute;
         };

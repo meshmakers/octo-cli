@@ -70,7 +70,8 @@ public sealed record AgentHostJobEnvironment(
 public sealed class AgentHostJobInstaller(
     AgentHostService service,
     IAgentHostProcessRunner runner,
-    AgentHostJobEnvironment environment)
+    AgentHostJobEnvironment environment,
+    IAgentHostFileSecurity fileSecurity)
 {
     /// <summary>launchctl of macOS.</summary>
     public const string LaunchCtl = "/bin/launchctl";
@@ -212,21 +213,51 @@ public sealed class AgentHostJobInstaller(
         var platform = environment.Platform ?? throw Unsupported();
         var context = AgentHostJobDefinition.CheckContext(contextName);
         var cli = environment.OctoCliPath;
-        var name = cli == null ? null : Path.GetFileName(cli);
-        if (cli == null || !Path.IsPathFullyQualified(cli) || !File.Exists(cli) ||
-            !(string.Equals(name, "octo-cli", StringComparison.Ordinal) ||
-              string.Equals(name, "octo-cli.exe", StringComparison.OrdinalIgnoreCase)))
+        if (cli == null || !Path.IsPathFullyQualified(cli) || !File.Exists(cli) || !IsOctoCliBinary(cli))
         {
             throw new CommandExitException(-2,
                 "Run the installed octo-cli binary (not through 'dotnet'): the background job starts that file.");
         }
 
+        await CheckBinaryAsync(platform, cli, cancellationToken);
+        return (context, cli, platform);
+    }
+
+    /// <summary>
+    ///     The same check of the binary as an install, at run time (<c>SendAgentHostHeartbeat</c>, before the secret is
+    ///     read): a binary that became changeable by another user after the install is refused with exit -2. Checks
+    ///     nothing when this process is not the octo-cli binary (<c>dotnet</c>, tests) or the platform has no background
+    ///     job.
+    /// </summary>
+    public async Task CheckRunningBinaryAsync(CancellationToken cancellationToken = default)
+    {
+        var cli = environment.OctoCliPath;
+        if (environment.Platform is not { } platform || cli == null || !Path.IsPathFullyQualified(cli) ||
+            !IsOctoCliBinary(cli))
+        {
+            return;
+        }
+
+        await CheckBinaryAsync(platform, cli, cancellationToken);
+    }
+
+    private static bool IsOctoCliBinary(string cli)
+    {
+        var name = Path.GetFileName(cli);
+        return string.Equals(name, "octo-cli", StringComparison.Ordinal) ||
+               string.Equals(name, "octo-cli.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task CheckBinaryAsync(AgentHostJobPlatform platform, string cli, CancellationToken cancellationToken)
+    {
         if (platform == AgentHostJobPlatform.LaunchAgent)
         {
             await CheckBinaryOwnershipAsync(cli, cancellationToken);
         }
-
-        return (context, cli, platform);
+        else
+        {
+            AgentHostWindowsBinaryRule.Check(cli, environment.UserId(), fileSecurity);
+        }
     }
 
     /// <summary>
@@ -263,14 +294,16 @@ public sealed class AgentHostJobInstaller(
             if (owner != 0 && owner != uid)
             {
                 throw new CommandExitException(-2,
-                    $"Refused: {paths[i]} belongs to another user; the background job would run a file someone else can change.");
+                    $"Refused: {paths[i]} belongs to another user; the background job would run a file someone else can change. "
+                    + "Install octo-cli in a folder of your own or one root owns.");
             }
 
             var sticky = (mode & 0x200) != 0;
             if ((mode & 0x12) != 0 && !(i > 0 && isDirectory && sticky && owner == 0))
             {
                 throw new CommandExitException(-2,
-                    $"Refused: {paths[i]} is writable by group or others; the background job would run a file someone else can change.");
+                    $"Refused: {paths[i]} is writable by group or others; the background job would run a file someone else can change. "
+                    + $"Remove that permission (chmod go-w '{paths[i]}') or install octo-cli in a folder only you or root can change.");
             }
         }
     }

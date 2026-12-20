@@ -11,7 +11,9 @@ All notable changes to octo-cli are listed here. Newest first.
   octo-cli binary or a folder above it belongs to another user or is writable by group or others), on Windows a
   Scheduled Task `\OctoMesh Agent Host <context>` in the root folder of the Task Scheduler, of the current user (`InteractiveToken`, `LeastPrivilege`, no
   administrator rights, no stored password), started through `conhost.exe --headless` so no console window opens every
-  5 minutes. The job definition holds only the octo-cli path, the context name and the
+  5 minutes, refused when, from the binary up to the first folder owned by Administrators, SYSTEM or TrustedInstaller,
+  a path belongs to another user or Users, Everyone or Authenticated Users may change it. `SendAgentHostHeartbeat`
+  repeats the binary check (macOS and Windows) on every run before it reads the host secret (exit -2). The job definition holds only the octo-cli path, the context name and the
   command, never a secret, code or token (`--print` shows it); install refuses without an enrolled machine host (exit
   -9, nothing written) and for a container host (exit -1). On Windows `EnrolAgentHost --kind Pc` now stores the host
   secret in the Windows Credential Manager of the current user (generic credential `octo-cli.agent-host/<account>`,

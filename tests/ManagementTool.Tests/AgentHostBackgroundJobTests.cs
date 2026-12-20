@@ -1,7 +1,14 @@
 using System.ComponentModel;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Xml;
 using System.Xml.Linq;
+using FakeItEasy;
+using Meshmakers.Common.Shared.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentHosts;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 
@@ -28,6 +35,8 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
     private readonly AgentHostSettingsStore _settings;
     private readonly CountingSecretStore _store = new();
     private readonly SchedulerRunner _runner = new();
+    private readonly FakeFileSecurity _acl = new();
+    private readonly IConsoleService _console = A.Fake<IConsoleService>();
     private readonly string _cli;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -508,7 +517,7 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         settings.Save("other", draft with { ClientId = "agent-host-wks-1" });
         api.SecretReads = 0;
         _ = service.Status("other");
-        var installer = new AgentHostJobInstaller(service, _runner, Environment(AgentHostJobPlatform.ScheduledTask, _cli));
+        var installer = new AgentHostJobInstaller(service, _runner, Environment(AgentHostJobPlatform.ScheduledTask, _cli), _acl);
         _ = await installer.DefinitionAsync("other", Ct);
         Assert.Equal(0, api.SecretReads);
         Assert.Contains("item in the Windows Credential Manager removed", await service.RemoveAsync("other", Ct));
@@ -550,6 +559,227 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.Empty(_store.Items);
     }
 
+    // ------------------------------------------------------------------ abuse case 9: Windows binary ACL
+
+    private const string AdministratorsSid = "S-1-5-32-544";
+    private const string SystemSid = "S-1-5-18";
+    private const string UsersSid = "S-1-5-32-545";
+    private const string EveryoneSid = "S-1-1-0";
+    private const string AuthenticatedUsersSid = "S-1-5-11";
+
+    private static AgentHostAce Allow(string sid, AgentHostFileRights rights, bool inheritOnly = false) =>
+        new(sid, rights, Allow: true, InheritOnly: inheritOnly);
+
+    [Theory]
+    [InlineData(UsersSid, AgentHostFileRights.WriteData, "Users")]
+    [InlineData(EveryoneSid, AgentHostFileRights.AppendData, "Everyone")]
+    [InlineData(AuthenticatedUsersSid, (AgentHostFileRights)0x301BF, "Authenticated Users")]
+    [InlineData(UsersSid, AgentHostFileRights.TakeOwnership, "Users")]
+    [InlineData(UsersSid, AgentHostFileRights.GenericWrite, "Users")] // generic write
+    public async Task Install_OnWindows_WithABinaryOthersMayChange_IsRefused_NamingPathAndFix_AndRegistersNothing(
+        string sid, AgentHostFileRights rights, string principal)
+    {
+        Enrol();
+        _acl.Set(_cli, UserSid, Allow(sid, rights));
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains(_cli, e.Message);
+        Assert.Contains(principal, e.Message);
+        Assert.Contains("Remove that permission", e.Message);
+        Assert.Empty(_runner.Calls);
+        Assert.Equal(0, _store.Reads);
+    }
+
+    [Theory]
+    [InlineData(AgentHostFileRights.WriteData)] // CreateFiles
+    [InlineData(AgentHostFileRights.AppendData)] // CreateDirectories
+    [InlineData(AgentHostFileRights.DeleteSubdirectoriesAndFiles)]
+    [InlineData(AgentHostFileRights.ChangePermissions)]
+    public async Task Install_OnWindows_WithABinaryFolderOthersMayChange_IsRefused(AgentHostFileRights rights)
+    {
+        Enrol();
+        var folder = Path.GetDirectoryName(_cli)!;
+        _acl.Set(folder, UserSid, Allow(UsersSid, (AgentHostFileRights)0x200A9), Allow(UsersSid, rights));
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains(folder, e.Message);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task Install_OnWindows_AHigherFolderOthersMayDeleteChildrenOf_IsRefused_ButCreatingFilesThereIsAccepted()
+    {
+        Enrol();
+        var higher = Path.GetDirectoryName(Path.GetDirectoryName(_cli))!;
+        _acl.Set(higher, UserSid, Allow(AuthenticatedUsersSid, AgentHostFileRights.DeleteSubdirectoriesAndFiles));
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+        Assert.Contains(higher, e.Message);
+
+        // like C:\ : Authenticated Users may create folders there - not a way to swap the binary
+        _acl.Set(higher, UserSid, Allow(AuthenticatedUsersSid, AgentHostFileRights.AppendData | AgentHostFileRights.WriteData));
+        Assert.StartsWith("installed", await Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+    }
+
+    [Theory]
+    [InlineData(0)] // the binary
+    [InlineData(1)] // its folder
+    [InlineData(2)] // a folder above
+    public async Task Install_OnWindows_WithAPathOfAnotherUser_IsRefused(int level)
+    {
+        Enrol();
+        var path = _cli;
+        for (var i = 0; i < level; i++)
+        {
+            path = Path.GetDirectoryName(path)!;
+        }
+
+        _acl.Set(path, "S-1-5-21-1111111111-2222222222-3333333333-1002");
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains(path, e.Message);
+        Assert.Contains("belongs to another user", e.Message);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task Install_OnWindows_FromProgramFiles_IsAccepted_AndTheWalkEndsAtTheAdministratorsFolder()
+    {
+        Enrol();
+        var folder = Path.GetDirectoryName(_cli)!;
+        _acl.Set(_cli, AdministratorsSid, Allow(UsersSid, (AgentHostFileRights)(0x200A9 | 0x100000)),
+            Allow(AdministratorsSid, (AgentHostFileRights)0x1F01FF));
+        _acl.Set(folder, AdministratorsSid, Allow(UsersSid, (AgentHostFileRights)0x200A9),
+            Allow(UsersSid, (AgentHostFileRights)0x1F01FF, inheritOnly: true)); // passes to children only
+        // never looked at: the administrators' folder below it already protects the binary
+        _acl.Set(Path.GetDirectoryName(folder)!, "S-1-5-21-9", Allow(EveryoneSid, (AgentHostFileRights)0x1F01FF));
+
+        var line = await Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct);
+
+        Assert.StartsWith("installed \\OctoMesh Agent Host lane", line);
+        Assert.Equal([_cli, folder], _acl.Reads);
+    }
+
+    [Fact]
+    public async Task Install_OnWindows_BelowLocalAppDataOwnedByTheUser_IsAccepted_UpToTheFirstSystemFolder()
+    {
+        Enrol();
+        var folder = Path.GetDirectoryName(_cli)!;
+        var profile = Path.GetDirectoryName(folder)!; // like C:\Users\me, owned by SYSTEM
+        _acl.Set(profile, SystemSid, Allow(SystemSid, (AgentHostFileRights)0x1F01FF),
+            Allow(AdministratorsSid, (AgentHostFileRights)0x1F01FF), Allow(UserSid, (AgentHostFileRights)0x1F01FF));
+        _acl.Set(Path.GetDirectoryName(profile)!, "S-1-5-21-9", Allow(EveryoneSid, (AgentHostFileRights)0x1F01FF));
+
+        var line = await Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct);
+
+        Assert.StartsWith("installed", line);
+        Assert.Equal([_cli, folder, profile], _acl.Reads);
+    }
+
+    [Fact]
+    public async Task Install_OnWindows_WhenThePermissionsCannotBeRead_IsRefused()
+    {
+        Enrol();
+        _acl.Unreadable = Path.GetDirectoryName(_cli);
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Installer(AgentHostJobPlatform.ScheduledTask).InstallAsync(Context, Ct));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains("could not be read", e.Message);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public void WindowsRule_IgnoresDenyEntries_AndEntriesOfTheUserOrAdministrators()
+    {
+        _acl.Set(_cli, UserSid, new AgentHostAce(UsersSid, (AgentHostFileRights)0x1F01FF, Allow: false, InheritOnly: false),
+            Allow(UserSid, (AgentHostFileRights)0x1F01FF), Allow(AdministratorsSid, (AgentHostFileRights)0x1F01FF));
+
+        AgentHostWindowsBinaryRule.Check(_cli, UserSid, _acl);
+    }
+
+    // ------------------------------------------------------------------ abuse case 10: the binary at run time
+
+    [Fact]
+    public async Task Heartbeat_OnWindows_WithABinaryOthersMayChange_IsRefusedBeforeTheSecretIsRead()
+    {
+        Enrol();
+        _acl.Set(_cli, UserSid, Allow(UsersSid, (AgentHostFileRights)0x116));
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Heartbeat(Installer(AgentHostJobPlatform.ScheduledTask)));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains(_cli, e.Message);
+        Assert.Equal(0, _store.Reads);
+    }
+
+    [Fact]
+    public async Task Heartbeat_OnMac_WithABinaryWritableByOthers_IsRefusedBeforeTheSecretIsRead()
+    {
+        Enrol();
+        _runner.StatOverride = path => path == _cli ? $"{Uid} 100757" : null;
+
+        var e = await Assert.ThrowsAsync<CommandExitException>(() =>
+            Heartbeat(Installer(AgentHostJobPlatform.LaunchAgent)));
+
+        Assert.Equal(-2, e.ExitCode);
+        Assert.Contains("writable by group or others", e.Message);
+        Assert.Equal(0, _store.Reads);
+    }
+
+    [Fact]
+    public async Task Heartbeat_WithASafeBinary_ReadsTheSecret_AndNotTheOctoCliBinary_ChecksNothing()
+    {
+        Enrol();
+        // a safe binary passes the check; the heartbeat then reads the secret and is sent
+        await Heartbeat(Installer(AgentHostJobPlatform.LaunchAgent));
+        Assert.Contains(_runner.Calls, c => c.File == AgentHostJobInstaller.Stat);
+        Assert.Equal(1, _store.Reads);
+        A.CallTo(() => _console.WriteLine("heartbeat wks-1 ok (Active)")).MustHaveHappenedOnceExactly();
+
+        await Heartbeat(Installer(AgentHostJobPlatform.ScheduledTask));
+        Assert.Equal([_cli, Path.GetDirectoryName(_cli)!], _acl.Reads.Take(2));
+        Assert.Equal(2, _store.Reads);
+        _acl.Reads.Clear();
+
+        // run through dotnet (tests, development): nothing to check
+        _runner.Calls.Clear();
+        var dotnet = Path.Combine(_home, "tools", "dotnet");
+        await Installer(AgentHostJobPlatform.ScheduledTask, dotnet).CheckRunningBinaryAsync(Ct);
+        await Installer(AgentHostJobPlatform.LaunchAgent, dotnet).CheckRunningBinaryAsync(Ct);
+        Assert.Empty(_runner.Calls);
+        Assert.Empty(_acl.Reads);
+    }
+
+    private async Task Heartbeat(AgentHostJobInstaller installer)
+    {
+        var contexts = A.Fake<IContextManager>();
+        A.CallTo(() => contexts.GetEffectiveContextName()).Returns(Context);
+        var channel = A.Fake<IAgentHostChannel>();
+        A.CallTo(() => channel.DiscoverTokenEndpointAsync(A<Uri>._, A<CancellationToken>._))
+            .Returns(new Uri("https://connect.example.test/connect/token"));
+        A.CallTo(() => channel.RequestTokenAsync(A<Uri>._, A<Uri>._, A<string>._, A<string>._, A<string>._, A<string>._,
+            A<CancellationToken>._)).Returns(_token);
+        A.CallTo(() => channel.PostAsync(A<Uri>._, A<string>._, A<string>._, A<JsonObject>._, A<string?>._, A<string>._,
+            A<CancellationToken>._)).Returns(new JsonObject { ["enrolmentState"] = "Active" });
+        var service = new AgentHostService(_settings, _store, channel, new MacMachine());
+        var command = new SendAgentHostHeartbeatCommand(NullLogger<SendAgentHostHeartbeatCommand>.Instance,
+            Options.Create(new OctoToolOptions()), contexts, service, installer, _console);
+        command.CommandArgumentValue.ParseLayer([]);
+        await command.Execute();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private void Enrol()
@@ -566,7 +796,7 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
 
     private AgentHostJobInstaller Installer(AgentHostJobPlatform platform, string? cli = null) =>
         new(new AgentHostService(_settings, _store, new AgentHostChannel(), new MacMachine()), _runner,
-            Environment(platform, cli ?? _cli));
+            Environment(platform, cli ?? _cli), _acl);
 
     private AgentHostJobEnvironment Environment(AgentHostJobPlatform platform, string cli) =>
         new(platform, _home, cli, () => UserSid, () => new DateTime(2026, 12, 20, 15, 0, 0), _home);
@@ -642,6 +872,28 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
 
         public Task<bool> DeleteAsync(string account, string? keychain, CancellationToken cancellationToken = default) =>
             System.Threading.Tasks.Task.FromResult(Items.Remove(account));
+    }
+
+    /// <summary>Owner and entries per path like a Windows machine; by default the user owns everything, no entries.</summary>
+    private sealed class FakeFileSecurity : IAgentHostFileSecurity
+    {
+        private readonly Dictionary<string, AgentHostPathSecurity> _paths = new(StringComparer.Ordinal);
+        public List<string> Reads { get; } = [];
+        public string? Unreadable { get; set; }
+
+        public void Set(string path, string owner, params AgentHostAce[] aces) =>
+            _paths[path] = new AgentHostPathSecurity(owner, aces);
+
+        public AgentHostPathSecurity Read(string path, bool isDirectory)
+        {
+            Reads.Add(path);
+            if (path == Unreadable)
+            {
+                throw new UnauthorizedAccessException("denied");
+            }
+
+            return _paths.GetValueOrDefault(path) ?? new AgentHostPathSecurity(UserSid, []);
+        }
     }
 
     private sealed record Call(string File, string[] Arguments);

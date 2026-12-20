@@ -20,17 +20,19 @@ internal class SendAgentHostHeartbeatCommand : Command<OctoToolOptions>
     private readonly IContextManager _contextManager;
     private readonly IArgument _diskPathArg;
     private readonly IArgument _pluginVersionArg;
+    private readonly AgentHostJobInstaller _installer;
     private readonly AgentHostService _service;
 
     public SendAgentHostHeartbeatCommand(ILogger<SendAgentHostHeartbeatCommand> logger,
         IOptions<OctoToolOptions> options, IContextManager contextManager, AgentHostService service,
-        IConsoleService consoleService)
+        AgentHostJobInstaller installer, IConsoleService consoleService)
         : base(logger, Constants.AiServicesGroup, "SendAgentHostHeartbeat",
             "Sends one heartbeat of the agent host of the context with the host's own client (no user sign-in). Prints one line.",
             options)
     {
         _contextManager = contextManager;
         _service = service;
+        _installer = installer;
         _consoleService = consoleService;
         _clientFileArg = CommandArgumentValue.AddArgument("cf", "client-file",
             ["Container: read the client from this file instead of the one given at enrolment"], false, 1);
@@ -49,13 +51,16 @@ internal class SendAgentHostHeartbeatCommand : Command<OctoToolOptions>
             Notes:
             [
                 "Standard output holds exactly one line, 'heartbeat <workstation> ok (<enrolment state>)'; log lines go to standard error. A background job runs it every few minutes; Studio shows a host as online after a heartbeat.",
-                "Exit codes: 0 sent; -9 no host enrolled for this context (or its Keychain or Credential Manager entry is missing); -3 the AI service refused (e.g. a revoked host); -4 the identity service refused the host client; -5 any other refusal. Never 2.",
+                "Exit codes: 0 sent; -2 the running octo-cli binary or a folder above it can be changed by another user (the same check as InstallAgentHostService, nothing was read or sent); -9 no host enrolled for this context (or its Keychain or Credential Manager entry is missing); -3 the AI service refused (e.g. a revoked host); -4 the identity service refused the host client; -5 any other refusal. Never 2.",
                 "A container reads its client file on every call and never copies it; the file must not be readable by group or others."
             ]);
 
     public override async Task Execute()
     {
         var contextName = AgentHostContext.Name(_contextManager);
+        // the binary the background job runs must not have become changeable by another user since the install;
+        // checked before the secret is read
+        await _installer.CheckRunningBinaryAsync();
         var line = await _service.HeartbeatAsync(contextName,
             CommandArgumentValue.IsArgumentUsed(_clientFileArg)
                 ? CommandArgumentValue.GetArgumentScalarValue<string>(_clientFileArg)

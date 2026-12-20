@@ -343,6 +343,9 @@ internal static class Program
                 ? new WindowsCredentialAgentHostSecretStore(new NativeWindowsCredentialApi())
                 : new UnsupportedAgentHostSecretStore());
         services.AddSingleton(_ => AgentHostJobEnvironment.Current());
+        services.AddSingleton<IAgentHostFileSecurity>(_ => OperatingSystem.IsWindows()
+            ? new WindowsAgentHostFileSecurity()
+            : new UnsupportedAgentHostFileSecurity());
         services.AddSingleton<AgentHostJobInstaller>();
         services.AddSingleton<IAgentHostChannel>(_ => new AgentHostChannel());
         services.AddSingleton<IAgentHostMachine, AgentHostMachine>();
