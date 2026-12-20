@@ -201,6 +201,30 @@ public sealed class AgentHostLiveHardeningTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task SecondInstanceOfTheSameContext_WithAnotherSocketDir_IsRefused()
+    {
+        // the lock is per context, not per folder (AB#11438, octo-cli#142 review): another --socket-dir is no way around it
+        Assert.SkipUnless(Unix, "Unix sockets and file modes");
+        var contextLock = AgentHostLiveRunner.ContextLockPath("Local", _root);
+        await using var first = Server(Path.Combine(_root, "a"), contextLock);
+        first.Start();
+
+        await using (var second = Server(Path.Combine(_root, "b"), contextLock))
+        {
+            Assert.Throws<LiveHostAlreadyRunningException>(second.Start);
+            Assert.Null(UnixFileStatus.LStat(second.SocketPath)); // it created nothing in its own folder
+        }
+
+        // another context runs beside it, and the first one's socket still answers
+        await using var other = Server(Path.Combine(_root, "c"), AgentHostLiveRunner.ContextLockPath("other", _root));
+        other.Start();
+        Assert.Equal(Path.Combine(_root, ".octo-cli", "agent-host-live", "local.lock"), contextLock);
+        using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await client.ConnectAsync(new UnixDomainSocketEndPoint(first.SocketPath), Ct);
+        Assert.True(client.Connected);
+    }
+
+    [Fact]
     public async Task LockFileThatIsALink_IsRefused()
     {
         Assert.SkipUnless(Unix, "Unix sockets and file modes");
@@ -490,9 +514,9 @@ public sealed class AgentHostLiveHardeningTests : IAsyncDisposable
 
     // ---- helpers ----
 
-    private LiveSocketServer Server(string dir) =>
+    private LiveSocketServer Server(string dir, string? contextLock = null) =>
         new(dir, new LiveForwarder(new AnsweringHub(new JsonObject { ["ok"] = true, ["status"] = 200 }), NullLogger.Instance),
-            new UnixPeer(), NullLogger.Instance);
+            new UnixPeer(), NullLogger.Instance, contextLockPath: contextLock);
 
     /// <summary>A folder with a planted live.sock (a plain file), planted.txt and wake/&lt;session&gt;.</summary>
     private static void Plant(string dir)

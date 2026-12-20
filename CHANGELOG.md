@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11438 Fix: `RunAgentHostLive` runs once per context, whatever `--socket-dir`: the lock is
+  `~/.octo-cli/agent-host-live/<context>.lock` (besides `live.lock` in the folder), a second run of the same context with
+  another folder ends with -11. A host an M0 hub (no contract code) refuses at the admission ends with -10 instead of
+  retrying for ever (AB#11410 M1).
 - AB#11434 Fix: `RunAgentHostLive` hardening (AB#11410 milestone M1). A refused start removes nothing: the host agent
   unlinks only the socket it bound itself (device and inode compared), never a file in a refused folder or through a
   link; a foreign or open folder ends with -12 and its message instead of a stack trace. One live host agent per

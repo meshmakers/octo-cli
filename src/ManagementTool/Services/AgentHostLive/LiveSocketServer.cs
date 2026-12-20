@@ -19,8 +19,8 @@ public interface ILiveBatchForwarder
 }
 
 /// <summary>
-///     Another live host agent holds the lock of the same socket folder (the same context): this one starts nothing and
-///     removes nothing.
+///     Another live host agent holds the lock of the same context (its per-context lock file, whatever socket folder it
+///     uses) or of the same socket folder: this one starts nothing and removes nothing.
 /// </summary>
 public sealed class LiveHostAlreadyRunningException(string message) : Exception(message);
 
@@ -70,6 +70,7 @@ public sealed class LiveSocketServer : IAsyncDisposable
     private UnixFileStatus? _bound;
     private Socket? _listener;
     private FileStream? _lock;
+    private FileStream? _contextLock;
 
     /// <summary>Creates the server for <paramref name="directory" />; nothing is created before <see cref="Start" />.</summary>
     /// <param name="directory">The owner-only folder.</param>
@@ -77,10 +78,16 @@ public sealed class LiveSocketServer : IAsyncDisposable
     /// <param name="peer">The user id check of an accepted connection.</param>
     /// <param name="logger">Log of counts, reasons and times, never content.</param>
     /// <param name="delay">Test seam of the accept loop's backoff.</param>
+    /// <param name="contextLockPath">
+    ///     The per-context lock file (<see cref="AgentHostLiveRunner.ContextLockPath" />), taken before the folder's own
+    ///     lock, so one live host agent runs per context whatever <c>--socket-dir</c> it is given (AB#11438); <c>null</c>
+    ///     only the folder's lock.
+    /// </param>
     public LiveSocketServer(string directory, ILiveBatchForwarder forwarder, IUnixPeer peer, ILogger logger,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, string? contextLockPath = null)
     {
         Directory = Path.GetFullPath(directory);
+        ContextLockPath = contextLockPath == null ? null : Path.GetFullPath(contextLockPath);
         _forwarder = forwarder;
         _peer = peer;
         _logger = logger;
@@ -89,6 +96,9 @@ public sealed class LiveSocketServer : IAsyncDisposable
 
     /// <summary>The lock file's path.</summary>
     public string LockPath => Path.Combine(Directory, LockFileName);
+
+    /// <summary>The per-context lock file's path, or <c>null</c> (only the folder's lock).</summary>
+    public string? ContextLockPath { get; }
 
     /// <summary>Accept errors in a row, for tests (reset by the next accepted connection).</summary>
     public int AcceptFailures { get; private set; }
@@ -116,6 +126,14 @@ public sealed class LiveSocketServer : IAsyncDisposable
     {
         if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
         EnsureSocketPathFits(SocketPath);
+        if (ContextLockPath != null)
+        {
+            // one instance per context, independent of the socket folder (AB#11438, octo-cli#142 review): the lock's
+            // folder passes the same owner-only check before anything is created in it
+            EnsureOwnerOnlyDirectory(Path.GetDirectoryName(ContextLockPath)!);
+            _contextLock = TakeLock(ContextLockPath);
+        }
+
         EnsureOwnerOnlyDirectory(Directory);
         _lock = TakeLock(LockPath);
         var existing = UnixFileStatus.LStat(SocketPath);
@@ -471,6 +489,11 @@ public sealed class LiveSocketServer : IAsyncDisposable
         if (_lock != null)
         {
             await _lock.DisposeAsync(); // closing the descriptor ends the flock; the file stays
+        }
+
+        if (_contextLock != null)
+        {
+            await _contextLock.DisposeAsync();
         }
 
         _stop.Dispose();
