@@ -81,6 +81,15 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
 
     public override async Task Execute()
     {
+        // The proxy runs for hours: pin the context it started with, so a UseContext in another octo-cli process never
+        // switches the login, the tenant or the identity service its tokens go to (every later lookup of the effective
+        // context returns this one, also after the context file was read again).
+        var startContext = _contextManager.GetEffectiveContextName();
+        if (!_contextManager.IsContextOverridden && !string.IsNullOrEmpty(startContext))
+        {
+            _contextManager.SelectContext(startContext);
+        }
+
         var useHost = CommandArgumentValue.IsArgumentUsed(_hostArg);
         var claims = KnowledgeMcpClaims.Build(Value(_sessionIdArg), Value(_agentTypeArg), RunTarget(), _environment);
         if (!claims.ContainsKey(KnowledgeMcpClaims.SessionIdHeader))
@@ -129,7 +138,7 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
             }
 
             tokens = new UserKnowledgeMcpTokenSource(_authenticatorClient, _authenticationService, _contextManager,
-                _authenticationOptions);
+                _authenticationOptions, startContext);
         }
 
         Logger.LogInformation("Knowledge MCP: serving tenant '{TenantId}' at {Endpoint} ({Mode})", contextTenant,

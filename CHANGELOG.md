@@ -14,7 +14,7 @@ All notable changes to octo-cli are listed here. Newest first.
   version so a change between check and write is refused; `slug` and `expectedVersion` only in this spelling) reach the
   service, never with another `tenantId`; everything else is a JSON-RPC error and is never forwarded. The page check
   before an upsert is sent without the session id and as agent type `octo-cli-check`, so it is not recorded as a read.
-  With the user login, the proxy reads the context's tokens from `contexts.json` again before every renewal and takes
+  The proxy keeps the context it started with for its whole run (a `UseContext` in another process does not switch it). With the user login, the proxy reads the context's tokens from `contexts.json` again before every renewal and takes
   over tokens another octo-cli process stored, writes a renewed login only over the refresh token it used, and never
   uses the `OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET` fallback that would replace the interactive login. Session
   claims (session id, agent type, run target) are sent only when they match their patterns. Standard output carries

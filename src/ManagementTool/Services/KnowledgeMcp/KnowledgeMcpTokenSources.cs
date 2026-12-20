@@ -26,13 +26,15 @@ public sealed class KnowledgeMcpException(string message) : Exception(message);
 ///     lock): tokens another process stored are taken over instead of refreshing with a refresh token that was rotated
 ///     away; it refreshes only while the file still holds its own tokens, stores the result only over them, and reads the
 ///     file once more after a failed refresh. It never falls back to the client-credentials variables and never replaces
-///     the context's login with anything but a refresh of that login.
+///     the context's login with anything but a refresh of that login. It reads and writes only the context it was started
+///     with (<c>contextName</c>), never the one another process made active later.
 /// </summary>
 public sealed class UserKnowledgeMcpTokenSource(
     IAuthenticatorClient authenticatorClient,
     IAuthenticationService authenticationService,
     IContextManager contextManager,
     IOptions<OctoToolAuthenticationOptions> authenticationOptions,
+    string? contextName,
     Func<DateTime>? now = null) : IKnowledgeMcpTokenSource
 {
     private const string LogInAgain = "the login of the context has expired: run octo-cli -c LogIn for this context";
@@ -117,7 +119,7 @@ public sealed class UserKnowledgeMcpTokenSource(
     /// </summary>
     private bool TakeOverStored(string? refused)
     {
-        var name = contextManager.GetEffectiveContextName();
+        var name = contextName;
         if (string.IsNullOrEmpty(name))
         {
             return false;
@@ -156,7 +158,7 @@ public sealed class UserKnowledgeMcpTokenSource(
         login.RefreshToken = renewed.RefreshToken;
         login.AccessTokenExpiresAt = renewed.ExpiresAt;
 
-        var name = contextManager.GetEffectiveContextName();
+        var name = contextName;
         if (string.IsNullOrEmpty(name))
         {
             return;

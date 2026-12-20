@@ -662,6 +662,43 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task Token_AfterUseContextInAnotherProcess_StaysWithTheContextTheProxyStartedWith()
+    {
+        // started without --context: the proxy serves the active context; a second context holds a valid login
+        var file = UseContextFile(expired: true, select: false);
+        var otherAccess = "other-acc-" + Guid.NewGuid().ToString("N");
+        var otherRefresh = "other-ref-" + Guid.NewGuid().ToString("N");
+        var other = new ContextManager(_home);
+        other.Load();
+        other.AddOrUpdateContext("other", new ContextEntry
+        {
+            OctoToolOptions = new OctoToolOptions { TenantId = "other-tenant" },
+            Authentication = new OctoToolAuthenticationOptions
+                { AccessToken = otherAccess, RefreshToken = otherRefresh, AccessTokenExpiresAt = DateTime.Now.AddHours(1) }
+        });
+        _stub.ValidTokens.Add(otherAccess);
+        // the developer runs UseContext other while the proxy refreshes; the renewed token expires at once, so the
+        // second call renews again and reads the context file once more
+        _authenticator.Refreshed = new AuthenticationData
+            { AccessToken = _access2, RefreshToken = _refresh + "-2", ExpiresAt = DateTime.Now.AddMinutes(-1) };
+        _authenticator.DuringRefresh = () => other.SetActiveContext("other");
+
+        var run = await RunAsync([
+            Call(1, "knowledge_search", new JsonObject { ["query"] = "x" }),
+            Call(2, "knowledge_search", new JsonObject { ["query"] = "y" })
+        ]);
+
+        Assert.NotNull(run.Answer(1)["result"]);
+        Assert.NotNull(run.Answer(2)["result"]);
+        Assert.DoesNotContain(_stub.Requests, r => r.Authorization == "Bearer " + otherAccess);
+        Assert.Equal([_refresh, _refresh + "-2"], _authenticator.RefreshedWith);
+        Assert.Equal(otherRefresh, new ContextManager(_home).ReadStoredAuthentication("other")!.RefreshToken);
+        AssertStored(file, _access2, _refresh + "-2");
+        AssertNoFallback();
+        AssertNowhere(run, otherAccess, otherRefresh);
+    }
+
+    [Fact]
     public async Task Token_OfAClientCredentialsContext_IsNeverRenewedWithTheEnvironmentClient()
     {
         var file = UseContextFile(expired: true, refreshToken: null);
@@ -909,7 +946,7 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     }
 
     /// <summary>Serves from a real context file in the test home; the proxy's login starts as the one stored there.</summary>
-    private string UseContextFile(bool expired, string? refreshToken = "")
+    private string UseContextFile(bool expired, string? refreshToken = "", bool select = true)
     {
         _authOptions.RefreshToken = refreshToken == "" ? _refresh : refreshToken;
         _authOptions.AccessTokenExpiresAt = expired ? DateTime.Now.AddMinutes(-1) : DateTime.Now.AddHours(1);
@@ -924,7 +961,16 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
                 AccessTokenExpiresAt = _authOptions.AccessTokenExpiresAt
             }
         });
-        contexts.SelectContext(Context);
+        if (select)
+        {
+            contexts.SelectContext(Context);
+        }
+        else
+        {
+            // no --context: the proxy serves the persisted active context
+            contexts.SetActiveContext(Context);
+        }
+
         _contexts = contexts;
         _spy = new SpyAuthenticationService();
         return contexts.ConfigurationFilePath;
