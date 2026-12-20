@@ -12,7 +12,11 @@ namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 public class AgentHostCommandReferenceTests
 {
     public static TheoryData<string> Verbs =>
-        new() { "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost", "ServeKnowledgeMcp" };
+        new()
+        {
+            "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost", "RunAgentHostLive",
+            "ServeKnowledgeMcp"
+        };
 
     [Theory]
     [MemberData(nameof(Verbs))]
@@ -25,6 +29,22 @@ public class AgentHostCommandReferenceTests
         var markdown = MarkdownRenderer.Render(command);
         Assert.Contains(verb, markdown);
         Assert.False(string.IsNullOrWhiteSpace(command.Description));
+    }
+
+    [Fact]
+    public void RunAgentHostLive_Reference_DocumentsEveryExitCodeAndTheOneInstanceRule()
+    {
+        // AB#11434 AC8: the command reference page names the exit codes as implemented and the hub contract
+        var markdown = MarkdownRenderer.Render(Extract("RunAgentHostLive"));
+
+        foreach (var code in new[] { "-4 ", "-5 ", "-9 ", "-10 ", "-11 ", "-12 " })
+        {
+            Assert.Contains(code, markdown);
+        }
+
+        Assert.Contains("live.lock", markdown);
+        Assert.Contains("[agent-host:host-refused]", markdown);
+        Assert.Contains("socket-dir", markdown);
     }
 
     [Fact]

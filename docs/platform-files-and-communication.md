@@ -217,6 +217,52 @@ octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003
 octo-cli -c GetPipelineDebug --identifier cc0000000000000000000003 --json
 ```
 
+## Pipeline state around an update: SavePipelineState, ComparePipelineState
+
+Code: `Commands/Implementations/Communication/PipelineState/`. An update keeps the states, and the comparison proves it. Both
+commands only read.
+
+- **File** (`PipelineStateFile`): JSON, `formatVersion` 1, header (tenant, context, asset repository, time), then
+  `dataFlows`, `pipelines` and `triggers` sorted by runtime id. No definition, configuration value or secret; the
+  definition only as SHA-256. Another format version is refused. Raise the version when a reader of version 1 would
+  misread the file.
+- **Reads** (`PipelineStateReader`): typed GraphQL queries in pages of 100, so they pass the runtime query guard in
+  `Enforce`. An item that appears twice, a `totalCount` that changes between two pages or differs from the number of items
+  read ends the command: the data changed while it was read.
+- **Missing read right**: with `DataPermissions:DefaultReaders:Mode=Enforce` the asset repository hides the rows from a
+  caller without a reader role (`TenantReader`, for example), counts 0 and reports no error, so an empty tenant and a
+  missing right look the same. Save and compare therefore stop (`-5`) when not a single data flow, pipeline or trigger is
+  readable, and compare refuses a file without items; `--allowEmpty` says that the tenant is empty. `totalCount` is filtered
+  too: when a data policy hides only a part, the commands cannot notice it. Save and compare with the same account.
+- **Correcting commands** (`PipelineStateCorrections`): below a difference the comparison shows the existing commands that
+  correct it. It never runs them. They encode these rules of the communication controller:
+  - a pipeline is undeployed only with its whole data flow, so the commands that start its other pipelines again stand below
+    `UndeployDataFlow`: the ones saved as running, also when they are stopped now, and running ones the file does not decide
+    about (new ones, or saved as Pending, Error or Disabled);
+  - `MovePipelines -rd` with the adapter a pipeline already has deploys its stored definition; `DeployPipeline` needs a file
+    and stores it, so it is shown for a changed definition only. The controller pushes nothing when the adapter has the same
+    configuration in its cache (`AdapterService.DeployPipelineAsync`): a pipeline that only reads Undeployed or Error then
+    keeps its state, and its data flow has to be undeployed first. `DeployTriggers` before the pipelines read Deployed sets
+    the trigger Undeployed;
+  - the undeploy of a flow removes the schedules of its triggers and the deploy of a pipeline adds none, so a trigger that
+    still reads Deployed is deployed again as well;
+  - the deploy of a pipeline ignores `Enabled` and starts it, so a pipeline saved as switched off is never deployed; one that
+    is switched on again has to be, because its adapter has not loaded it;
+  - `DeployTriggers` sets a trigger Undeployed when it is switched off or none of its pipelines is deployed. An enabled
+    trigger of a deployed pipeline cannot be set Undeployed, so no command is shown.
+- **Changed adapter after an undeploy**: the commands below `UndeployDataFlow` start a pipeline on its current adapter, not on
+  the saved one, and it can read Undeployed afterwards. Compare names these pipelines; the next comparison shows the
+  commands for the adapter.
+- **Pending**: the adapter has not confirmed the deployment, most likely because it is offline. Compare names the adapter.
+- **No command**: `Enabled` (changed in Refinery Studio, the line says so), name, type, data flow, cron expression, missing and
+  new items, saved states Pending, Error and Disabled, a pipeline that is Pending or Disabled now, and one saved as Undeployed
+  that is in Error now.
+- **Limits**: the states are what the platform stored. A pipeline that reads Undeployed while its adapter did not get the new
+  configuration, or Deployed while its adapter does not run it, shows no difference.
+- **Exit code** `-10`: differences. Git Bash on Windows shows every negative code as 127; PowerShell shows the code itself.
+- **Tests**: `PipelineStateCommandTests` against `PipelineStateTestTenant`, a simulated tenant with the query guard in
+  `Enforce`.
+
 ## Agent host commands (host side): EnrolAgentHost, SendAgentHostHeartbeat, GetAgentHostStatus, RemoveAgentHost
 
 These commands run **on the host** and need no user sign-in; the owner's side (`CreateAgentHostCode`, `RevokeAgentHost`,
@@ -240,6 +286,58 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   group or other bit is refused.
 - **Heartbeat.** `SendAgentHostHeartbeat` discovers the token endpoint, takes the host client's token and posts
   `{pluginVersion, capabilities, freeDiskShare}` to `{tenant}/v1/agentHosts/heartbeat`.
+- **Live connection.** `RunAgentHostLive` (`Services/AgentHostLive/**`) runs in the foreground until stopped. It holds
+  one outbound WebSocket connection to `{aiServiceUrl}/{tenant}/agentHostHub` with the host client's token in the
+  `Authorization` header (never the query string; fetched again for every connect through
+  `AgentHostService.HostTokenAsync`). It opens a Unix socket `live.sock` (0600) in an owner-only folder (0700;
+  `--socket-dir`, default `~/.octo-cli/agent-host-live/<context>`; an existing folder of another user - also at 0700 -, open to group or others, or a
+  link, is refused (checked with lstat: owner uid against getuid, type and mode); a socket path longer than the system's limit - 103 bytes on macOS, 107 on Linux - is refused
+  before the folder is created, with a message naming the length and `--socket-dir`), and closes every connection whose peer user id (getpeereid / SO_PEERCRED) is not its own before
+  reading it. The socket takes one JSON batch per line (`{sessionId, fromSeq, entries, sessionName}`, already redacted
+  and sequenced by the session publisher; the host forwards these four fields as they are, plus `hostSentAt`) and answers one line: the hub's
+  answer verbatim with `forwarded: true`; `forwarded: false` (503 `live-unavailable`, 400, 413) when nothing reached the
+  hub, so the publisher may send the batch itself; `forwarded: null` (`live-lost`) when the outcome is unknown. A line
+  without its newline is never forwarded. The hub's content-free "message waiting" push makes `wake/<session id>` exist
+  as a new, empty file (0600): after both folders passed the owner and mode check, an old entry is unlinked and the
+  file created with O_CREAT|O_EXCL, so a planted link is never followed and no existing file is ever truncated; the log line names session, hub send time and receive time, never content. A lost hub (network,
+  sleep, a restart of the AI service, or a close by the hub that the client's own reconnect does not cover) is
+  connected again by `LiveHubSupervisor` with backoff, 1 s doubling to 30 s with up to 20 % jitter, for as long as the
+  command runs; the backoff starts again at 1 s only after a connection stayed up for 30 s, so a hub that closes every
+  connection right after the handshake (e.g. its database is down) is not retried every second. Meanwhile the socket
+  answers `forwarded: false` and the publisher uses REST. The SignalR client's own reconnect after a lost connection
+  (`LiveHubRetryPolicy`) uses the same backoff, never 0 s, and its count restarts only after a connection stayed
+  admitted for 30 s, so a hub that drops the connection after every handshake is retried with the growing backoff; it
+  gives up on a refusal too - a host revoked while its connection was lost ends with -10 at its first reconnect.
+- **Hub contract v1 (AB#11434, AB#11435).** The hub's refusals are recognised by their code, never by free text: a hub
+  error holding `[agent-host:host-refused]` stops the host agent (-10), `[agent-host:host-check-unavailable]` (the hub
+  could not check the host, the HTTP equivalent of 503) is retried with the backoff, an unknown code is retried; the
+  milestone-0 text without a code still stops it (fallback for an M0 hub). After the handshake the host agent invokes
+  `ConfirmAdmissionAsync` and logs `Live hub: connected` (and prints its stdout line) only after the hub answered
+  `{admitted: true, protocol: 1}`; an M0 hub without that method counts as admitted with one log line. Batch answers
+  carry `status` and one `reason` of a fixed list (400 `invalid`; 403 `no-caller`, `tenant`, `disabled`, `not-publisher`,
+  `not-enrolled`, `publishing-off`; 404 `not-found`; 409 `gap`, `conflict`, `session-ended`; 413 `batch-entries`,
+  `entry-size`, `batch-size`; 429 `rate-limited`; 503 `unavailable`; 507 `session-quota`, `tenant-quota`). The fixture
+  `tests/ManagementTool.Tests/Fixtures/agent-host-hub-contract.v1.json` is byte-identical in octo-ai-services; a contract
+  test on each side pins it.
+- **One instance, own socket only (AB#11434).** Before it touches the folder the host agent takes an exclusive,
+  non-blocking `flock` on `live.lock` (0600, never removed); a second one for the same folder ends with -11 and removes
+  nothing, the first one's socket stays reachable. A stale `live.sock` of an earlier run is replaced only when lstat
+  shows a socket. On stop the host agent unlinks the socket path only when it still holds the socket this run bound
+  (same device and inode); a refused folder - open to group or others, a link, a file, another user's - is left exactly
+  as it was. An invocation the hub cancelled by a clean close answers `forwarded: null` (`live-lost`), never an EOF.
+  A persistent accept error backs off 100 ms doubling to 5 s; a message-waiting hint of another shape (not an object, no
+  string session id) is ignored with one log line, a `sentAt` that is no date string is dropped.
+- **Exit codes of `RunAgentHostLive`.** 0 stopped; -4 the identity service answered the first token request without a
+  token for another reason than a refusal (e.g. HTTP 503); -5 the identity service or the AI service could not be
+  reached or answered unexpectedly (discovery failed, connection refused); -9 no host enrolled for this context; -10 the
+  hub or the identity service refused this host (HTTP 401/403 at the connect, the hub's `host-refused`, or the identity
+  service refusing the host client with 400/401/403, also at the first token request before the socket is opened; the
+  message names the HTTP status or the hub's code); -11 another live host agent runs for this context; -12 the socket
+  folder is refused (another user's, open to group or others, a link, a file, a path over the system limit).
+- **Token scope.** A container host requests its token with scope `octo_agent_host` (AB#11225): the per-workload client
+  `octo-agent-host-workload-*` holds only that scope, which the AI service accepts on the agent host channel routes and
+  every other platform API refuses. It needs identity-services with `System.Identity.Bootstrap` 1.17.0 (the scope) and an
+  ai-services that accepts it. A machine host keeps scope `octo_api` until its own narrowing.
 - **Output and exit codes.** The four commands are in `MachineReadableOutput.CommandNames`: standard output holds only the
   result line (status: the settings JSON), log lines go to standard error. Exit codes: 0 ok, -1 invalid argument, -2
   context incomplete, -3 the AI service refused, -4 the identity service refused the host client, -5 any other refusal,

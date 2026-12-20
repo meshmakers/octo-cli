@@ -74,8 +74,8 @@ public static class GraphQlConstants
 
     /// <summary>
     ///     The CK type of a workload by runtime id: the workload methods of <c>System.Communication</c> are declared on the
-    ///     abstract <c>DeployableWorkload</c> and run through the method client of the concrete type (Adapter, AdapterPool
-    ///     or Application).
+    ///     abstract <c>DeployableWorkload</c> and run through the method client of the concrete type (Adapter, AdapterPool,
+    ///     Application or AgentHostWorkload).
     /// </summary>
     public const string GetDeployableWorkloadCkTypeById = @"
       query getDeployableWorkloadCkTypeById($rtId: OctoObjectId!) {

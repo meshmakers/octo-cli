@@ -9,6 +9,7 @@ using Meshmakers.Octo.Frontend.ManagementTool;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentHosts;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.General.Context;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHostLive;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -127,6 +128,9 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         Assert.Contains("client_id=agent-host-wks-1", token.Body);
         Assert.Contains("client_secret=" + _secret, token.Body);
         Assert.Contains("acr_values=tenant%3Aacme", token.Body);
+        // AB#11225: a machine host keeps octo_api, only the container host's workload client is narrowed
+        Assert.Contains("scope=octo_api&", token.Body + "&");
+        Assert.DoesNotContain("octo_agent_host", token.Body);
         var heartbeat = Assert.Single(_stub.Requests, r => r.Path == "/acme/v1/agentHosts/heartbeat");
         Assert.Equal("Bearer " + _token, heartbeat.Authorization);
         Assert.Equal("1.2.3", JsonNode.Parse(heartbeat.Body)!["pluginVersion"]!.GetValue<string>());
@@ -297,6 +301,14 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         Assert.Equal(0, beat.ExitCode);
         Assert.Equal(["heartbeat wl-65f0c0ffee0000000000abcd ok (Enrolled)"], beat.StdoutLines);
         Assert.Contains(_stub.Requests, r => r.Path == "/connect/token" && r.Body.Contains("client_id=agent-host-workload-2"));
+        // AB#11225: both token requests of the container host (enrol and heartbeat) ask for octo_agent_host only
+        var tokenRequests = _stub.Requests.Where(r => r.Path == "/connect/token").ToList();
+        Assert.Equal(2, tokenRequests.Count);
+        Assert.All(tokenRequests, r =>
+        {
+            Assert.Contains("scope=octo_agent_host&", r.Body + "&");
+            Assert.DoesNotContain("octo_api", r.Body);
+        });
         Assert.Empty(_store.Items);
         foreach (var path in Directory.EnumerateFiles(Path.Combine(_home, ".octo-cli"), "*", SearchOption.AllDirectories))
         {
@@ -456,6 +468,46 @@ public sealed class AgentHostEnrolmentTests : IDisposable
 
         Assert.Equal(expected, run.ExitCode);
         AssertNowhere(run, _code, _secret, _token, _containerSecret);
+    }
+
+    // ------------------------------------------------------------------ RunAgentHostLive: a refused host at the start
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, -10)]
+    [InlineData(HttpStatusCode.Forbidden, -10)]
+    [InlineData(HttpStatusCode.BadRequest, -10)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, -4)]
+    public async Task Live_IdentityRefusingTheHostAtTheStart_EndsWithMinus10_WithoutOpeningTheSocket(
+        HttpStatusCode status, int expected)
+    {
+        await EnrolMachineAsync();
+        var echo = JsonSerializer.Serialize(new { error_description = $"refused {_secret} {_token}" });
+        _stub.TokenAnswer = (status, echo);
+        var socketDir = Path.Combine("/tmp", "octo-live-t" + Guid.NewGuid().ToString("N")[..8]);
+
+        var run = await RunAsync(Live("--socket-dir", socketDir));
+
+        Assert.Equal(expected, run.ExitCode);
+        Assert.Equal(expected == -10, run.ExitCode == AgentHostLiveRunner.HostRefusedExitCode);
+        if (expected == -10)
+        {
+            // the -10 message names the HTTP status also at the start (AB#11434 AC5)
+            Assert.Contains($"identity service HTTP {(int)status}", run.All, StringComparison.Ordinal);
+        }
+
+        Assert.Single(_stub.Requests, r => r.Path == "/connect/token");
+        Assert.False(Directory.Exists(socketDir));
+        Assert.Empty(run.StdoutLines);
+        AssertNowhere(run, _secret, _token);
+    }
+
+    [Fact]
+    public async Task Live_WithoutEnrolment_EndsWithNotEnrolled_NotRefused()
+    {
+        var run = await RunAsync(Live("--socket-dir", Path.Combine("/tmp", "octo-live-t" + Guid.NewGuid().ToString("N")[..8])));
+
+        Assert.Equal(AgentHostService.NotEnrolledExitCode, run.ExitCode);
+        Assert.Empty(_stub.Requests);
     }
 
     // ------------------------------------------------------------------ abuse case: redirect, other origin, plain http
@@ -827,6 +879,16 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         {
             var command = new SendAgentHostHeartbeatCommand(l.CreateLogger<SendAgentHostHeartbeatCommand>(),
                 Options(), Contexts(), Service(), new ConsoleService());
+            command.CommandArgumentValue.ParseLayer(args);
+            return command.Execute;
+        };
+
+    private Func<ILoggerFactory, Func<Task>> Live(params string[] args) =>
+        l =>
+        {
+            var command = new RunAgentHostLiveCommand(l.CreateLogger<RunAgentHostLiveCommand>(), Options(), Contexts(),
+                new AgentHostLiveRunner(Service(), l.CreateLogger<AgentHostLiveRunner>()),
+                new ConsoleService());
             command.CommandArgumentValue.ParseLayer(args);
             return command.Execute;
         };

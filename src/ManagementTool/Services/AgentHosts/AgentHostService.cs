@@ -139,7 +139,8 @@ public sealed class AgentHostService(
         RefuseWhenEnrolled(target.ContextName);
         settingsStore.EnsureWritable(target.ContextName);
         var credential = AgentHostClientFile.Read(clientFile);
-        var token = await TokenAsync(identity, credential.ClientId, credential.ClientSecret, tenant, cancellationToken);
+        var token = await TokenAsync(identity, credential.ClientId, credential.ClientSecret, tenant, AgentHostKind.Container,
+            cancellationToken);
         var body = new JsonObject
         {
             ["hostKind"] = "Container", ["hostId"] = hostId, ["osFamily"] = machine.OsFamily,
@@ -167,11 +168,7 @@ public sealed class AgentHostService(
     public async Task<string> HeartbeatAsync(string contextName, string? clientFileOverride, string? pluginVersion,
         string diskPath, CancellationToken cancellationToken = default)
     {
-        var settings = LoadEnrolled(contextName);
-        var ai = AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL");
-        var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
-        var (clientId, secret) = await CredentialAsync(contextName, settings, clientFileOverride, cancellationToken);
-        var token = await TokenAsync(identity, clientId, secret, settings.TenantId, cancellationToken);
+        var (settings, ai, token) = await HostTokenAsync(contextName, clientFileOverride, cancellationToken);
         var body = new JsonObject
         {
             ["pluginVersion"] = CheckVersion(pluginVersion), ["capabilities"] = Capabilities(),
@@ -180,6 +177,22 @@ public sealed class AgentHostService(
         var answer = await channel.PostAsync(ai, settings.TenantId, "heartbeat", body, token, "the heartbeat",
             cancellationToken);
         return $"heartbeat {settings.WorkstationId} ok ({Text(answer, "enrolmentState") ?? "?"})";
+    }
+
+    /// <summary>
+    ///     A client-credentials token of the host bound to the context, for the host's own channels (heartbeat, live
+    ///     connection). The secret is read from the credential store or the client file for this call only and never
+    ///     leaves this method; the token is returned to the caller and must never be printed or logged.
+    /// </summary>
+    public async Task<(AgentHostSettings Settings, Uri AiServiceUrl, string Token)> HostTokenAsync(string contextName,
+        string? clientFileOverride, CancellationToken cancellationToken = default)
+    {
+        var settings = LoadEnrolled(contextName);
+        var ai = AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL");
+        var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
+        var (clientId, secret) = await CredentialAsync(contextName, settings, clientFileOverride, cancellationToken);
+        var token = await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
+        return (settings, ai, token);
     }
 
     /// <summary>
@@ -193,7 +206,7 @@ public sealed class AgentHostService(
         var settings = LoadEnrolled(contextName);
         var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
         var (clientId, secret) = await CredentialAsync(contextName, settings, null, cancellationToken);
-        return await TokenAsync(identity, clientId, secret, settings.TenantId, cancellationToken);
+        return await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
     }
 
     /// <summary>The settings of the host bound to the context (never a secret).</summary>
@@ -266,10 +279,11 @@ public sealed class AgentHostService(
     }
 
     private async Task<string> TokenAsync(Uri identity, string clientId, string secret, string tenant,
-        CancellationToken cancellationToken)
+        AgentHostKind kind, CancellationToken cancellationToken)
     {
         var tokenEndpoint = await channel.DiscoverTokenEndpointAsync(identity, cancellationToken);
-        return await channel.RequestTokenAsync(identity, tokenEndpoint, clientId, secret, tenant, cancellationToken);
+        return await channel.RequestTokenAsync(identity, tokenEndpoint, clientId, secret, tenant,
+            AgentHostChannel.ScopeFor(kind), cancellationToken);
     }
 
     private AgentHostSettings LoadEnrolled(string contextName) =>

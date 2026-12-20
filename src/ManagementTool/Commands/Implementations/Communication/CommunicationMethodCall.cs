@@ -166,8 +166,8 @@ internal sealed class CommunicationMethodCall(
         "Nothing was changed. octo-cli does not fall back to the REST endpoint.";
 
     /// <summary>
-    ///     The concrete workload type of <paramref name="workloadRtId" /> (<c>Adapter</c>, <c>AdapterPool</c> or
-    ///     <c>Application</c>): the workload methods are declared on the abstract <c>DeployableWorkload</c> and run through
+    ///     The concrete workload type of <paramref name="workloadRtId" /> (<c>Adapter</c>, <c>AdapterPool</c>,
+    ///     <c>Application</c> or <c>AgentHostWorkload</c>): the workload methods are declared on the abstract <c>DeployableWorkload</c> and run through
     ///     the client of the workload's concrete type. Read with a GraphQL query of the tenant; an unknown workload ends the
     ///     command before any write.
     /// </summary>
@@ -188,7 +188,7 @@ internal sealed class CommunicationMethodCall(
         }
 
         return ParseWorkloadKind(ckTypeId) ?? throw new ServiceClientException(
-            $"Workload '{workloadRtId}' is of type '{ckTypeId}', which is no Adapter, AdapterPool or Application.");
+            $"Workload '{workloadRtId}' is of type '{ckTypeId}', which is no Adapter, AdapterPool, Application or AgentHostWorkload.");
     }
 
     /// <summary>
@@ -215,6 +215,8 @@ internal sealed class CommunicationMethodCall(
             "Adapter" => WorkloadKind.Adapter,
             "AdapterPool" => WorkloadKind.AdapterPool,
             "Application" => WorkloadKind.Application,
+            // AB#11118 (System.Communication 4.29.0): an agent host goes through its own client, never another type's.
+            "AgentHostWorkload" => WorkloadKind.AgentHost,
             _ => null
         };
     }
@@ -227,6 +229,7 @@ internal sealed class CommunicationMethodCall(
         {
             WorkloadKind.Adapter => new RtAdapterMethodClient(tenantClient).DeployAsync(workloadRtId),
             WorkloadKind.AdapterPool => new RtAdapterPoolMethodClient(tenantClient).DeployAsync(workloadRtId),
+            WorkloadKind.AgentHost => new RtAgentHostWorkloadMethodClient(tenantClient).DeployAsync(workloadRtId),
             _ => new RtApplicationMethodClient(tenantClient).DeployAsync(workloadRtId)
         });
         return result?.Warning;
@@ -240,6 +243,7 @@ internal sealed class CommunicationMethodCall(
         {
             WorkloadKind.Adapter => new RtAdapterMethodClient(tenantClient).UndeployAsync(workloadRtId),
             WorkloadKind.AdapterPool => new RtAdapterPoolMethodClient(tenantClient).UndeployAsync(workloadRtId),
+            WorkloadKind.AgentHost => new RtAgentHostWorkloadMethodClient(tenantClient).UndeployAsync(workloadRtId),
             _ => new RtApplicationMethodClient(tenantClient).UndeployAsync(workloadRtId)
         });
     }
@@ -254,6 +258,8 @@ internal sealed class CommunicationMethodCall(
                 chartVersion),
             WorkloadKind.AdapterPool => new RtAdapterPoolMethodClient(tenantClient).SetChartVersionAsync(workloadRtId,
                 chartVersion),
+            WorkloadKind.AgentHost => new RtAgentHostWorkloadMethodClient(tenantClient).SetChartVersionAsync(
+                workloadRtId, chartVersion),
             _ => new RtApplicationMethodClient(tenantClient).SetChartVersionAsync(workloadRtId, chartVersion)
         });
     }
@@ -263,7 +269,8 @@ internal sealed class CommunicationMethodCall(
     {
         Adapter,
         AdapterPool,
-        Application
+        Application,
+        AgentHost
     }
 
     /// <summary>The fields of the workload type query.</summary>

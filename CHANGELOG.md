@@ -4,10 +4,6 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
-- AB#11411 Test: the Keychain service `octo-cli.agent-host`, the account of an enrolled Mac host and the JSON names of
-  its settings file are pinned as the contract the octo-claude-pm plugin reads, so a host enrolled with
-  `EnrolAgentHost` reports sessions through the plugin's hooks with the same Keychain item. No behaviour change.
-
 - AB#11181 New: `ServeKnowledgeMcp` (AI Services) runs a stdio MCP server for Claude Code and Codex in front of the MCP
   service of the context's tenant, replacing the Python proxy of the agent tooling. Sign-in is the user's login of the
   context, or with `--host` the client-credentials token of the agent host enrolled for the context; the token stays in
@@ -23,7 +19,49 @@ All notable changes to octo-cli are listed here. Newest first.
   uses the `OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET` fallback that would replace the interactive login. Session
   claims (session id, agent type, run target) are sent only when they match their patterns. Standard output carries
   protocol messages only; exit codes 0, -1, -2, -4 and -9, never 2.
-
+- AB#11434 Fix: `RunAgentHostLive` hardening (AB#11410 milestone M1). A refused start removes nothing: the host agent
+  unlinks only the socket it bound itself (device and inode compared), never a file in a refused folder or through a
+  link; a foreign or open folder ends with -12 and its message instead of a stack trace. One live host agent per
+  context: an exclusive lock on `live.lock`, a second one ends with -11 and the first one's socket stays. An invocation
+  the hub cancelled answers `live-lost` instead of an EOF. Hub contract v1 (shared with octo-ai-services): refusals by
+  code (`[agent-host:host-refused]` stops with -10, `[agent-host:host-check-unavailable]` is retried), `Live hub:
+  connected` only after `ConfirmAdmissionAsync`, the -10 message names the HTTP status or the hub's code; the SignalR
+  client's own reconnect uses the supervisor backoff instead of 0 s. A persistent accept error backs off; a
+  message-waiting hint of another shape is ignored. Exit codes documented as implemented (-4, -5, -9, -10, -11, -12).
+- AB#11410 New: `RunAgentHostLive` holds the enrolled agent host's one live connection to the AI service's
+  `agentHostHub` (host client token in the `Authorization` header, fetched for every connect) and an owner-only local
+  Unix socket (folder 0700 and owned by the user - a folder another user created first is refused even at 0700 -, socket
+  0600, peer user id checked) for the session publisher's redacted batches; the hub's content-free "message waiting"
+  hint creates a new, empty wake file (old entry unlinked, then O_CREAT|O_EXCL: no link followed, no file truncated). A lost hub is connected again with backoff (1 s
+  doubling to 30 s, with jitter; it starts again at 1 s only after a connection stayed up for 30 s) for as long as the
+  command runs; it exits only when stopped (0) or when the host is refused (-10), also when the refusal comes during the
+  client's own reconnect (a host revoked while its connection was lost) or at the first token request. A socket path over the system limit is refused with a message naming `--socket-dir`.
+- AB#11411 Test: the Keychain service `octo-cli.agent-host`, the account of an enrolled Mac host and the JSON names of
+  its settings file are pinned as the contract the octo-claude-pm plugin reads, so a host enrolled with
+  `EnrolAgentHost` reports sessions through the plugin's hooks with the same Keychain item. No behaviour change.
+- AB#11253 Fix: `ExportRtByDeepGraph` accepts the semicolon separated lists its help text and samples show: every value
+  of `-id` and `-far` is split on `;`, trimmed, and empty entries are dropped, so `-id "rtId1;rtId2"` and
+  `-far "roleA:Inbound;roleB:Inbound"` work (quote the list: an unquoted `;` ends the command in bash, zsh and
+  PowerShell); space separated values keep working. `-id "rtId1;rtId2"` used to fail with an unhandled
+  `FormatException`, and two `-far` rules in one value were sent as one wrong rule. An invalid RtId or follow rule now
+  ends with an error naming the value, and an `-id` or `-far` that holds only separators is refused. Help text
+  unchanged (its samples are already rendered in quotes).
+- AB#11304 New: `SavePipelineState` and `ComparePipelineState` for the pipeline state around a tenant update. Save writes
+  the enabled and deployment state of all data flows, pipelines and pipeline triggers to a JSON file (format version 1,
+  sorted, no definition and no secret; the definition only as a SHA-256 hash). Compare lists every difference, names the
+  octo-cli commands that correct it where there are any, and ends with exit code **-10** when there are differences. Both
+  change nothing in the tenant. A file of another tenant or cluster is refused unless `--sourceTenant` names its tenant.
+  Both stop when not a single item is readable (the platform hides rows from a caller without a reader role and reports no
+  error) unless `--allowEmpty` says that the tenant is empty, and when fewer items were read than the tenant counts.
+- AB#11225 Fix (tests only): the tests that redirect the console or replace the global NLog configuration (collection
+  `NLog configuration`) now run alone, after all parallel collections. A static NLog logger of a parallel test (the
+  tenant token exchange of `AuthenticationService`) wrote into the redirected console of
+  `Heartbeat_AfterEnrolment_SendsTheHostTokenFromTheStoredSecret` and turned CI 176707 (tag r3.5.114) red. A guard test
+  keeps every such test file in the collection.
+- AB#11225 New: a container agent host (`EnrolAgentHost -k Container`, `SendAgentHostHeartbeat` of a container host)
+  requests its client-credentials token with scope `octo_agent_host` instead of `octo_api`; the workload client holds only
+  that scope, which opens the agent host channel of the AI service and no other platform API. Machine hosts keep
+  `octo_api`. Needs identity-services with `System.Identity.Bootstrap` 1.17.0 and an ai-services that accepts the scope.
 - AB#11177 New: the host side of the agent host channel in octo-cli, in the AI Services group: `EnrolAgentHost`,
   `SendAgentHostHeartbeat`, `GetAgentHostStatus` and `RemoveAgentHost`. One host per context; no user sign-in needed. A
   Mac enrols with the owner's one-time code from standard input or a hidden prompt (never an argument) and keeps the host
@@ -40,7 +78,10 @@ All notable changes to octo-cli are listed here. Newest first.
   with a one-line refusal, never a stack trace. Deployments need ai-services
   `AgentHosts:AllowedHosts` and the identity `ClientProvisioning` prefix `agent-host-` (without it enrolment fails with
   502); see `docs/platform-files-and-communication.md`.
-
+- AB#11118 New: `DeployWorkload`, `UndeployWorkload` and `UpdateWorkloadChartVersion` handle an `AgentHostWorkload`
+  (System.Communication 4.29.0) through its own CK method client; before, such a workload was refused as an unknown type. Their
+  help texts name AgentHost (host client rotated on deploy, EnableAi first; revoked on undeploy). GraphQlDtos imports
+  `System.Communication-[4.29,5.0)`, the first range with `AgentHostWorkload`.
 - AB#11136 Fix: `BackfillRollup -w` exits with the documented code also when the backfill operation fails before it named
   its job: a lost outcome (`METHOD_OUTCOME_UNKNOWN`, the asset repository restarted) within the first minute exits with
   **-7** (249 on Linux and macOS), a `STREAMDATA_RECOMPUTE_FAILED` without a job id with **-6** (250). Both exited with -3.
