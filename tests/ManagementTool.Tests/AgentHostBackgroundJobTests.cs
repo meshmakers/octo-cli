@@ -360,6 +360,56 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public async Task Uninstall_OnMac_WhenBootoutSucceeds_DeletesThePlist_AndReportsUninstalled()
+    {
+        var installer = Installer(AgentHostJobPlatform.LaunchAgent);
+        Directory.CreateDirectory(Path.GetDirectoryName(installer.PlistPath(Context))!);
+        File.WriteAllText(installer.PlistPath(Context), "x");
+
+        var line = await installer.UninstallAsync(Context, Ct);
+
+        Assert.StartsWith("uninstalled io.meshmakers.octo-cli-agent-host.lane", line);
+        Assert.False(File.Exists(installer.PlistPath(Context)));
+    }
+
+    [Theory]
+    [InlineData(112)] // SSH session: "Could not find domain for user gui"
+    [InlineData(125)]
+    [InlineData(5)]
+    public async Task Uninstall_OnMac_WhenBootoutFails_KeepsThePlist_AndFailsNamingTheManualStep(int exitCode)
+    {
+        _runner.BootoutExitCode = exitCode;
+        var installer = Installer(AgentHostJobPlatform.LaunchAgent);
+        Directory.CreateDirectory(Path.GetDirectoryName(installer.PlistPath(Context))!);
+        File.WriteAllText(installer.PlistPath(Context), "x");
+
+        var error = await Assert.ThrowsAsync<ToolException>(() => installer.UninstallAsync(Context, Ct));
+
+        Assert.True(File.Exists(installer.PlistPath(Context)));
+        Assert.Contains($"exit {exitCode}", error.Message);
+        Assert.Contains("nothing was removed", error.Message);
+        Assert.Contains("logged-in desktop session", error.Message);
+        Assert.Contains($"launchctl bootout gui/{Uid}/io.meshmakers.octo-cli-agent-host.lane", error.Message);
+        Assert.DoesNotContain("uninstalled", error.Message);
+    }
+
+    [Theory]
+    [InlineData(3)] // "Boot-out failed: 3: No such process": the job was not loaded
+    [InlineData(113)]
+    public async Task Uninstall_OnMac_WhenTheJobWasNotLoaded_StillDeletesThePlist(int exitCode)
+    {
+        _runner.BootoutExitCode = exitCode;
+        var installer = Installer(AgentHostJobPlatform.LaunchAgent);
+        Directory.CreateDirectory(Path.GetDirectoryName(installer.PlistPath(Context))!);
+        File.WriteAllText(installer.PlistPath(Context), "x");
+
+        var line = await installer.UninstallAsync(Context, Ct);
+
+        Assert.StartsWith("uninstalled", line);
+        Assert.False(File.Exists(installer.PlistPath(Context)));
+    }
+
+    [Fact]
     public async Task Uninstall_OnWindows_WhenSchtasksCannotListTheTasks_FailsInsteadOfReportingNotInstalled()
     {
         _runner.QueryExitCode = 1; // e.g. access denied: the task may still be there
@@ -604,6 +654,7 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         public string? TaskXml { get; private set; }
         public string TaskList { get; set; } = string.Empty;
         public int QueryExitCode { get; set; }
+        public int BootoutExitCode { get; set; }
 
         public Task<AgentHostProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments,
             string? standardInput, CancellationToken cancellationToken = default)
@@ -624,6 +675,11 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
             if (arguments.Count > 0 && arguments[0] == "/Create")
             {
                 TaskXml = File.ReadAllText(arguments[4], Encoding.Unicode);
+            }
+
+            if (fileName == AgentHostJobInstaller.LaunchCtl && arguments.Count > 0 && arguments[0] == "bootout")
+            {
+                return Done(BootoutExitCode, string.Empty);
             }
 
             if (arguments.Count > 0 && arguments[0] == "/Query")

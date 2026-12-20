@@ -35,7 +35,7 @@ internal class UninstallAgentHostServiceCommand : Command<OctoToolOptions>
             Samples: [new CodeSample(arguments: [], description: "Remove the heartbeat job of the context in use")],
             Notes:
             [
-                "Removes only the job of this context that InstallAgentHostService created; other contexts' jobs and the jobs of the octo-claude-pm plugin stay. Without such a job it says so and exits 0; on Windows a task list that cannot be read is an error, never 'not installed'.",
+                "Removes only the job of this context that InstallAgentHostService created; other contexts' jobs and the jobs of the octo-claude-pm plugin stay. Without such a job it says so and exits 0; on Windows a task list that cannot be read is an error, never 'not installed'; on macOS a launchctl bootout that fails for another reason than 'not loaded' (for example in an SSH session) keeps the job, fails and names the manual step.",
                 "Needs no enrolment, so it also works after RemoveAgentHost. The host stays enrolled: without heartbeats Studio shows it late after 10 minutes and silent after 1 hour. RemoveAgentHost removes the host from this machine; RevokeAgentHost revokes it in the tenant."
             ]);
 

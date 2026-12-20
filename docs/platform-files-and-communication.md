@@ -308,7 +308,9 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   host (exit -1), on Linux (exit -1) and from a binary that is not `octo-cli` (exit -2). `UninstallAgentHostService`
   removes only the job of the context (never the octo-claude-pm plugin's `io.meshmakers.octo-agent-host*` jobs) and
   needs no enrolment; on Windows it lists the tasks with `schtasks /Query /FO CSV /NH` and fails when that list cannot
-  be read, instead of reporting "not installed" for a task that may still run. Child processes get only PATH and HOME (Windows: PATH, SystemRoot, USERPROFILE).
+  be read, instead of reporting "not installed" for a task that may still run; on macOS it deletes the plist only when
+  `launchctl bootout` unloaded the job or found it not loaded (exit 3 or 113) - any other failure (for example an SSH
+  session without the desktop login domain) keeps the plist, fails and names the manual step. Child processes get only PATH and HOME (Windows: PATH, SystemRoot, USERPROFILE).
 - **Live connection.** `RunAgentHostLive` (`Services/AgentHostLive/**`) runs in the foreground until stopped. It holds
   one outbound WebSocket connection to `{aiServiceUrl}/{tenant}/agentHostHub` with the host client's token in the
   `Authorization` header (never the query string; fetched again for every connect through

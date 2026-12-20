@@ -84,6 +84,12 @@ public sealed class AgentHostJobInstaller(
     /// <summary>The folder of the job logs below the home folder (macOS).</summary>
     public static readonly string[] LogFolder = ["Library", "Logs", "octo-cli-agent-host"];
 
+    /// <summary>
+    ///     Exit codes of <c>launchctl bootout</c> that mean the job was not loaded (3: no such process; 113: service not
+    ///     found on older macOS) - the plist may then be deleted.
+    /// </summary>
+    public static readonly int[] NotLoadedExitCodes = [3, 113];
+
     /// <summary>schtasks of Windows.</summary>
     public static string SchTasks => Path.Combine(Environment.SystemDirectory, "schtasks.exe");
 
@@ -122,7 +128,18 @@ public sealed class AgentHostJobInstaller(
                 var label = AgentHostJobDefinition.LaunchAgentLabel(context);
                 var plist = PlistPath(context);
                 var uid = await UidAsync(cancellationToken);
-                await runner.RunAsync(LaunchCtl, ["bootout", $"gui/{uid}/{label}"], null, cancellationToken);
+                var bootout = await runner.RunAsync(LaunchCtl, ["bootout", $"gui/{uid}/{label}"], null,
+                    cancellationToken);
+                // Only "unloaded" or "was not loaded" may go on to delete the plist. Any other failure (an SSH session
+                // without the user's GUI domain, exit 112 or 125) leaves the job running; deleting its plist then would
+                // hide a job that still sends heartbeats.
+                if (bootout.ExitCode != 0 && !NotLoadedExitCodes.Contains(bootout.ExitCode))
+                {
+                    throw new ToolException(
+                        $"launchctl could not unload {label} from gui/{uid} (exit {bootout.ExitCode}), for example in an SSH session without the desktop login; nothing was removed and the job may still run. " +
+                        $"Run UninstallAgentHostService again in a terminal of the logged-in desktop session, or there run 'launchctl bootout gui/{uid}/{label}' and delete {plist}.");
+                }
+
                 if (!File.Exists(plist))
                 {
                     return $"no background job of context '{context}' installed ({label})";
