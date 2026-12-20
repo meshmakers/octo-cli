@@ -9,7 +9,7 @@ All notable changes to octo-cli are listed here. Newest first.
   shows as online in Studio without Python: on macOS a LaunchAgent `io.meshmakers.octo-cli-agent-host.<context>`
   (loaded into the user's `gui/<uid>` domain, log `~/Library/Logs/octo-cli-agent-host/<context>.log`, refused when the
   octo-cli binary or a folder above it belongs to another user or is writable by group or others), on Windows a
-  Scheduled Task `\OctoMesh\octo-cli agent host <context>` of the current user (`InteractiveToken`, `LeastPrivilege`, no
+  Scheduled Task `\OctoMesh Agent Host <context>` in the root folder of the Task Scheduler, of the current user (`InteractiveToken`, `LeastPrivilege`, no
   administrator rights, no stored password), started through `conhost.exe --headless` so no console window opens every
   5 minutes. The job definition holds only the octo-cli path, the context name and the
   command, never a secret, code or token (`--print` shows it); install refuses without an enrolled machine host (exit

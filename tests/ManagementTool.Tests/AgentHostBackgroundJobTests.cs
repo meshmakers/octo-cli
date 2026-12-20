@@ -350,10 +350,46 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.StartsWith("no background job", await installer.UninstallAsync(Context, Ct));
 
         _runner.Calls.Clear();
+        _runner.TaskList =
+            "\"\\OctoMesh Agent Host lane2\",\"N/A\",\"Ready\"\r\n" +
+            "\"\\OctoMesh Agent Host other\",\"N/A\",\"Ready\"\r\n" +
+            "\"\\OCTOMESH AGENT HOST LANE\",\"20.12.2026 17:05:00\",\"Ready\"\r\n";
         await Installer(AgentHostJobPlatform.ScheduledTask).UninstallAsync(Context, Ct);
-        Assert.All(_runner.Calls, c => Assert.Contains("\\OctoMesh\\octo-cli agent host lane", c.Arguments));
-        Assert.Contains(_runner.Calls, c => c.Arguments.SequenceEqual(
-            ["/Delete", "/TN", "\\OctoMesh\\octo-cli agent host lane", "/F"]));
+        var delete = Assert.Single(_runner.Calls, c => c.Arguments[0] == "/Delete");
+        Assert.Equal(["/Delete", "/TN", "\\OctoMesh Agent Host lane", "/F"], delete.Arguments);
+    }
+
+    [Fact]
+    public async Task Uninstall_OnWindows_WhenSchtasksCannotListTheTasks_FailsInsteadOfReportingNotInstalled()
+    {
+        _runner.QueryExitCode = 1; // e.g. access denied: the task may still be there
+        var installer = Installer(AgentHostJobPlatform.ScheduledTask);
+
+        var error = await Assert.ThrowsAsync<ToolException>(() => installer.UninstallAsync(Context, Ct));
+
+        Assert.Contains("could not list", error.Message);
+        Assert.DoesNotContain(_runner.Calls, c => c.Arguments[0] == "/Delete");
+    }
+
+    [Fact]
+    public async Task Uninstall_OnWindows_WhenTheTaskIsNotListed_ReportsNotInstalled_AndDeletesNothing()
+    {
+        _runner.TaskList = "\"\\OctoMesh Agent Host lane-old\",\"N/A\",\"Ready\"\r\n";
+        var installer = Installer(AgentHostJobPlatform.ScheduledTask);
+
+        var line = await installer.UninstallAsync(Context, Ct);
+
+        Assert.StartsWith("no background job of context 'lane' installed", line);
+        Assert.DoesNotContain(_runner.Calls, c => c.Arguments[0] == "/Delete");
+    }
+
+    [Fact]
+    public void ScheduledTask_LiesInTheRootFolder_WhichAUserWithoutAdministratorRightsMayUse()
+    {
+        var name = AgentHostJobDefinition.TaskName("Lane");
+
+        Assert.Equal("\\OctoMesh Agent Host lane", name);
+        Assert.Equal(1, name.Count(c => c == '\\')); // no sub-folder: creating one needs administrator rights
     }
 
     // ------------------------------------------------------------------ install, Windows
@@ -366,10 +402,10 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
 
         var line = await installer.InstallAsync(Context, Ct);
 
-        Assert.StartsWith("installed \\OctoMesh\\octo-cli agent host lane", line);
+        Assert.StartsWith("installed \\OctoMesh Agent Host lane", line);
         var create = Assert.Single(_runner.Calls, c => c.Arguments[0] == "/Create");
         Assert.Equal("/TN", create.Arguments[1]);
-        Assert.Equal("\\OctoMesh\\octo-cli agent host lane", create.Arguments[2]);
+        Assert.Equal("\\OctoMesh Agent Host lane", create.Arguments[2]);
         Assert.Equal("/XML", create.Arguments[3]);
         Assert.DoesNotContain("/RU", create.Arguments);
         Assert.DoesNotContain("/RL", create.Arguments);
@@ -377,7 +413,7 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.NotNull(_runner.TaskXml);
         Assert.DoesNotContain(_secret, _runner.TaskXml);
         Assert.Equal("LeastPrivilege", XDocument.Parse(_runner.TaskXml!).Descendants(TaskNs + "RunLevel").Single().Value);
-        Assert.Contains(_runner.Calls, c => c.Arguments.SequenceEqual(["/Run", "/TN", "\\OctoMesh\\octo-cli agent host lane"]));
+        Assert.Contains(_runner.Calls, c => c.Arguments.SequenceEqual(["/Run", "/TN", "\\OctoMesh Agent Host lane"]));
         Assert.Equal(0, _store.Reads);
     }
 
@@ -566,6 +602,8 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         public List<Call> Calls { get; } = [];
         public Func<string, string?>? StatOverride { get; set; }
         public string? TaskXml { get; private set; }
+        public string TaskList { get; set; } = string.Empty;
+        public int QueryExitCode { get; set; }
 
         public Task<AgentHostProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments,
             string? standardInput, CancellationToken cancellationToken = default)
@@ -590,7 +628,7 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
 
             if (arguments.Count > 0 && arguments[0] == "/Query")
             {
-                return Done(0, string.Empty);
+                return Done(QueryExitCode, QueryExitCode == 0 ? TaskList : string.Empty);
             }
 
             return Done(0, string.Empty);

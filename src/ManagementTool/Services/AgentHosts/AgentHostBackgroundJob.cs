@@ -26,14 +26,17 @@ public enum AgentHostJobPlatform
 /// </summary>
 public static partial class AgentHostJobDefinition
 {
-    /// <summary>Seconds between two heartbeats (the AI service shows a host as offline after 15 minutes).</summary>
+    /// <summary>Seconds between two heartbeats (Studio shows a host as late after 10 minutes without one).</summary>
     public const int IntervalSeconds = 300;
 
     /// <summary>The label prefix of the LaunchAgent; the plugin's own jobs are <c>io.meshmakers.octo-agent-host*</c>.</summary>
     public const string LaunchAgentLabelPrefix = "io.meshmakers.octo-cli-agent-host.";
 
-    /// <summary>The Task Scheduler folder of the Scheduled Task.</summary>
-    public const string TaskFolder = "\\OctoMesh\\";
+    /// <summary>
+    ///     The name prefix of the Scheduled Task. The task lies in the root folder of the Task Scheduler: a user without
+    ///     administrator rights may register a task there for themselves, but may not create a new folder.
+    /// </summary>
+    public const string TaskNamePrefix = "\\OctoMesh Agent Host ";
 
     /// <summary>The command the job runs; nothing else is ever put into a definition.</summary>
     public const string HeartbeatCommand = "SendAgentHostHeartbeat";
@@ -77,7 +80,7 @@ public static partial class AgentHostJobDefinition
 
     /// <summary>The full name of the Scheduled Task of the context.</summary>
     public static string TaskName(string contextName) =>
-        $"{TaskFolder}octo-cli agent host {CheckContext(contextName)}";
+        TaskNamePrefix + CheckContext(contextName);
 
     /// <summary>
     ///     The property list of the LaunchAgent: runs the binary with <see cref="Arguments" /> at load and every

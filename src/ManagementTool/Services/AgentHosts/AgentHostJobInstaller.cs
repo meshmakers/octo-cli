@@ -134,8 +134,17 @@ public sealed class AgentHostJobInstaller(
             case AgentHostJobPlatform.ScheduledTask:
             {
                 var name = AgentHostJobDefinition.TaskName(context);
-                var query = await runner.RunAsync(SchTasks, ["/Query", "/TN", name], null, cancellationToken);
+                // List every task instead of querying the one name: schtasks answers a missing task and any other
+                // failure (access denied, a broken environment) with the same exit code, and only a real "not
+                // installed" may report success.
+                var query = await runner.RunAsync(SchTasks, ["/Query", "/FO", "CSV", "/NH"], null, cancellationToken);
                 if (query.ExitCode != 0)
+                {
+                    throw new ToolException(
+                        $"schtasks could not list the Scheduled Tasks (exit {query.ExitCode}); nothing was removed, {name} may still run.");
+                }
+
+                if (!ListsTask(query.StandardOutput, name))
                 {
                     return $"no background job of context '{context}' installed ({name})";
                 }
@@ -152,6 +161,16 @@ public sealed class AgentHostJobInstaller(
                 throw Unsupported();
         }
     }
+
+    /// <summary>
+    ///     Whether the CSV output of <c>schtasks /Query /FO CSV /NH</c> lists the task <paramref name="name" />: its first
+    ///     field, the full task name, compared without regard to case like the Task Scheduler does.
+    /// </summary>
+    internal static bool ListsTask(string csv, string name) =>
+        csv.Split('\n').Select(line => line.TrimEnd('\r'))
+            .Where(line => line.StartsWith('"'))
+            .Select(line => line[1..].Split('"', 2)[0])
+            .Any(first => string.Equals(first, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The plist file of the context's LaunchAgent.</summary>
     public string PlistPath(string context) =>
