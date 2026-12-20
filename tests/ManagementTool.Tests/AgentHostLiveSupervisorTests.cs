@@ -112,6 +112,32 @@ public sealed class AgentHostLiveSupervisorTests
     }
 
     [Fact]
+    public async Task M0HubRefusesARevokedHostAtTheAdmission_WithoutACode_StopsWithRefusal()
+    {
+        // an M0 hub (octo-ai-services before AB#11435) refuses a revoked host in OnConnectedAsync with its text only;
+        // the handshake succeeded and the admission call fails with a plain cancellation (AB#11438, octo-cli#142 review)
+        var close = new HubException(
+            "The server closed the connection with the following error: Connection closed with an error. HubException: " +
+            LiveHubContract.M0RefusalText);
+        var link = new FakeLink(Step.RefuseAdmission(close, new TaskCanceledException("connection closed")),
+            Step.ConnectAndStay());
+        var delays = 0;
+        var supervisor = new LiveHubSupervisor(link, NullLogger.Instance, (_, _) =>
+        {
+            delays++;
+            return Task.CompletedTask;
+        });
+
+        // a retry would connect again (the second step); the test then ends at once instead of hanging
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var refused = await Assert.ThrowsAsync<LiveHostRefusedException>(() =>
+            supervisor.RunAsync(_ => stop.Cancel(), stop.Token));
+        Assert.Contains("M0 hub", refused.Message);
+        Assert.Equal(1, link.Attempts);
+        Assert.Equal(0, delays);
+    }
+
+    [Fact]
     public async Task HubClosesWithAnotherError_DatabaseHiccup_IsRetried()
     {
         using var stop = new CancellationTokenSource();

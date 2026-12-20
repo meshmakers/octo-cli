@@ -210,7 +210,10 @@ public sealed class LiveHubSupervisor
                                       closed.Task
                         ? await closed.Task
                         : null;
-                    var why = LiveHubContract.CodeOf(closeReason) != null ? closeReason : e;
+                    // the close reason wins whenever it says something: a contract code, or a refusal without one (an
+                    // M0 hub refuses a revoked host with its text only, and the admission call then fails with a plain
+                    // cancellation; AB#11438, octo-cli#142 review)
+                    var why = LiveHubContract.CodeOf(closeReason) != null || IsRefusal(closeReason) ? closeReason : e;
                     StopIfRefused(why, "the hub refused this host at the admission");
                     if (!closed.Task.IsCompleted)
                     {

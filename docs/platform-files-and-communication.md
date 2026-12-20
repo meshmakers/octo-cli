@@ -319,9 +319,11 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   `entry-size`, `batch-size`; 429 `rate-limited`; 503 `unavailable`; 507 `session-quota`, `tenant-quota`). The fixture
   `tests/ManagementTool.Tests/Fixtures/agent-host-hub-contract.v1.json` is byte-identical in octo-ai-services; a contract
   test on each side pins it.
-- **One instance, own socket only (AB#11434).** Before it touches the folder the host agent takes an exclusive,
-  non-blocking `flock` on `live.lock` (0600, never removed); a second one for the same folder ends with -11 and removes
-  nothing, the first one's socket stays reachable. A stale `live.sock` of an earlier run is replaced only when lstat
+- **One instance per context, own socket only (AB#11434, AB#11438).** Before it touches the folder the host agent
+  takes an exclusive, non-blocking `flock` on the per-context lock `~/.octo-cli/agent-host-live/<context>.lock` (the
+  same for every `--socket-dir`; a context name that is no file name gets `ctx-<16 hex digits of its SHA-256>.lock`) and
+  then on `live.lock` in the folder (both 0600, never removed); a second one for the same context or the same folder
+  ends with -11 and removes nothing, the first one's socket stays reachable. A stale `live.sock` of an earlier run is replaced only when lstat
   shows a socket. On stop the host agent unlinks the socket path only when it still holds the socket this run bound
   (same device and inode); a refused folder - open to group or others, a link, a file, another user's - is left exactly
   as it was. An invocation the hub cancelled by a clean close answers `forwarded: null` (`live-lost`), never an EOF.
@@ -330,7 +332,8 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
 - **Exit codes of `RunAgentHostLive`.** 0 stopped; -4 the identity service answered the first token request without a
   token for another reason than a refusal (e.g. HTTP 503); -5 the identity service or the AI service could not be
   reached or answered unexpectedly (discovery failed, connection refused); -9 no host enrolled for this context; -10 the
-  hub or the identity service refused this host (HTTP 401/403 at the connect, the hub's `host-refused`, or the identity
+  hub or the identity service refused this host (HTTP 401/403 at the connect, the hub's `host-refused` - from an M0
+  hub without a code its refusal text, also when the admission call then fails -, or the identity
   service refusing the host client with 400/401/403, also at the first token request before the socket is opened; the
   message names the HTTP status or the hub's code); -11 another live host agent runs for this context; -12 the socket
   folder is refused (another user's, open to group or others, a link, a file, a path over the system limit).
