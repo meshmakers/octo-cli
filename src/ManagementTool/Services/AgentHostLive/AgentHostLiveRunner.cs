@@ -62,9 +62,11 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
         }
         catch (CommandExitException e) when (IsStartRefusal(e))
         {
-            logger.LogError("Live hub: the identity service refused this host at the start; stopping");
+            // the -10 message names the HTTP status here too (AB#11434 AC5), the same detail as a refusal at a reconnect
+            var detail = LiveHubSupervisor.RefusalDetail(e);
+            logger.LogError("Live hub: the identity service refused this host at the start ({Detail}); stopping", detail);
             throw new CommandExitException(HostRefusedExitCode,
-                "The identity service refused this host (revoked, not enrolled on the tenant, or its client disabled).");
+                $"The identity service refused this host ({detail}): revoked, not enrolled on the tenant, or its client disabled.");
         }
 
         var wake = new WakeFiles(directory);

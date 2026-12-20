@@ -260,6 +260,32 @@ public sealed class AgentHostLiveHardeningTests : IAsyncDisposable
         Assert.Equal("live-lost", (string?)answer["reason"]);
     }
 
+    // ---- AC2: a cleanup the file system refuses is caught and logged by type only ----
+
+    [Fact]
+    public async Task Cleanup_FolderNoLongerWritable_DisposeDoesNotThrow_LogsTypeOnly()
+    {
+        Assert.SkipUnless(Unix, "Unix sockets and file modes");
+        Assert.SkipWhen(Environment.UserName == "root", "root ignores the folder mode");
+        var folder = Path.Combine(_root, "ctx");
+        var logger = new RecordingLogger<LiveSocketServer>();
+        var server = new LiveSocketServer(folder, new LiveForwarder(new AnsweringHub(new JsonObject()), NullLogger.Instance),
+            new UnixPeer(), logger);
+        server.Start();
+        var socketPath = server.SocketPath;
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute); // 0500: unlink refused
+
+        var dispose = await Record.ExceptionAsync(async () => await server.DisposeAsync());
+
+        Assert.Null(dispose);
+        var warning = Assert.Single(logger.Entries,
+            e => e.Message.StartsWith("Live socket: the socket of this run could not be removed", StringComparison.Ordinal));
+        Assert.Equal("Live socket: the socket of this run could not be removed (UnauthorizedAccessException)", warning.Message);
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains(folder, StringComparison.Ordinal));
+        File.SetUnixFileMode(folder, Owner);
+        Assert.True(UnixFileStatus.LStat(socketPath) is { IsSocket: true });
+    }
+
     // ---- AC6: robustness ----
 
     [Fact]
