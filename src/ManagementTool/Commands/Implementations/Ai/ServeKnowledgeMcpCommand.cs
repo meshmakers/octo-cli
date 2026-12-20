@@ -121,8 +121,17 @@ internal class ServeKnowledgeMcpCommand : Command<OctoToolOptions>
                 throw new CommandExitException(-2, "The agent host of the context is enrolled in another tenant.");
             }
 
-            var problem = KnowledgeMcpEndpoints.HostClusterProblem(endpoint,
-                AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL"));
+            Uri aiServiceUrl;
+            try
+            {
+                aiServiceUrl = AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL");
+            }
+            catch (ToolException)
+            {
+                throw new CommandExitException(-2, "The AI service URL of the agent host is not usable.");
+            }
+
+            var problem = KnowledgeMcpEndpoints.HostClusterProblem(endpoint, aiServiceUrl);
             if (problem != null)
             {
                 throw new CommandExitException(-2, problem);

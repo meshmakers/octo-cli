@@ -389,8 +389,11 @@ reach the service.
   `knowledge_upsert_page`, in exactly this spelling. A `tenantId` argument (any casing) other than the context's tenant
   is refused. `knowledge_context` takes at most 20 repository names and `maxChars` 1000 to 16000 (an integer), and the
   two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is
-  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, takes `slug` and
-  `expectedVersion` only in this spelling, and passes only when `knowledge_get` answers `NotFound` or a page whose
+  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, takes only the arguments of
+  the MCP service's tool (`slug`, `title`, `sections`, `citations`, `hallucinationFlags`, `summary`, `kind`, `origin`,
+  `sourceRtIds`, `linksTo`, `changeNote`, `expectedVersion`, the run metadata and `tenantId`), each only in this
+  spelling, so a page is never addressed by anything but the checked slug (a new argument of the service is refused until
+  the proxy lists it), and passes only when `knowledge_get` answers `NotFound` or a page whose
   current status is `Draft`. That check runs over a second MCP session of the server with the same token but the claims
   of `KnowledgeMcpClaims.ForPageCheck` (no session id, agent type `octo-cli-check`), so the server never records it as a
   read of the session. A write that passes is pinned to what was checked: `expectedVersion` is set to the checked

@@ -40,6 +40,13 @@ public sealed class UserKnowledgeMcpTokenSource(
     private const string LogInAgain = "the login of the context has expired: run octo-cli -c LogIn for this context";
     private const string NotLoggedIn = "not logged in: run octo-cli -c LogIn for this context";
 
+    /// <summary>The tenant of the context when the proxy started; a renewal never serves another one.</summary>
+    private readonly string? _startTenant =
+        contextManager.GetEffectiveContext()?.OctoToolOptions.TenantId?.Trim().ToLowerInvariant();
+
+    private string? ContextTenant() =>
+        contextManager.GetEffectiveContext()?.OctoToolOptions.TenantId?.Trim().ToLowerInvariant();
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Func<DateTime> _now = now ?? (() => DateTime.Now);
 
@@ -177,6 +184,14 @@ public sealed class UserKnowledgeMcpTokenSource(
 
     private async Task<string> ForTenantAsync(string? accessToken)
     {
+        // the endpoint and the policy stay on the tenant the proxy started with: a tenant another process set on the
+        // context meanwhile (Config -tid) never gets a token exchanged for it
+        if (!string.Equals(ContextTenant(), _startTenant, StringComparison.Ordinal))
+        {
+            throw new KnowledgeMcpException(
+                "the tenant of the context changed while the proxy ran: start ServeKnowledgeMcp again");
+        }
+
         string? token;
         try
         {

@@ -42,8 +42,17 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
     /// <summary>The arguments of <c>knowledge_context</c> the policy checks, in their only accepted spelling.</summary>
     private static readonly string[] ContextArguments = ["repositories", "maxChars"];
 
-    /// <summary>The arguments of <c>knowledge_upsert_page</c> the policy checks, in their only accepted spelling.</summary>
-    private static readonly string[] UpsertArguments = ["slug", "expectedVersion"];
+    /// <summary>
+    ///     The arguments <c>knowledge_upsert_page</c> takes (the parameters of the MCP service's tool), in their only
+    ///     accepted spelling. Any other argument is refused, so a page is never addressed by anything but the checked
+    ///     <c>slug</c> (no <c>id</c>, <c>pageId</c> or similar a server might bind).
+    /// </summary>
+    private static readonly string[] UpsertArguments =
+    [
+        "slug", "title", "sections", "citations", "hallucinationFlags", "summary", "kind", "origin", "sourceRtIds",
+        "linksTo", "changeNote", "expectedVersion", "promptName", "promptVersion", "modelId", "inputTokens",
+        "outputTokens", "cost", "reviewerRounds", "latencySeconds", "runRef", "tenantId"
+    ];
 
     /// <summary>The tenant every call is bound to.</summary>
     public string TenantId { get; } = tenantId;
@@ -288,6 +297,12 @@ public sealed partial class KnowledgeMcpPolicy(string tenantId, KnowledgePageLoo
         if (ForeignState(arguments, 0))
         {
             return "knowledge_upsert_page writes Draft pages only here; Verified is a person's step";
+        }
+
+        // a page is addressed only by the checked slug: an argument the service's tool does not take is refused
+        if (arguments.FirstOrDefault(p => !UpsertArguments.Contains(p.Key, StringComparer.Ordinal)) is { Key: { } unknown })
+        {
+            return $"knowledge_upsert_page takes no argument {Shorten(unknown)} here";
         }
 
         JsonObject? page;

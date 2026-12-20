@@ -277,13 +277,30 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         var run = await RunAsync([
             Call(1, "knowledge_upsert_page", new JsonObject
             {
-                ["slug"] = "session-learned-x", ["status"] = "Draft",
-                ["sections"] = new JsonArray(new JsonObject { ["sectionContent"] = "state of the art", ["statement"] = "x" })
+                ["slug"] = "session-learned-x",
+                ["sections"] = new JsonArray(new JsonObject
+                    { ["sectionContent"] = "state of the art", ["statement"] = "x", ["status"] = "Draft" })
             })
         ]);
 
         Assert.NotNull(run.Answer(1)["result"]);
         Assert.Contains("knowledge_upsert_page", _stub.SessionCalls());
+    }
+
+    [Fact]
+    public async Task Upsert_AddressingThePageByAnotherKey_IsRefusedWithoutLookup()
+    {
+        string[] keys = ["id", "pageId", "rtId", "targetSlug", "page", "status"];
+        var lines = keys.Select((key, i) => Call(i + 1, "knowledge_upsert_page", new JsonObject
+        {
+            ["slug"] = "session-learned-x", ["title"] = "t", [key] = key == "status" ? "Draft" : "admin-index"
+        })).ToArray();
+
+        var run = await RunAsync(lines);
+
+        Assert.Empty(_stub.Requests);
+        Assert.Equal(keys.Length, run.Protocol.Count);
+        Assert.All(run.Protocol, a => Assert.Contains("takes no argument", Message(a)));
     }
 
     [Fact]
@@ -630,13 +647,14 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
     public async Task AForwardedCall_CarriesOnlyTheCheckedMembers()
     {
         await RunAsync([
-            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x"},"extra":"y"},"headers":{"Authorization":"Bearer other"},"other":1}"""
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"x"},"_meta":{"progressToken":7},"extra":"y"},"headers":{"Authorization":"Bearer other"},"other":1}"""
         ]);
 
         var request = Assert.Single(_stub.Requests);
         var body = JsonNode.Parse(request.Body)!.AsObject();
         Assert.Equal(["jsonrpc", "id", "method", "params"], body.Select(p => p.Key));
-        Assert.Equal(["name", "arguments"], body["params"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["name", "arguments", "_meta"], body["params"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(7, body["params"]!["_meta"]!["progressToken"]!.GetValue<int>()); // progress keeps working
         Assert.Equal("x", body["params"]!["arguments"]!["query"]!.GetValue<string>());
     }
 
@@ -762,6 +780,30 @@ public sealed class ServeKnowledgeMcpTests : IDisposable
         Assert.NotNull(second.Answer(2)["result"]);
         AssertStored(file, _access2, _refresh + "-other");
         AssertNoFallback();
+    }
+
+    [Fact]
+    public async Task Token_AfterATenantChangeInAnotherProcess_IsNeverUsedForTheOtherTenant()
+    {
+        UseContextFile(expired: true);
+        // the developer runs Config -tid other-tenant on the same context while the proxy refreshes its login
+        _authenticator.DuringRefresh = () =>
+        {
+            var other = new ContextManager(_home);
+            other.Load();
+            other.AddOrUpdateContext(Context, new ContextEntry
+            {
+                OctoToolOptions = new OctoToolOptions { TenantId = "other-tenant" },
+                Authentication = new OctoToolAuthenticationOptions
+                    { AccessToken = _access, RefreshToken = _refresh, AccessTokenExpiresAt = DateTime.Now.AddMinutes(-1) }
+            });
+        };
+
+        var run = await RunAsync([Call(1, "knowledge_search", new JsonObject { ["query"] = "x" })]);
+
+        Assert.Contains("tenant of the context changed", Message(Assert.Single(run.Protocol)));
+        Assert.Empty(_stub.Requests);
+        AssertNowhere(run, _access, _access2, _refresh);
     }
 
     [Fact]
