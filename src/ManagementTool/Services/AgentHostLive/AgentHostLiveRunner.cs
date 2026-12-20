@@ -18,8 +18,10 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
     public const int AlreadyRunningExitCode = -11;
 
     /// <summary>
-    ///     The exit code when the socket folder is refused (another user's, open to group or others, a link, a file, a
-    ///     path too long, or a socket path that holds something else): nothing in it was created, changed or removed.
+    ///     The exit code when the socket folder or the socket path is refused. A refused folder (another user's, open to
+    ///     group or others, a link, a file, a path too long) is left exactly as it was. A socket path that holds something
+    ///     else than a socket is refused after the lock was taken: it is left as it was, and the lock file
+    ///     <c>live.lock</c> (empty, 0600, never removed) stays in the folder.
     /// </summary>
     public const int SocketFolderRefusedExitCode = -12;
 
