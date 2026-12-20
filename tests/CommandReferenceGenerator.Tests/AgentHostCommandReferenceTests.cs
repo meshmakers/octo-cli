@@ -28,6 +28,22 @@ public class AgentHostCommandReferenceTests
     }
 
     [Fact]
+    public void RunAgentHostLive_Reference_DocumentsEveryExitCodeAndTheOneInstanceRule()
+    {
+        // AB#11434 AC8: the command reference page names the exit codes as implemented and the hub contract
+        var markdown = MarkdownRenderer.Render(Extract("RunAgentHostLive"));
+
+        foreach (var code in new[] { "-4 ", "-5 ", "-9 ", "-10 ", "-11 ", "-12 " })
+        {
+            Assert.Contains(code, markdown);
+        }
+
+        Assert.Contains("live.lock", markdown);
+        Assert.Contains("[agent-host:host-refused]", markdown);
+        Assert.Contains("socket-dir", markdown);
+    }
+
+    [Fact]
     public void EnrolAgentHost_Reference_DocumentsTheContainerOptions_AndThatTheCodeIsNeverAnArgument()
     {
         var markdown = MarkdownRenderer.Render(Extract("EnrolAgentHost"));

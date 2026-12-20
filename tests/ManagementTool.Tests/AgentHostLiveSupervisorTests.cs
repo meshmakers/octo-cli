@@ -102,7 +102,7 @@ public sealed class AgentHostLiveSupervisorTests
     {
         var refusal = new HubException(
             "The server closed the connection with the following error: Connection closed with an error. HubException: " +
-            LiveHubSupervisor.HubRefusalText);
+            LiveHubContract.M0RefusalText);
         var link = new FakeLink(Step.ConnectThenClose(refusal), Step.ConnectAndStay());
         var supervisor = new LiveHubSupervisor(link, NullLogger.Instance, (_, _) => Task.CompletedTask);
 
@@ -202,8 +202,8 @@ public sealed class AgentHostLiveSupervisorTests
     {
         // the connection is lost (sleep, redeploy); meanwhile the host is revoked, its client disabled. The SignalR client's
         // own reconnect asks for a token, identity refuses it: the policy gives up at once and the close carries the refusal.
-        var policy = new LiveHubRetryPolicy();
-        Assert.Equal(TimeSpan.Zero,
+        var policy = new LiveHubRetryPolicy(random: () => 0.5);
+        Assert.Equal(TimeSpan.FromSeconds(1),
             policy.NextRetryDelay(new RetryContext { PreviousRetryCount = 0, RetryReason = new WebSocketException("lost") }));
         Assert.Null(policy.Refusal);
         var refused = new InvalidOperationException("wrapped", new CommandExitException(exitCode, message));
@@ -227,14 +227,14 @@ public sealed class AgentHostLiveSupervisorTests
     [Fact]
     public void ReconnectPolicy_RetriesEveryTransientLossForEver()
     {
-        var policy = new LiveHubRetryPolicy();
-        var delays = new[] { 0L, 1, 2, 3, 500 }.Select(n => policy.NextRetryDelay(new RetryContext
+        var policy = new LiveHubRetryPolicy(random: () => 0.5);
+        var delays = new[] { 0L, 1, 2, 3, 4, 5, 500 }.Select(n => policy.NextRetryDelay(new RetryContext
         {
             PreviousRetryCount = n,
             RetryReason = new HttpRequestException("Service unavailable", null, HttpStatusCode.ServiceUnavailable)
-        }));
-        Assert.Equal(new TimeSpan?[] { TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10) },
-            delays);
+        })).ToList();
+        // the supervisor's backoff, never 0 s (AB#11434 AC5)
+        Assert.Equal(new[] { 1, 2, 4, 8, 16, 30, 30 }.Select(x => (TimeSpan?)TimeSpan.FromSeconds(x)), delays);
         Assert.Null(policy.Refusal);
         Assert.Null(policy.NextRetryDelay(new RetryContext
         {
@@ -283,24 +283,51 @@ public sealed class AgentHostLiveSupervisorTests
         Assert.Equal(TimeSpan.FromSeconds(30), LiveHubSupervisor.Backoff(50, 1));
     }
 
-    private sealed record Step(Exception? Throw, bool Close, Exception? CloseWith)
+    private sealed record Step(Exception? Throw, bool Close, Exception? CloseWith, Exception? AdmissionThrow = null)
     {
         public static Step Fail(Exception e) => new(e, false, null);
         public static Step ConnectThenClose(Exception? reason) => new(null, true, reason);
         public static Step ConnectAndStay() => new(null, false, null);
+
+        /// <summary>The handshake succeeds, the hub closes with <paramref name="close" /> and the admission check fails.</summary>
+        public static Step RefuseAdmission(Exception? close, Exception admission) => new(null, false, close, admission);
     }
 
     private sealed class FakeLink(params Step[] steps) : ILiveHubLink
     {
         private readonly Queue<Step> _steps = new(steps);
+        private Step? _current;
         public int Attempts { get; private set; }
+        public int Admissions { get; private set; }
+        public int Disconnects { get; private set; }
 
         public event Func<Exception?, Task>? Closed;
+
+        public async Task ConfirmAdmissionAsync(CancellationToken cancellationToken)
+        {
+            Admissions++;
+            if (_current?.AdmissionThrow is { } e)
+            {
+                if (_current.CloseWith != null && Closed is { } handler)
+                {
+                    await handler(_current.CloseWith); // the hub's close with its code reaches Closed first
+                }
+
+                throw e;
+            }
+        }
+
+        public Task DisconnectAsync()
+        {
+            Disconnects++;
+            return Task.CompletedTask;
+        }
 
         public Task ConnectOnceAsync(CancellationToken cancellationToken)
         {
             Attempts++;
             var step = _steps.Count > 0 ? _steps.Dequeue() : Step.ConnectAndStay();
+            _current = step;
             if (step.Throw != null)
             {
                 return Task.FromException(step.Throw);

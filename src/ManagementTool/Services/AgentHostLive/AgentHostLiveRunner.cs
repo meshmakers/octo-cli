@@ -14,6 +14,15 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
     /// <summary>The exit code when the hub or the identity service refuses this host (not enrolled, revoked, disabled).</summary>
     public const int HostRefusedExitCode = -10;
 
+    /// <summary>The exit code when another live host agent runs for the same context (socket folder).</summary>
+    public const int AlreadyRunningExitCode = -11;
+
+    /// <summary>
+    ///     The exit code when the socket folder is refused (another user's, open to group or others, a link, a file, a
+    ///     path too long, or a socket path that holds something else): nothing in it was created, changed or removed.
+    /// </summary>
+    public const int SocketFolderRefusedExitCode = -12;
+
     /// <summary>The default folder of the socket and the wake files: <c>~/.octo-cli/agent-host-live/&lt;context&gt;</c>.</summary>
     public static string DefaultDirectory(string contextName)
     {
@@ -68,11 +77,13 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
                 {
                     woke = wake.Touch(sessionId, receivedAt);
                 }
-                catch (Exception e) when (e is ToolException or IOException or UnauthorizedAccessException)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     // a refused folder (another user's, open to others, a link) or a wake path taken meanwhile: no wake,
-                    // the hook's regular poll still fetches the message
-                    logger.LogWarning("Message waiting {Session}: wake file not touched: {Reason}", sessionId, e.Message);
+                    // the hook's regular poll still fetches the message. One line with the reason (the tool's own
+                    // refusal text names a path, never content; other errors by type only)
+                    logger.LogWarning("Message waiting {Session}: wake file not touched: {Reason}", sessionId,
+                        e is ToolException ? e.Message : e.GetType().Name);
                     return;
                 }
 
@@ -80,8 +91,27 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
                     "Message waiting {Session}: hub sentAt {SentAt:O}, received {ReceivedAt:O}, wake file {Woke}",
                     sessionId, sentAt, receivedAt, woke ? "touched" : "refused (not a session id)");
             });
+        // a refused start removes nothing: the server unlinks only a socket it bound itself (AB#11434 AC1)
         await using var server = new LiveSocketServer(directory, new LiveForwarder(hub, logger), new UnixPeer(), logger);
-        server.Start();
+        try
+        {
+            server.Start();
+        }
+        catch (LiveHostAlreadyRunningException)
+        {
+            logger.LogError("Live socket: another live host agent runs for context {Context}; stopping", contextName);
+            throw new CommandExitException(AlreadyRunningExitCode,
+                $"Another live host agent already runs for context '{contextName}' (folder {server.Directory}); its socket stays. Stop it first.");
+        }
+        catch (Exception e) when (e is ToolException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogError("Live socket: the socket folder is refused ({Type}); stopping", e.GetType().Name);
+            throw new CommandExitException(SocketFolderRefusedExitCode,
+                e is ToolException
+                    ? e.Message
+                    : $"The socket folder {server.Directory} cannot be used ({e.GetType().Name}); pass an owner-only folder of your own with --socket-dir (-sd).");
+        }
+
         try
         {
             await new LiveHubSupervisor(hub, logger).RunAsync(first =>

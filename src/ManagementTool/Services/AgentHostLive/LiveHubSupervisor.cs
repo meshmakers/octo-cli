@@ -15,6 +15,15 @@ public interface ILiveHubLink
 
     /// <summary>One connection attempt: returns when connected, throws when the attempt failed.</summary>
     Task ConnectOnceAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Asks the hub whether it admitted this host (contract v1 <c>ConfirmAdmissionAsync</c>) right after the handshake:
+    ///     returns when admitted, throws the hub's refusal otherwise. An M0 hub without the method counts as admitted.
+    /// </summary>
+    Task ConfirmAdmissionAsync(CancellationToken cancellationToken);
+
+    /// <summary>Closes the connection from this side (after a failed admission the hub did not close itself).</summary>
+    Task DisconnectAsync();
 }
 
 /// <summary>The hub or the identity service refused this host: retrying cannot help, the host agent stops.</summary>
@@ -30,8 +39,8 @@ public sealed class LiveHostRefusedException(string reason) : Exception(reason);
 /// </summary>
 public sealed class LiveHubSupervisor
 {
-    /// <summary>The text the agent host hub closes a refused connection with (octo-ai-services AgentHostHub.ConnectionRefused).</summary>
-    public const string HubRefusalText = "only an enrolled agent host's own client connects here";
+    /// <summary>How long the supervisor waits for the hub's close reason after a failed admission check.</summary>
+    public static readonly TimeSpan CloseReasonWait = TimeSpan.FromSeconds(5);
 
     /// <summary>The longest wait between two attempts.</summary>
     public static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(30);
@@ -69,12 +78,21 @@ public sealed class LiveHubSupervisor
 
     /// <summary>
     ///     True when the exception says the host itself is refused, so a retry cannot help: HTTP 401/403 at the connect,
-    ///     the hub's refusal text, a host that is not enrolled on this machine, or a token request the identity service
-    ///     refused with 400/401/403 (a revoked or disabled host client). Network errors, timeouts, 5xx and every other
-    ///     close are not refusals.
+    ///     the hub's code <c>host-refused</c> (contract v1, <see cref="LiveHubContract" />; the M0 text without a code
+    ///     only as a fallback), a host that is not enrolled on this machine, or a token request the identity service
+    ///     refused with 400/401/403 (a revoked or disabled host client). Network errors, timeouts, 5xx, the hub's
+    ///     <c>host-check-unavailable</c> and every other close are not refusals.
     /// </summary>
     public static bool IsRefusal(Exception? exception)
     {
+        switch (LiveHubContract.ActionOf(exception))
+        {
+            case LiveHubRefusalAction.Stop:
+                return true;
+            case LiveHubRefusalAction.Retry:
+                return false;
+        }
+
         for (var e = exception; e != null; e = e.InnerException)
         {
             switch (e)
@@ -92,14 +110,55 @@ public sealed class LiveHubSupervisor
                     e.Message.Contains("(HTTP 403)", StringComparison.Ordinal):
                     return true;
             }
-
-            if (e.Message.Contains(HubRefusalText, StringComparison.Ordinal))
-            {
-                return true;
-            }
         }
 
         return false;
+    }
+
+    /// <summary>
+    ///     A short, content-free description of a refusal for the -10 message: the HTTP status of the upgrade or of the
+    ///     identity service's token answer, the hub's code, or "not enrolled". Never the exception's own text (an HTTP
+    ///     refusal text may echo request details).
+    /// </summary>
+    public static string RefusalDetail(Exception? exception)
+    {
+        var code = LiveHubContract.CodeOf(exception);
+        if (code != null)
+        {
+            return $"hub code {code}";
+        }
+
+        for (var e = exception; e != null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case HttpRequestException { StatusCode: { } status }:
+                    return $"HTTP {(int)status} at the hub connect";
+                case WebSocketException when e.Message.Contains("'401'", StringComparison.Ordinal):
+                    return "HTTP 401 at the hub connect";
+                case WebSocketException when e.Message.Contains("'403'", StringComparison.Ordinal):
+                    return "HTTP 403 at the hub connect";
+                case CommandExitException { ExitCode: AgentHosts.AgentHostService.NotEnrolledExitCode }:
+                    return "not enrolled on this machine";
+                case CommandExitException { ExitCode: AgentHosts.AgentHostChannel.AuthenticationExitCode }:
+                    foreach (var s in new[] { 400, 401, 403 })
+                    {
+                        if (e.Message.Contains($"(HTTP {s})", StringComparison.Ordinal))
+                        {
+                            return $"identity service HTTP {s}";
+                        }
+                    }
+
+                    break;
+            }
+
+            if (e.Message.Contains(LiveHubContract.M0RefusalText, StringComparison.Ordinal))
+            {
+                return "hub refusal (M0 hub)";
+            }
+        }
+
+        return "refused";
     }
 
     /// <summary>
@@ -129,13 +188,7 @@ public sealed class LiveHubSupervisor
                 }
                 catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    if (IsRefusal(e))
-                    {
-                        _logger.LogError("Live hub: this host is refused ({Type}); stopping", e.GetType().Name);
-                        throw new LiveHostRefusedException(
-                            "The agent host hub or the identity service refused this host (not enrolled, revoked, or its client disabled).");
-                    }
-
+                    StopIfRefused(e, "this host is refused at the connect");
                     var wait = Backoff(failures++, _random());
                     // the type only: an HTTP refusal text may echo request details
                     _logger.LogWarning("Live hub: connect failed ({Type}); retry in {Seconds:0.0} s", e.GetType().Name,
@@ -144,9 +197,35 @@ public sealed class LiveHubSupervisor
                     continue;
                 }
 
-                // the backoff starts again only after the connection stayed up for MaxDelay: the connect returns at the
-                // SignalR handshake, before the hub admitted the host, so a hub that closes every connection right after
-                // it (a database error in its host lookup) is retried with the growing backoff, not every second
+                // the connect returns at the SignalR handshake, before the hub admitted the host: "connected" is said only
+                // after the hub confirmed the admission (contract v1); a refused admission arrives as the hub's close,
+                // whose reason (with the code) is preferred over the failed invocation's own exception
+                try
+                {
+                    await _link.ConfirmAdmissionAsync(cancellationToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    var closeReason = await Task.WhenAny(closed.Task, Task.Delay(CloseReasonWait, cancellationToken)) ==
+                                      closed.Task
+                        ? await closed.Task
+                        : null;
+                    var why = LiveHubContract.CodeOf(closeReason) != null ? closeReason : e;
+                    StopIfRefused(why, "the hub refused this host at the admission");
+                    if (!closed.Task.IsCompleted)
+                    {
+                        await _link.DisconnectAsync(); // a connection the hub did not close is never reused
+                    }
+
+                    var wait = Backoff(failures++, _random());
+                    _logger.LogWarning("Live hub: admission not confirmed ({Reason}); retry in {Seconds:0.0} s",
+                        LiveHubContract.CodeOf(why) ?? why?.GetType().Name ?? "closed", wait.TotalSeconds);
+                    await _delay(wait, cancellationToken);
+                    continue;
+                }
+
+                // the backoff starts again only after the connection stayed up for MaxDelay, so a hub that closes every
+                // connection right after the admission is retried with the growing backoff, not every second
                 var connectedAt = _now();
                 _logger.LogInformation("Live hub: connected");
                 connected(first);
@@ -160,14 +239,7 @@ public sealed class LiveHubSupervisor
 
                 cancellationToken.ThrowIfCancellationRequested();
                 var reason = await closed.Task;
-                if (IsRefusal(reason))
-                {
-                    _logger.LogError("Live hub: the hub refused this host ({Type}); stopping",
-                        reason?.GetType().Name ?? "closed");
-                    throw new LiveHostRefusedException(
-                        "The agent host hub refused this host (not enrolled, revoked, or not its own client).");
-                }
-
+                StopIfRefused(reason, "the hub refused this host on an open connection");
                 if (_now() - connectedAt >= MaxDelay)
                 {
                     failures = 0;
@@ -183,5 +255,19 @@ public sealed class LiveHubSupervisor
                 _link.Closed -= onClosed;
             }
         }
+    }
+
+    /// <summary>Throws <see cref="LiveHostRefusedException" /> naming the HTTP status or the hub's code for a refusal.</summary>
+    private void StopIfRefused(Exception? reason, string where)
+    {
+        if (!IsRefusal(reason))
+        {
+            return;
+        }
+
+        var detail = RefusalDetail(reason);
+        _logger.LogError("Live hub: {Where} ({Detail}); stopping", where, detail);
+        throw new LiveHostRefusedException(
+            $"The agent host hub or the identity service refused this host ({detail}): not enrolled, revoked, or its client disabled.");
     }
 }
