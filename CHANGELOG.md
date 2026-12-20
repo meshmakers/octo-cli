@@ -9,7 +9,7 @@ All notable changes to octo-cli are listed here. Newest first.
   Studio and read the owner's messages, with the agent host enrolled for the context only (never the user login; not
   enrolled: nothing is sent, exit -9). `ReportAgentSession --hook claude|codex` reads the engine's hook payload from
   standard input and uses only its session id and event; standard output stays empty and no outcome exits with 2; a
-  report the server refuses writes one line to standard error and exits 0. Hook mode stays cheap on every tool call:
+  report the server refuses, or a service that cannot be reached, writes one fixed line to standard error and exits 0. Hook mode stays cheap on every tool call:
   an identical report of the same session within `--dedup-window` seconds (default 60, 0 = off) is sent only once
   (an owner-only file per session in the octo-cli folder holds only the report's hash and time), and the whole report
   gives up after `--hook-timeout` seconds (default 5) with one line on standard error and exit 0. Only

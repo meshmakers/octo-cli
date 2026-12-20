@@ -161,7 +161,9 @@ public sealed class AgentSessionHookWindow
     private void RemoveStale()
     {
         var limit = _now().UtcDateTime - StaleAfter;
-        foreach (var file in System.IO.Directory.EnumerateFiles(_directory, "*.last"))
+        // also the temporary files of a run the engine ended between write and move
+        foreach (var file in System.IO.Directory.EnumerateFiles(_directory, "*.last")
+                     .Concat(System.IO.Directory.EnumerateFiles(_directory, "*.last.*.tmp")))
         {
             if (File.GetLastWriteTimeUtc(file) < limit)
             {

@@ -613,14 +613,51 @@ public sealed class AgentSessionCommandsTests : IDisposable
         Assert.Contains($"no answer within {ReportAgentSessionCommand.DefaultHookTimeoutSeconds} s", run.Stderr);
     }
 
+    /// <summary>
+    ///     A service that cannot be reached at all (connection refused) must not fail the engine's hook either: one fixed
+    ///     line without the exception's text, nothing on standard output, exit 0.
+    /// </summary>
+    [Fact]
+    public async Task Hook_AServiceThatCannotBeReached_ExitsZero_WithOneFixedLine()
+    {
+        Enrol();
+        _stub.Dispose();
+
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Equal("ReportAgentSession: the service could not be reached; the report was given up and the hook goes on",
+            Assert.Single(run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim());
+        Assert.DoesNotContain("127.0.0.1", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(_secret, run.All, StringComparison.Ordinal);
+    }
+
+    /// <summary>A temporary state file left by a run the engine ended between write and move is removed once it is stale.</summary>
+    [Fact]
+    public async Task Hook_AStaleTemporaryStateFile_IsRemoved()
+    {
+        Enrol();
+        Directory.CreateDirectory(WindowFolder);
+        var leftover = Path.Combine(WindowFolder, $"{Guid.NewGuid()}.last.{Guid.NewGuid():N}.tmp");
+        var fresh = Path.Combine(WindowFolder, $"{Guid.NewGuid()}.last.{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(leftover, "x");
+        File.WriteAllText(fresh, "x");
+        File.SetLastWriteTimeUtc(leftover, _clock.UtcDateTime - AgentSessionHookWindow.StaleAfter - TimeSpan.FromMinutes(1));
+        File.SetLastWriteTimeUtc(fresh, _clock.UtcDateTime);
+
+        await RunAsync(Hook(ClaudePayload("UserPromptSubmit"), "--hook", "claude"));
+
+        Assert.False(File.Exists(leftover));
+        Assert.True(File.Exists(fresh));
+    }
+
     [Theory]
     [InlineData("--hook-timeout", "0")]
     [InlineData("--hook-timeout", "61")]
-    [InlineData("--hook-timeout", "-1")]
     [InlineData("--hook-timeout", "1.5")]
     [InlineData("--hook-timeout", "five")]
     [InlineData("--dedup-window", "3601")]
-    [InlineData("--dedup-window", "-1")]
     [InlineData("--dedup-window", "+60")]
     public async Task Hook_ATimeoutOrWindowOutOfRange_IsRefused_BeforeAnyCall(string option, string value)
     {
@@ -631,6 +668,20 @@ public sealed class AgentSessionCommandsTests : IDisposable
         Assert.Equal(-1, run.ExitCode);
         Assert.Empty(_stub.Requests);
         Assert.Contains(option, run.All);
+    }
+
+    /// <summary>A negative value looks like an option to the parser: it refuses the command before it runs.</summary>
+    [Theory]
+    [InlineData("--hook-timeout")]
+    [InlineData("--dedup-window")]
+    public void Hook_ANegativeTimeoutOrWindow_IsRefusedByTheParser_BeforeAnyCall(string option)
+    {
+        Enrol();
+        var create = Hook(ClaudePayload("Stop"), "--hook", "claude", option, "-1");
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+
+        Assert.Throws<Meshmakers.Common.CommandLineParser.ArgumentValueMissingException>(() => create(loggerFactory, new CapturingStreams(new StringWriter(), new StringWriter())));
+        Assert.Empty(_stub.Requests);
     }
 
     [Theory]

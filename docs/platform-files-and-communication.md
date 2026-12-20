@@ -420,13 +420,15 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   the model's context) and no outcome exits with 2 (a blocking hook error); logs and notes go to standard error.
   When the AI service refuses the report or the identity service refuses the host client, hook mode writes exactly one
   line to standard error (`ReportAgentSession: the server refused the report (code -3|-4); the hook goes on`, never the
-  service's answer or the payload) and exits 0.
+  service's answer or the payload) and exits 0. A service that cannot be reached at all (connection refused, DNS) also
+  exits 0 with one fixed line (`ReportAgentSession: the service could not be reached; the report was given up and the
+  hook goes on`, without the address or the exception text).
 - **Hook cost.** A hook fires on every tool call (PreToolUse and PostToolUse both mean Working). An identical report of
   the same session within `--dedup-window` seconds (default 60, 0 = off, at most 3600) is sent only once: no token
   request, no call, one line on standard error, exit 0. `AgentSessionHookWindow` keeps one owner-only file per session,
   `agent-sessions/<session>.last` next to `contexts.json` (folder 0700, file 0600 on Unix), with only the SHA-256 of
   the report body and the time it was about to be sent; a changed value (state, Feature, sentence ...) goes at once, a
-  Stopped report removes the file, files older than a day are removed, and an I/O problem only means the report goes.
+  Stopped report removes the file, files older than a day (and temporary files a killed run left) are removed, and an I/O problem only means the report goes.
   The time is recorded before the call, so a report that timed out or was refused is not repeated within the window
   either; not enrolled (exit -9) records nothing. The whole report (host secret, discovery, token and `PUT`) gives up
   after `--hook-timeout` seconds (default 5, 1..60) with one line on standard error

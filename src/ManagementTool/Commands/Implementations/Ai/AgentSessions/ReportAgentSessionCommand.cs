@@ -126,7 +126,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 "Status sentence and session name: one line, at most 140 (name: 80) characters, Latin letters, no URL, absolute or home path, host name, IP address, token-like run, secret shape, credential assignment, markup or command output. A sentence that breaks a rule is left out and the report goes without it; standard error names the rule, never the value.",
                 "Uses only the agent host enrolled for the context (EnrolAgentHost); never the user login of the context. With --hook, standard output stays empty.",
                 $"Hook mode is cheap on every tool call: an identical report of the same session within --dedup-window seconds (default {AgentSessionHookWindow.DefaultSeconds}) is sent only once (an owner-only file per session in the octo-cli folder holds the report's hash and time, no value), and the whole report gives up after --hook-timeout seconds (default {DefaultHookTimeoutSeconds}) with one line on standard error and exit 0.",
-                "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. With --hook a refusal of either service exits 0 and writes one line to standard error (its code, never the answer or the payload). Never 2."
+                "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. With --hook a refusal of either service, a service that cannot be reached and one that does not answer in time exit 0 and write one line to standard error (a code at most, never the answer or the payload). Never 2."
             ]);
 
     private int Seconds(IArgument argument, string name, int min, int max, int fallback)
@@ -246,6 +246,12 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 // only, never the service's answer or the payload), nothing on standard output, exit 0
                 _streams.WriteError(
                     $"ReportAgentSession: the server refused the report (code {e.ExitCode}); the hook goes on");
+            }
+            catch (ToolException)
+            {
+                // the service could not be reached (connection refused, DNS) or answered outside its contract: one fixed
+                // line without the exception's text, exit 0, so the engine shows no hook error
+                _streams.WriteError("ReportAgentSession: the service could not be reached; the report was given up and the hook goes on");
             }
 
             return;
