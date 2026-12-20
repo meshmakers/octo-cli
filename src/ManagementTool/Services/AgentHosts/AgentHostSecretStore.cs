@@ -43,7 +43,8 @@ public interface IAgentHostSecretStore
 public sealed class UnsupportedAgentHostSecretStore : IAgentHostSecretStore
 {
     private const string Refusal =
-        "No supported credential store on this platform (the macOS Keychain is supported); the host secret is never "
+        "No supported credential store on this platform (the macOS Keychain and the Windows Credential Manager are "
+        + "supported); the host secret is never "
         + "written to a file. A container host uses --kind Container with its mounted client file.";
 
     /// <inheritdoc />

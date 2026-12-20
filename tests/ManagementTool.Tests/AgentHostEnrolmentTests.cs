@@ -189,7 +189,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
     }
 
     [Fact]
-    public async Task Enrol_KindPc_IsRefusedWithMinusOne_EvenWithTheMacStore_BeforeAnythingHappens()
+    public async Task Enrol_KindPcOnAMac_IsRefusedWithMinusOne_EvenWithTheMacStore_BeforeAnythingHappens()
     {
         _console.StandardInput = _code + "\n";
         var runner = new RecordingProcessRunner();
@@ -197,7 +197,7 @@ public sealed class AgentHostEnrolmentTests : IDisposable
         var run = await RunAsync(Enrol(new MacKeychainAgentHostSecretStore(runner), "-w", "wks-1", "-k", "Pc"));
 
         Assert.Equal(-1, run.ExitCode);
-        Assert.Contains("AB#11178", run.All);
+        Assert.Contains("does not match this machine", run.All); // AB#11178: the kind names this machine's store
         Assert.Empty(runner.Calls); // no Keychain call at all
         Assert.Equal(0, _console.StandardInputReads);
         Assert.Empty(_stub.Requests);

@@ -339,7 +339,11 @@ internal static class Program
         services.AddSingleton<IAgentHostProcessRunner, AgentHostProcessRunner>();
         services.AddSingleton<IAgentHostSecretStore>(sp => OperatingSystem.IsMacOS()
             ? new MacKeychainAgentHostSecretStore(sp.GetRequiredService<IAgentHostProcessRunner>())
-            : new UnsupportedAgentHostSecretStore());
+            : OperatingSystem.IsWindows()
+                ? new WindowsCredentialAgentHostSecretStore(new NativeWindowsCredentialApi())
+                : new UnsupportedAgentHostSecretStore());
+        services.AddSingleton(_ => AgentHostJobEnvironment.Current());
+        services.AddSingleton<AgentHostJobInstaller>();
         services.AddSingleton<IAgentHostChannel>(_ => new AgentHostChannel());
         services.AddSingleton<IAgentHostMachine, AgentHostMachine>();
         services.AddSingleton<AgentHostService>();
@@ -527,6 +531,8 @@ internal static class Program
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SendAgentHostHeartbeatCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.GetAgentHostStatusCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RemoveAgentHostCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.InstallAgentHostServiceCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.UninstallAgentHostServiceCommand>();
         services.AddTransient<ICommand, ServeKnowledgeMcpCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RunAgentHostLiveCommand>();
 

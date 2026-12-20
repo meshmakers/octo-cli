@@ -10,7 +10,7 @@ public enum AgentHostKind
     /// <summary>A Mac; the host secret lives in the macOS Keychain.</summary>
     Mac,
 
-    /// <summary>A Windows or Linux PC; needs an operating-system credential store (not supported yet).</summary>
+    /// <summary>A Windows PC; the host secret lives in the Windows Credential Manager (Linux: no store, refused).</summary>
     Pc,
 
     /// <summary>A container; the host client is read from the file the operator mounts, nothing is stored.</summary>

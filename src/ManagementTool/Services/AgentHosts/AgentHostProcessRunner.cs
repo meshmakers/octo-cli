@@ -6,13 +6,14 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 public sealed record AgentHostProcessResult(int ExitCode, string StandardOutput);
 
 /// <summary>
-///     Starts the credential-store tool (macOS <c>security</c>). Injected so tests never touch a real keychain.
+///     Starts the credential-store tool (macOS <c>security</c>) and the job schedulers (<c>launchctl</c>, <c>schtasks</c>).
+///     Injected so tests never touch a real keychain or scheduler.
 /// </summary>
 public interface IAgentHostProcessRunner
 {
     /// <summary>
     ///     Runs <paramref name="fileName" /> with <paramref name="arguments" /> and writes <paramref name="standardInput" />
-    ///     (may hold a secret) to its standard input. The child gets a fixed environment (PATH and HOME only) and never the
+    ///     (may hold a secret) to its standard input. The child gets a fixed environment (PATH and HOME only; Windows: PATH, SystemRoot, USERPROFILE) and never the
     ///     environment of octo-cli. Standard output is captured into memory, standard error is discarded.
     /// </summary>
     Task<AgentHostProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, string? standardInput,
@@ -84,6 +85,15 @@ public sealed class AgentHostProcessRunner : IAgentHostProcessRunner
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         startInfo.Environment.Clear();
+        if (OperatingSystem.IsWindows())
+        {
+            // schtasks (AB#11178) needs the system folder; still nothing of octo-cli's environment
+            startInfo.Environment["PATH"] = Environment.SystemDirectory;
+            startInfo.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            startInfo.Environment["USERPROFILE"] = home;
+            return startInfo;
+        }
+
         startInfo.Environment["PATH"] = ChildPath;
         startInfo.Environment["HOME"] = home;
         return startInfo;

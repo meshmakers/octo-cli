@@ -3,7 +3,7 @@ using Meshmakers.Octo.Frontend.CommandReferenceGenerator;
 namespace Meshmakers.Octo.Frontend.CommandReferenceGenerator.Tests;
 
 /// <summary>
-///     The four host-side agent host commands (AB#11177) and ServeKnowledgeMcp (AB#11181) get a page each in the generated command reference, in the
+///     The host-side agent host commands (AB#11177, AB#11178) and ServeKnowledgeMcp (AB#11181) get a page each in the generated command reference, in the
 ///     group "AI Services": the CI step <c>devops-build/createCommandReference.ps1</c> writes them to
 ///     <c>bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/&lt;Verb&gt;.md</c>.
 ///     Runs the generator's extraction and rendering on the real command source, with the constants collected as
@@ -15,7 +15,7 @@ public class AgentHostCommandReferenceTests
         new()
         {
             "EnrolAgentHost", "SendAgentHostHeartbeat", "GetAgentHostStatus", "RemoveAgentHost", "RunAgentHostLive",
-            "ServeKnowledgeMcp"
+            "ServeKnowledgeMcp", "InstallAgentHostService", "UninstallAgentHostService"
         };
 
     [Theory]
@@ -45,6 +45,20 @@ public class AgentHostCommandReferenceTests
         Assert.Contains("live.lock", markdown);
         Assert.Contains("[agent-host:host-refused]", markdown);
         Assert.Contains("socket-dir", markdown);
+    }
+
+    [Fact]
+    public void InstallAgentHostService_Reference_DocumentsTheExitCodes_AndThatTheJobRunsAsTheUserWithoutASecret()
+    {
+        // the refusal without an enrolment is documented with its exit code
+        var markdown = MarkdownRenderer.Render(Extract("InstallAgentHostService"));
+
+        Assert.Contains("-9 ", markdown);
+        Assert.Contains("never a secret", markdown);
+        Assert.Contains("LeastPrivilege", markdown);
+        Assert.Contains("InteractiveToken", markdown);
+        Assert.Contains("never as SYSTEM", markdown);
+        Assert.Contains("io.meshmakers.octo-cli-agent-host", markdown);
     }
 
     [Fact]
