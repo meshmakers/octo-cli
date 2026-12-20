@@ -4,6 +4,26 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11181 New: `ServeKnowledgeMcp` (AI Services) runs a stdio MCP server for Claude Code and Codex in front of the MCP
+  service of the context's tenant, replacing the Python proxy of the agent tooling. Sign-in is the user's login of the
+  context, or with `--host` the client-credentials token of the agent host enrolled for the context; the token stays in
+  the octo-cli process and goes only to `<MCP service URL>/<tenant>/mcp` (https, plain http only to this machine, no
+  redirects). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; only `knowledge_search`,
+  `knowledge_get`, `knowledge_context` (at most 20 repositories, `maxChars` 1000-16000) and `knowledge_upsert_page`
+  (only Draft, only for a new page or a page whose current version is Draft, pinned with `expectedVersion` to the checked
+  version so a change between check and write is refused; `slug` and `expectedVersion` only in this spelling) reach the
+  service, never with another `tenantId`; everything else is a JSON-RPC error and is never forwarded. A case variant of a
+  JSON-RPC member (`Method`, `Params`, `Name`, `Arguments`, ...), a duplicate key at any level, a request without an id
+  and a notification with one are refused; what passes is forwarded as a new message of only the checked members. With
+  `--host` the MCP service must be exactly `mcp.<cluster>` of the host's AI service. `knowledge_upsert_page` takes only
+  the arguments of the service's tool, so a page is addressed only by the checked slug. The page check
+  before an upsert is sent without the session id and as agent type `octo-cli-check`, so it is not recorded as a read of the session.
+  The proxy keeps the context it started with for its whole run (a `UseContext` in another process does not switch it; a tenant another process sets on the context ends the call
+  with an error, never a token for that tenant). With the user login, the proxy reads the context's tokens from `contexts.json` again before every renewal and takes
+  over tokens another octo-cli process stored, writes a renewed login only over the refresh token it used, and never
+  uses the `OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET` fallback that would replace the interactive login. Session
+  claims (session id, agent type, run target) are sent only when they match their patterns. Standard output carries
+  protocol messages only; exit codes 0, -1, -2, -4 and -9, never 2.
 - AB#11438 Fix: `RunAgentHostLive` runs once per context, whatever `--socket-dir`: the lock is
   `~/.octo-cli/agent-host-live/<context>.lock` (besides `live.lock` in the folder), a second run of the same context with
   another folder ends with -11. A host an M0 hub (no contract code) refuses at the admission ends with -10 instead of

@@ -63,4 +63,21 @@ public interface IContextManager
     ///     parallel invocation working on another context does not get overwritten.
     /// </summary>
     void SaveEffectiveContext();
+
+    /// <summary>
+    ///     The login stored for context <paramref name="name" /> in the file right now, read under the cross-process lock
+    ///     (a copy of its access token, refresh token and expiry), or null when the file has no such context. A
+    ///     long-running process (ServeKnowledgeMcp) reads it before it renews a token, because another octo-cli process
+    ///     may have rotated the refresh token in the meantime.
+    /// </summary>
+    OctoToolAuthenticationOptions? ReadStoredAuthentication(string name) => null;
+
+    /// <summary>
+    ///     Stores <paramref name="accessToken" />, <paramref name="refreshToken" /> and <paramref name="expiresAt" /> for
+    ///     context <paramref name="name" />, but only when the file still holds <paramref name="expectedRefreshToken" />
+    ///     for it (compared under the cross-process lock). False, and nothing written, when another process stored other
+    ///     tokens in the meantime or the context is gone.
+    /// </summary>
+    bool TryReplaceStoredAuthentication(string name, string? expectedRefreshToken, string? accessToken,
+        string? refreshToken, DateTime? expiresAt) => false;
 }

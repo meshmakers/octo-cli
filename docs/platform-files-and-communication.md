@@ -356,6 +356,67 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   writes them to `bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/<Verb>.md`
   (`AgentHostCommandReferenceTests` renders them from the command source).
 
+## Knowledge MCP server: ServeKnowledgeMcp
+
+`ServeKnowledgeMcp` is a stdio MCP server for Claude Code, Codex and other MCP clients in front of the MCP service of the
+context's tenant (`<McpServiceUrl>/<tenant>/mcp`). Invariant: the access and refresh token exist only in the octo-cli
+process (and octo-cli's own login of the context); the session that starts it never sees them; only the knowledge tools
+reach the service.
+
+- **Sign-in.** Without `--host` the token is the user's login of the context (`LogIn`), exchanged for the context's
+  tenant like every command (`AuthenticationService.TokenForContextTenantAsync`) and renewed by
+  `UserKnowledgeMcpTokenSource`; a 401 of the service renews it once and retries once. The proxy runs for hours while
+  other octo-cli processes use the same context and may rotate its refresh token, so before every renewal it reads the
+  context's login from `contexts.json` again under the context lock (`IContextManager.ReadStoredAuthentication`): tokens
+  another process stored are taken over instead of refreshing with a refresh token that was rotated away. It refreshes
+  only while the file still holds its own tokens, writes the result only over the refresh token it used
+  (`IContextManager.TryReplaceStoredAuthentication`, compared under the lock), and after a rejected refresh reads the
+  file once more before it asks for `LogIn`. It never takes the client-credentials fallback of
+  `AuthenticationService.EnsureAuthenticated` (`OCTO_CLI_CLIENT_ID`/`OCTO_CLI_CLIENT_SECRET`), so it never replaces the
+  context's interactive login; a context without a refresh token is not renewed by the proxy. With `--host` it is a
+  client-credentials token of the agent host enrolled for the context (`AgentHostService.HostTokenAsync`, secret from the
+  Keychain or the client file only when a token is due), fetched again after 30 minutes or after a 401
+  (`HostKnowledgeMcpTokenSource`); the host must be enrolled in the context's tenant and the MCP service must be on the
+  host's cluster: its host name is exactly `mcp.<cluster>`, where `<cluster>` is the AI service's host name without its
+  first label and has at least two labels (`mcp.prod-1.octo-mesh.com` next to `ai.prod-1.octo-mesh.com`), or both are on
+  this machine.
+- **Policy** (`KnowledgeMcpPolicy`). Only `initialize`, `ping`, `tools/list`, `tools/call` and notifications pass; no
+  batches. Only JSON-RPC `2.0`; a request needs an id, a notification has none, and a message without a method passes
+  only as an answer of the client (an id and either `result` or `error`). A member that differs from `jsonrpc`, `id`,
+  `method`, `params`, `result` or `error` (or, in `tools/call` params, from `name`, `arguments` or `_meta`) only in its
+  casing is refused, and so is a message with a duplicate key at any level. What passes is never forwarded as the
+  session sent it: the proxy forwards a new message of only these members in their exact spelling (`KnowledgeMcpPolicy.Rebuild`). `tools/list` shows and `tools/call` reaches only `knowledge_search`, `knowledge_get`, `knowledge_context` and
+  `knowledge_upsert_page`, in exactly this spelling. A `tenantId` argument (any casing) other than the context's tenant
+  is refused. `knowledge_context` takes at most 20 repository names and `maxChars` 1000 to 16000 (an integer), and the
+  two arguments only in this spelling. `knowledge_upsert_page` needs a slug of lower-case words joined by hyphens, is
+  refused when any key ending in `state` or `status` (any depth) holds anything but `Draft`, takes only the arguments of
+  the MCP service's tool (`slug`, `title`, `sections`, `citations`, `hallucinationFlags`, `summary`, `kind`, `origin`,
+  `sourceRtIds`, `linksTo`, `changeNote`, `expectedVersion`, the run metadata, the scope and evidence fields
+  `scopeTeam`, `scopePerson`, `scopeRepositories`, `scopeSoftwarePart`, `scopeFeature`, `reviewBy`, `evidenceCommits`,
+  `evidenceWorkItems`, and `tenantId`), each only in this
+  spelling, so a page is never addressed by anything but the checked slug (a new argument of the service is refused until
+  the proxy lists it), and passes only when `knowledge_get` answers `NotFound` or a page whose
+  current status is `Draft`. That check runs over a second MCP session of the server with the same token but the claims
+  of `KnowledgeMcpClaims.ForPageCheck` (no session id, agent type `octo-cli-check`), so the server never records it as a
+  read of the session. A write that passes is pinned to what was checked: `expectedVersion` is set to the checked
+  Draft's `currentVersion` (a client value must equal it), or to 0 for a new page (a client value is refused there), so
+  the server refuses the write with `VersionConflict` when the page changed or was created between the check and the
+  write. Every refusal is a JSON-RPC error (`-32000`) and nothing is forwarded; a refused
+  notification is dropped.
+- **Where the token goes** (`KnowledgeMcpChannel`). Only to the tenant route built from the context's MCP service URL
+  (https, plain http only to a loopback host, no user info); no redirect is followed (a 3xx is a refusal); no cookies.
+  The host token's identity calls follow the agent host rules (token endpoint on the identity service's origin).
+- **Session claims** (`KnowledgeMcpClaims`). `X-Octo-Agent-Session-Id` (`--session-id`, else `CLAUDE_CODE_SESSION_ID`,
+  a UUID), `X-Octo-Agent-Type` (`--agent-type`, else `OCTO_AGENT_TYPE`, else `main`) and `X-Octo-Agent-Run-Target`
+  (`--run-target`, else `OCTO_AGENT_RUN_TARGET`, else `machine`); a value outside its pattern is not sent. The client
+  cannot add headers: it controls only the JSON-RPC body.
+- **Standard output.** The command is in `MachineReadableOutput.CommandNames` (banner and log lines to standard error),
+  and `KnowledgeMcpStdio` points `Console.Out` at standard error before serving, so standard output carries protocol
+  messages only. Error texts are fixed and name an HTTP status or an exception type, never a token or a response body.
+- **Exit codes.** 0 the client closed standard input; -1 an invalid argument; -2 no MCP service URL or tenant, a URL
+  that breaks the rule, a host of another tenant or cluster; -4 not logged in (without `--host`); -9 `--host` and no host
+  enrolled for the context. Never 2.
+
 ## Agent commands: CreateAgent, UpdateAgent, EnableAgent, DisableAgent, GetAgents
 
 `Ai/Agents/*AgentCommand.cs`, `GetAgentsCommand.cs`, shared part `AgentMcp.cs`.

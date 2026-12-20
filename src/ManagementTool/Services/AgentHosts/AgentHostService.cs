@@ -190,27 +190,23 @@ public sealed class AgentHostService(
         var settings = LoadEnrolled(contextName);
         var ai = AgentHostRules.CheckUrl(settings.AiServiceUrl, "The AI service URL");
         var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
-        string clientId;
-        string secret;
-        if (settings.Kind == AgentHostKind.Container)
-        {
-            var credential = AgentHostClientFile.Read(clientFileOverride ?? settings.ClientFile!);
-            (clientId, secret) = (credential.ClientId, credential.ClientSecret);
-        }
-        else
-        {
-            if (clientFileOverride != null)
-            {
-                throw new CommandExitException(-1, "--client-file is for a container host only.");
-            }
-
-            clientId = settings.ClientId ?? throw NotEnrolled(contextName, "no client id in the settings");
-            secret = await secretStore.ReadAsync(Account(contextName, settings), settings.Keychain, cancellationToken)
-                     ?? throw NotEnrolled(contextName, $"no item in {secretStore.Name}");
-        }
-
+        var (clientId, secret) = await CredentialAsync(contextName, settings, clientFileOverride, cancellationToken);
         var token = await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
         return (settings, ai, token);
+    }
+
+    /// <summary>
+    ///     A client-credentials access token of the host client bound to the context, for the knowledge MCP server
+    ///     (<c>ServeKnowledgeMcp --host</c>): the secret is read from the credential store (machine) or the client file
+    ///     (container) on this call only and goes only into the body of the token request. The caller keeps the token in
+    ///     memory; it is never printed, logged or handed to another process.
+    /// </summary>
+    public async Task<string> HostTokenAsync(string contextName, CancellationToken cancellationToken = default)
+    {
+        var settings = LoadEnrolled(contextName);
+        var identity = AgentHostRules.CheckUrl(settings.IdentityServiceUrl, "The identity service URL");
+        var (clientId, secret) = await CredentialAsync(contextName, settings, null, cancellationToken);
+        return await TokenAsync(identity, clientId, secret, settings.TenantId, settings.Kind, cancellationToken);
     }
 
     /// <summary>The settings of the host bound to the context (never a secret).</summary>
@@ -260,6 +256,26 @@ public sealed class AgentHostService(
             var reason = e is ToolException ? e.Message : $"{e.GetType().Name}.";
             throw new ToolException($"The settings file could not be written: {reason} {hint}");
         }
+    }
+
+    private async Task<(string ClientId, string Secret)> CredentialAsync(string contextName,
+        AgentHostSettings settings, string? clientFileOverride, CancellationToken cancellationToken)
+    {
+        if (settings.Kind == AgentHostKind.Container)
+        {
+            var credential = AgentHostClientFile.Read(clientFileOverride ?? settings.ClientFile!);
+            return (credential.ClientId, credential.ClientSecret);
+        }
+
+        if (clientFileOverride != null)
+        {
+            throw new CommandExitException(-1, "--client-file is for a container host only.");
+        }
+
+        var clientId = settings.ClientId ?? throw NotEnrolled(contextName, "no client id in the settings");
+        var secret = await secretStore.ReadAsync(Account(contextName, settings), settings.Keychain, cancellationToken)
+                     ?? throw NotEnrolled(contextName, $"no item in {secretStore.Name}");
+        return (clientId, secret);
     }
 
     private async Task<string> TokenAsync(Uri identity, string clientId, string secret, string tenant,
