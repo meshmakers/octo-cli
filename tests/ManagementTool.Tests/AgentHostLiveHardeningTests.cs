@@ -260,6 +260,33 @@ public sealed class AgentHostLiveHardeningTests : IAsyncDisposable
         Assert.Equal("live-lost", (string?)answer["reason"]);
     }
 
+    [Theory]
+    [InlineData(true)] // the hub stored the batch before the connection closed: the resend is a no-op there
+    [InlineData(false)] // the hub never got it: the resend is its first append
+    public async Task AfterLiveLost_TheResendAfterReconnect_IsForwardedOnceUnchanged_AndStoredExactlyOnce(bool storedBeforeClose)
+    {
+        Assert.SkipUnless(Unix, "Unix sockets and file modes");
+        var hub = new ReconnectingHub(storedBeforeClose);
+        await using var server = new LiveSocketServer(Path.Combine(_root, "ctx"), new LiveForwarder(hub, NullLogger.Instance),
+            new UnixPeer(), NullLogger.Instance);
+        server.Start();
+
+        var lost = await SendAsync(server.SocketPath, Batch());
+        Assert.Null(lost!["forwarded"]);
+        Assert.Equal("live-lost", (string?)lost["reason"]);
+        Assert.Single(hub.Invocations); // the host never replays a lost batch on its own
+
+        hub.Reconnect();
+        var resent = await SendAsync(server.SocketPath, Batch());
+
+        Assert.Equal(true, (bool?)resent!["forwarded"]);
+        Assert.Equal(1L, (long?)resent["lastSeq"]);
+        Assert.Equal(2, hub.Invocations.Count); // the lost send and the publisher's resend, nothing else
+        Assert.True(JsonNode.DeepEquals(hub.Invocations[0]["entries"], hub.Invocations[1]["entries"]),
+            "the resend reaches the hub with the publisher's sequence unchanged");
+        Assert.Equal([1L], hub.Stored);
+    }
+
     // ---- AC2: a cleanup the file system refuses is caught and logged by type only ----
 
     [Fact]
@@ -515,5 +542,57 @@ public sealed class AgentHostLiveHardeningTests : IAsyncDisposable
 
         public Task<JsonObject> AppendAsync(JsonObject batch, CancellationToken cancellationToken) =>
             Task.FromException<JsonObject>(new TaskCanceledException("Invocation canceled due to the underlying connection being closed."));
+    }
+
+    /// <summary>
+    ///     The first invocation is cancelled by a clean close (optionally after the hub stored it); after
+    ///     <see cref="Reconnect" /> the hub stores by sequence like the transcript store (octo-ai-services A9: an identical
+    ///     resend appends nothing).
+    /// </summary>
+    private sealed class ReconnectingHub(bool storedBeforeClose) : ILiveHub
+    {
+        private bool _closedOnce;
+        public List<JsonObject> Invocations { get; } = [];
+        public List<long> Stored { get; } = [];
+        public bool IsConnected => true;
+
+        public void Reconnect() => _closedOnce = true;
+
+        public Task<JsonObject> AppendAsync(JsonObject batch, CancellationToken cancellationToken)
+        {
+            Invocations.Add(batch.DeepClone().AsObject());
+            if (!_closedOnce)
+            {
+                if (storedBeforeClose)
+                {
+                    Store(batch);
+                }
+
+                return Task.FromException<JsonObject>(
+                    new TaskCanceledException("Invocation canceled due to the underlying connection being closed."));
+            }
+
+            var appended = Store(batch);
+            return Task.FromResult(new JsonObject
+            {
+                ["ok"] = true, ["status"] = 200, ["lastSeq"] = Stored.Count == 0 ? 0L : Stored[^1], ["appended"] = appended
+            });
+        }
+
+        private int Store(JsonObject batch)
+        {
+            var appended = 0;
+            foreach (var entry in batch["entries"]!.AsArray())
+            {
+                var seq = (long)entry!["seq"]!;
+                if (Stored.Count == 0 || seq > Stored[^1])
+                {
+                    Stored.Add(seq);
+                    appended++;
+                }
+            }
+
+            return appended;
+        }
     }
 }
