@@ -1,0 +1,179 @@
+using Meshmakers.Common.CommandLineParser;
+using Meshmakers.Common.CommandLineParser.Commands;
+using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentHosts;
+using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentSessions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentSessions.AgentSessionCommandSupport;
+
+namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentSessions;
+
+/// <summary>
+///     Reports the start and state of a Claude Code or Codex session to the session registry of the AI service, with the
+///     agent host enrolled for the context (never the user login). Called by the engine's command hooks
+///     (<c>--hook claude|codex</c>: the hook payload on standard input, only its session id and event are read) or with
+///     explicit options.
+/// </summary>
+internal class ReportAgentSessionCommand : Command<OctoToolOptions>
+{
+    private readonly IArgument _agentTypeArg;
+    private readonly IArgument _attachRefArg;
+    private readonly IContextManager _contextManager;
+    private readonly Func<string, string?> _environment;
+    private readonly IArgument _featureArg;
+    private readonly IArgument _hookArg;
+    private readonly IArgument _laneArg;
+    private readonly IArgument _pendingArg;
+    private readonly IArgument _permissionAnswerArg;
+    private readonly IArgument _permissionToolUseIdArg;
+    private readonly IArgument _pluginVersionArg;
+    private readonly IArgument _prArg;
+    private readonly AgentSessionService _service;
+    private readonly IArgument _sessionArg;
+    private readonly IArgument _sessionNameArg;
+    private readonly IArgument _stateArg;
+    private readonly IArgument _statusArg;
+    private readonly IArgument _stepArg;
+    private readonly IStandardStreams _streams;
+    private readonly IArgument _workstationArg;
+
+    public ReportAgentSessionCommand(ILogger<ReportAgentSessionCommand> logger, IOptions<OctoToolOptions> options,
+        IContextManager contextManager, AgentSessionService service, IStandardStreams streams,
+        Func<string, string?>? environment = null)
+        : base(logger, Constants.AiServicesGroup, "ReportAgentSession",
+            "Reports a Claude Code or Codex session's start and state to Studio with this machine's agent host (no user sign-in). Ids and states only; one guarded status sentence.",
+            options)
+    {
+        _contextManager = contextManager;
+        _service = service;
+        _streams = streams;
+        _environment = environment ?? Environment.GetEnvironmentVariable;
+        _hookArg = CommandArgumentValue.AddArgument("hk", "hook",
+            ["Read the hook payload of this engine from standard input: claude or codex. Only its session id and event are read; nothing is printed"],
+            false, 1);
+        _sessionArg = CommandArgumentValue.AddArgument("s", "session",
+            ["The session's UUID (default: CLAUDE_CODE_SESSION_ID); not with --hook"], false, 1);
+        _stateArg = CommandArgumentValue.AddArgument("st", "state",
+            ["Working, Waiting or Stopped; required without --hook, not with it"], false, 1);
+        _agentTypeArg = CommandArgumentValue.AddArgument("at", "agent-type",
+            ["main (default) or a role id (a-z, 0-9, . _ : -)"], false, 1);
+        _featureArg = CommandArgumentValue.AddArgument("f", "feature", ["The Feature the session works on, AB#<id>"],
+            false, 1);
+        _laneArg = CommandArgumentValue.AddArgument("l", "lane", ["The lane id (a-z, 0-9, -)"], false, 1);
+        _workstationArg = CommandArgumentValue.AddArgument("w", "workstation",
+            ["The workstation id (default: the enrolled host's)"], false, 1);
+        _pluginVersionArg = CommandArgumentValue.AddArgument("pv", "plugin-version",
+            ["Version (major.minor.patch) of the tool set that reports"], false, 1);
+        _stepArg = CommandArgumentValue.AddArgument("sp", "step",
+            ["Idle, Building, Testing, InReview, WaitingForCi, PrOpen or WaitingForDecision"], false, 1);
+        _prArg = CommandArgumentValue.AddArgument("pr", "pr",
+            ["The session's pull request: https://github.com/meshmakers/<repo>/pull/<n> or https://dev.azure.com/meshmakers/<project>/_git/<repo>/pullrequest/<n>"],
+            false, 1);
+        _attachRefArg = CommandArgumentValue.AddArgument("ar", "attach-ref",
+            ["The background session's short id (8 hex) or UUID"], false, 1);
+        _pendingArg = CommandArgumentValue.AddArgument("pp", "pending-permissions",
+            ["Open permission prompts of the session (0..50)"], false, 1);
+        _permissionAnswerArg = CommandArgumentValue.AddArgument("pa", "permission-answer",
+            ["The answer to one permission prompt: Allow or Deny"], false, 1);
+        _permissionToolUseIdArg = CommandArgumentValue.AddArgument("pt", "permission-tool-use-id",
+            ["The tool use id (toolu_...) the answered prompt was for"], false, 1);
+        _statusArg = CommandArgumentValue.AddArgument("ss", "status",
+            ["One plain sentence, at most 140 characters; dropped (the report still goes) when it breaks a rule"], false,
+            1);
+        _sessionNameArg = CommandArgumentValue.AddArgument("sn", "session-name",
+            ["The session's name (at most 80 characters, guarded like the status sentence); an empty value clears it"],
+            false, 1);
+    }
+
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [new CodeSampleArgument(_hookArg, "claude")],
+                    description: "In a Claude Code command hook: report the session's state from the hook payload on standard input"),
+                new CodeSample(arguments: [new CodeSampleArgument(_hookArg, "codex")],
+                    description: "In a Codex command hook"),
+                new CodeSample(
+                    arguments:
+                    [
+                        new CodeSampleArgument(_stateArg, "Working"), new CodeSampleArgument(_featureArg, "AB#1234"),
+                        new CodeSampleArgument(_stepArg, "Testing")
+                    ],
+                    description: "Report the running Claude Code session (CLAUDE_CODE_SESSION_ID) as working on a Feature")
+            ],
+            Notes:
+            [
+                "Hook events: SessionStart -> Waiting, UserPromptSubmit, PreToolUse and PostToolUse -> Working, PermissionRequest and Stop -> Waiting, SessionEnd -> Stopped; any other event reports nothing (exit 0).",
+                "Only ids and states leave the machine: agent type, state, step, Feature, lane, workstation, version, pull request URL, attach reference, permission count and answer, and two guarded free texts (status sentence, session name). The prompt, tool input and output, paths and host names of the hook payload are never read into a value.",
+                "Status sentence and session name: one line, at most 140 (name: 80) characters, Latin letters, no URL, absolute or home path, host name, IP address, token-like run, secret shape, credential assignment, markup or command output. A sentence that breaks a rule is left out and the report goes without it; standard error names the rule, never the value.",
+                "Uses only the agent host enrolled for the context (EnrolAgentHost); never the user login of the context. With --hook, standard output stays empty.",
+                "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. Never 2."
+            ]);
+
+    public override async Task Execute()
+    {
+        var contextName = AgentHostContext.Name(_contextManager);
+        var hook = Optional(CommandArgumentValue, _hookArg);
+        var given = Optional(CommandArgumentValue, _sessionArg);
+        var state = Optional(CommandArgumentValue, _stateArg);
+        string sessionId;
+        if (hook != null)
+        {
+            if (given != null || state != null)
+            {
+                throw AgentSessionRules.Refused("--session and --state come from the hook payload with --hook");
+            }
+
+            if (!_streams.IsInputRedirected)
+            {
+                throw AgentSessionRules.Refused("--hook reads the hook payload from standard input; nothing was reported");
+            }
+
+            var hookEvent = AgentSessionHook.Parse(hook, await _streams.ReadInputToEndAsync());
+            if (hookEvent.State == null)
+            {
+                _streams.WriteError("ReportAgentSession: this hook event reports no state; nothing was sent");
+                return;
+            }
+
+            sessionId = hookEvent.SessionId;
+            state = hookEvent.State;
+        }
+        else
+        {
+            sessionId = SessionId(given, _environment);
+        }
+
+        var input = new AgentSessionReportInput
+        {
+            State = state,
+            AgentType = Optional(CommandArgumentValue, _agentTypeArg),
+            Feature = Optional(CommandArgumentValue, _featureArg),
+            Lane = Optional(CommandArgumentValue, _laneArg),
+            Workstation = Optional(CommandArgumentValue, _workstationArg),
+            PluginVersion = Optional(CommandArgumentValue, _pluginVersionArg),
+            Step = Optional(CommandArgumentValue, _stepArg),
+            PullRequest = Optional(CommandArgumentValue, _prArg),
+            AttachRef = Optional(CommandArgumentValue, _attachRefArg),
+            PendingPermissions = Optional(CommandArgumentValue, _pendingArg),
+            PermissionAnswer = Optional(CommandArgumentValue, _permissionAnswerArg),
+            PermissionToolUseId = Optional(CommandArgumentValue, _permissionToolUseIdArg),
+            Status = Optional(CommandArgumentValue, _statusArg),
+            SessionName = Optional(CommandArgumentValue, _sessionNameArg)
+        };
+        // every value is checked before the host's settings are read and before anything is sent
+        var body = AgentSessionBodies.Report(input, note => _streams.WriteError("ReportAgentSession: " + note));
+        if (input.Workstation == null && AgentSessionRules.Workstation().IsMatch(_service.Host(contextName).WorkstationId))
+        {
+            body["workstationId"] = _service.Host(contextName).WorkstationId;
+        }
+
+        await _service.ReportAsync(contextName, sessionId, body);
+        if (hook == null)
+        {
+            // only checked values: the session id and the state that was sent
+            _streams.WriteOutput($"session {sessionId}: {state}");
+        }
+    }
+}

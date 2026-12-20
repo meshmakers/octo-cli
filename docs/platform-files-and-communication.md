@@ -390,6 +390,48 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   writes them to `bin/Release/documentation/technologyGuide/tools/octo-cli/command-reference/ai-services/<Verb>.md`
   (`AgentHostCommandReferenceTests` renders them from the command source).
 
+## Session registry commands: ReportAgentSession, SetAgentSessionHandover, GetAgentSessionHandover, GetAgentSessionInbox, AcknowledgeAgentSessionMessage
+
+Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`AgentSessionRules`,
+`AgentSessionBodies`, `AgentSessionHook`, `AgentSessionService`). Tests: `AgentSessionRulesTests`,
+`AgentSessionCommandsTests`.
+
+- **Channel.** The session registry of the AI service, `{AiServiceUrl}/{tenant}/v1/agentSessions`: `PUT /{session}`
+  (report), `POST /{session}/handovers`, `GET /handovers/latest` with the query `featureRef` (the Feature, escaped),
+  `GET /{session}/messages/inbox`, `POST /{session}/messages/{id}/state`. The commands call it only with the agent host
+  enrolled for the context (`AgentHostService.HostTokenAsync`: the host client's own token; the AI service gave that
+  client the role AgentSessionReporter at enrolment). There is no fallback: without an enrolment nothing is sent (exit
+  -9) and the user login of the context is never used.
+- **Invariant.** Only ids and states leave the machine. A report body holds only the keys of
+  `AgentSessionRules.BodyKeys` (publisher allow list, checked again right before the call by `CheckedBody`); every value
+  matches its closed pattern (`Checked`: the pattern and no path, URL, IPv4 address, host name or run of 24 letters and
+  digits). The two free texts, the status sentence (at most 140 characters) and the session name (at most 80), pass
+  `StatusProblem`: one line, NFKC-stable, Latin letters only, no command output, markup, absolute/home/Windows path,
+  URL, host name, IP address, token-like run, secret shape (the content guard's list, `SecretShapes`; an empty list
+  drops every sentence, fail closed) or credential assignment. A sentence that breaks a rule is left out and the report
+  goes without it; a session name is replaced by `Session name withheld`. Standard error names the rule, never the
+  value. The rules are those of the octo-claude-pm client (`agent_session.py`); the tests port its cases with the same
+  verdict.
+- **Hooks.** `ReportAgentSession --hook claude|codex` reads the hook payload of Claude Code or Codex from standard input
+  and takes only `session_id` (a UUID) and `hook_event_name` from it: SessionStart -> Waiting; UserPromptSubmit,
+  PreToolUse, PostToolUse -> Working; PermissionRequest, Stop -> Waiting; SessionEnd -> Stopped; any other event reports
+  nothing (exit 0). Prompt, tool input and output, transcript path and working directory are never read into a value.
+  In hook mode standard output stays empty (Claude Code adds the output of SessionStart and UserPromptSubmit hooks to
+  the model's context) and no outcome exits with 2 (a blocking hook error); logs and notes go to standard error.
+- **Hand-over.** `SetAgentSessionHandover` checks Feature, next action, lane, branches (`<repo>=<branch>[@<sha>]`, at
+  most 20) and work items (`AB#<id>=<State>`, at most 20). In a session the octo-claude-pm session commander started
+  (`OCTO_SESSION_COMMANDER=1` and `OCTO_SESSION_FEATURE`) only its own Feature, branch, repositories
+  (`OCTO_SESSION_REPOS`, or a real git checkout in `OCTO_SESSION_LANE_DIRS`), work items (`OCTO_SESSION_WORK_ITEMS`) and
+  lane (`OCTO_SESSION_LANE`) are accepted, and `--session` is refused. octo-cli does not write the plugin's local focus
+  file.
+- **Inbox.** `GetAgentSessionInbox` prints `{"messages":[{messageId,text,sentAt}],"refused":[ids]}`; a message is shown
+  only when its id is an object id and its text is plain text of 1 to 2000 characters with fewer than 40 line breaks,
+  without control (but line break and tab), invisible or direction-changing characters and without markup; at most 20
+  per read.
+- **Exit codes.** 0 done; -1 a value outside its rule (nothing was sent); -9 not enrolled (nothing was sent); -3 the AI
+  service refused; -4 the identity service refused the host client; -13 `GetAgentSessionHandover`: no hand-over yet.
+  Never 2. Standard output is machine readable (`MachineReadableOutput`).
+
 ## Knowledge MCP server: ServeKnowledgeMcp
 
 `ServeKnowledgeMcp` is a stdio MCP server for Claude Code, Codex and other MCP clients in front of the MCP service of the

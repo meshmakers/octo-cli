@@ -35,6 +35,15 @@ public interface IAgentHostChannel
     /// </summary>
     Task<JsonObject> PostAsync(Uri aiServiceUrl, string tenantId, string path, JsonObject body, string? accessToken,
         string what, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Sends <paramref name="method" /> to <c>{AiServiceUrl}/{tenant}/v1/{resourcePath}</c> with the host's token and
+    ///     returns the status and the parsed answer (null when it is empty or no JSON), success or not; the caller decides
+    ///     what a refusal means. Used by the session registry (<c>agentSessions</c>); <paramref name="resourcePath" /> is
+    ///     built from checked values only.
+    /// </summary>
+    Task<(int Status, JsonNode? Answer)> SendAsync(HttpMethod method, Uri aiServiceUrl, string tenantId,
+        string resourcePath, JsonObject? body, string accessToken, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc cref="IAgentHostChannel" />
@@ -154,6 +163,24 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         var detail = AgentHostValues.Safe(Member(node, "detail"));
         throw new CommandExitException(ServiceExitCode,
             $"The AI service refused {what} (HTTP {(int)status})" + (detail != null ? $": {detail}" : "."));
+    }
+
+    /// <inheritdoc />
+    public async Task<(int Status, JsonNode? Answer)> SendAsync(HttpMethod method, Uri aiServiceUrl, string tenantId,
+        string resourcePath, JsonObject? body, string accessToken, CancellationToken cancellationToken = default)
+    {
+        var endpoint = new Uri(
+            $"{aiServiceUrl.ToString().TrimEnd('/')}/{Uri.EscapeDataString(tenantId)}/v1/{resourcePath.TrimStart('/')}");
+        using var request = new HttpRequestMessage(method, endpoint);
+        if (body != null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
+
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var (status, node) = await SendAsync(request, aiServiceUrl, "the AI service", cancellationToken);
+        return ((int)status, node);
     }
 
     /// <summary>

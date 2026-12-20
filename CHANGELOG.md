@@ -4,6 +4,16 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11179 New: `ReportAgentSession`, `SetAgentSessionHandover`, `GetAgentSessionHandover`, `GetAgentSessionInbox` and
+  `AcknowledgeAgentSessionMessage` (AI Services) report a Claude Code or Codex session's start, state and hand-over to
+  Studio and read the owner's messages, with the agent host enrolled for the context only (never the user login; not
+  enrolled: nothing is sent, exit -9). `ReportAgentSession --hook claude|codex` reads the engine's hook payload from
+  standard input and uses only its session id and event; standard output stays empty and no outcome exits with 2. Only
+  ids and states leave the machine (publisher allow list, closed pattern per field); the status sentence and the
+  session name pass the same guard as the octo-claude-pm client (140/80 characters, no URL, path, host, IP, token-like
+  value, secret shape, credential assignment, markup or command output) and are left out, never sent, when they break
+  a rule. `GetAgentSessionHandover` exits -13 when the Feature has no hand-over yet.
+
 - AB#11178 New: `InstallAgentHostService` / `UninstallAgentHostService` (AI Services) install and remove a user-level
   background job that sends the heartbeat of the agent host of the context at login and every 5 minutes, so the host
   shows as online in Studio without Python: on macOS a LaunchAgent `io.meshmakers.octo-cli-agent-host.<context>`
