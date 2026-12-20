@@ -38,6 +38,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- a real SignalR hub on loopback for the live host agent's refusal hand-over tests (AB#11434 AC5) -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\*.json.gz" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

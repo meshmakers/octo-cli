@@ -1,0 +1,46 @@
+{
+  "contract": "agentHostHub refusal codes",
+  "version": 1,
+  "workItems": ["AB#11434", "AB#11435"],
+  "note": "Byte-identical copy in octo-ai-services (tests/AiServices.IntegrationTests/AgentHostLive/Fixtures) and octo-cli (tests/ManagementTool.Tests/Fixtures). Change both in one go; a new code or reason is version 2.",
+  "connection": {
+    "format": "[agent-host:{code}] {text}",
+    "pattern": "\\[agent-host:([a-z][a-z-]*)\\]",
+    "admissionMethod": "ConfirmAdmissionAsync",
+    "admissionProtocol": 1,
+    "codes": [
+      {
+        "code": "host-refused",
+        "text": "only an enrolled agent host's own client connects here",
+        "retry": false
+      },
+      {
+        "code": "host-check-unavailable",
+        "text": "the agent host hub cannot check this host now; try again later",
+        "retry": true
+      }
+    ]
+  },
+  "batch": {
+    "reasons": [
+      { "status": 400, "reason": "invalid" },
+      { "status": 403, "reason": "no-caller" },
+      { "status": 403, "reason": "tenant" },
+      { "status": 403, "reason": "disabled" },
+      { "status": 403, "reason": "not-publisher" },
+      { "status": 403, "reason": "not-enrolled" },
+      { "status": 403, "reason": "publishing-off" },
+      { "status": 404, "reason": "not-found" },
+      { "status": 409, "reason": "gap" },
+      { "status": 409, "reason": "conflict" },
+      { "status": 409, "reason": "session-ended" },
+      { "status": 413, "reason": "batch-entries" },
+      { "status": 413, "reason": "entry-size" },
+      { "status": 413, "reason": "batch-size" },
+      { "status": 429, "reason": "rate-limited" },
+      { "status": 503, "reason": "unavailable" },
+      { "status": 507, "reason": "session-quota" },
+      { "status": 507, "reason": "tenant-quota" }
+    ]
+  }
+}

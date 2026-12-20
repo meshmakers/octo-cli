@@ -4,6 +4,15 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11434 Fix: `RunAgentHostLive` hardening (AB#11410 milestone M1). A refused start removes nothing: the host agent
+  unlinks only the socket it bound itself (device and inode compared), never a file in a refused folder or through a
+  link; a foreign or open folder ends with -12 and its message instead of a stack trace. One live host agent per
+  context: an exclusive lock on `live.lock`, a second one ends with -11 and the first one's socket stays. An invocation
+  the hub cancelled answers `live-lost` instead of an EOF. Hub contract v1 (shared with octo-ai-services): refusals by
+  code (`[agent-host:host-refused]` stops with -10, `[agent-host:host-check-unavailable]` is retried), `Live hub:
+  connected` only after `ConfirmAdmissionAsync`, the -10 message names the HTTP status or the hub's code; the SignalR
+  client's own reconnect uses the supervisor backoff instead of 0 s. A persistent accept error backs off; a
+  message-waiting hint of another shape is ignored. Exit codes documented as implemented (-4, -5, -9, -10, -11, -12).
 - AB#11410 New: `RunAgentHostLive` holds the enrolled agent host's one live connection to the AI service's
   `agentHostHub` (host client token in the `Authorization` header, fetched for every connect) and an owner-only local
   Unix socket (folder 0700 and owned by the user - a folder another user created first is refused even at 0700 -, socket

@@ -304,12 +304,36 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   connected again by `LiveHubSupervisor` with backoff, 1 s doubling to 30 s with up to 20 % jitter, for as long as the
   command runs; the backoff starts again at 1 s only after a connection stayed up for 30 s, so a hub that closes every
   connection right after the handshake (e.g. its database is down) is not retried every second. Meanwhile the socket
-  answers `forwarded: false` and the publisher uses REST. The command ends only when stopped (exit 0) or when the host
-  is refused (exit -10: HTTP 401/403 at the connect, the hub's refusal of a host that is not enrolled or revoked, or the
-  identity service refusing the host client with 400/401/403, also at the first token request before the socket is
-  opened; no local enrolment ends with -9, an identity service that fails otherwise with -4). The SignalR client's own reconnect after a lost
-  connection (0, 2, 5, then every 10 s, `LiveHubRetryPolicy`) gives up on such a refusal too - a host revoked while its
-  connection was lost ends with -10 at its first reconnect, it never retries for ever.
+  answers `forwarded: false` and the publisher uses REST. The SignalR client's own reconnect after a lost connection
+  (`LiveHubRetryPolicy`) uses the same backoff, never 0 s, and its count restarts only after a connection stayed
+  admitted for 30 s, so a hub that drops the connection after every handshake is retried with the growing backoff; it
+  gives up on a refusal too - a host revoked while its connection was lost ends with -10 at its first reconnect.
+- **Hub contract v1 (AB#11434, AB#11435).** The hub's refusals are recognised by their code, never by free text: a hub
+  error holding `[agent-host:host-refused]` stops the host agent (-10), `[agent-host:host-check-unavailable]` (the hub
+  could not check the host, the HTTP equivalent of 503) is retried with the backoff, an unknown code is retried; the
+  milestone-0 text without a code still stops it (fallback for an M0 hub). After the handshake the host agent invokes
+  `ConfirmAdmissionAsync` and logs `Live hub: connected` (and prints its stdout line) only after the hub answered
+  `{admitted: true, protocol: 1}`; an M0 hub without that method counts as admitted with one log line. Batch answers
+  carry `status` and one `reason` of a fixed list (400 `invalid`; 403 `no-caller`, `tenant`, `disabled`, `not-publisher`,
+  `not-enrolled`, `publishing-off`; 404 `not-found`; 409 `gap`, `conflict`, `session-ended`; 413 `batch-entries`,
+  `entry-size`, `batch-size`; 429 `rate-limited`; 503 `unavailable`; 507 `session-quota`, `tenant-quota`). The fixture
+  `tests/ManagementTool.Tests/Fixtures/agent-host-hub-contract.v1.json` is byte-identical in octo-ai-services; a contract
+  test on each side pins it.
+- **One instance, own socket only (AB#11434).** Before it touches the folder the host agent takes an exclusive,
+  non-blocking `flock` on `live.lock` (0600, never removed); a second one for the same folder ends with -11 and removes
+  nothing, the first one's socket stays reachable. A stale `live.sock` of an earlier run is replaced only when lstat
+  shows a socket. On stop the host agent unlinks the socket path only when it still holds the socket this run bound
+  (same device and inode); a refused folder - open to group or others, a link, a file, another user's - is left exactly
+  as it was. An invocation the hub cancelled by a clean close answers `forwarded: null` (`live-lost`), never an EOF.
+  A persistent accept error backs off 100 ms doubling to 5 s; a message-waiting hint of another shape (not an object, no
+  string session id) is ignored with one log line, a `sentAt` that is no date string is dropped.
+- **Exit codes of `RunAgentHostLive`.** 0 stopped; -4 the identity service answered the first token request without a
+  token for another reason than a refusal (e.g. HTTP 503); -5 the identity service or the AI service could not be
+  reached or answered unexpectedly (discovery failed, connection refused); -9 no host enrolled for this context; -10 the
+  hub or the identity service refused this host (HTTP 401/403 at the connect, the hub's `host-refused`, or the identity
+  service refusing the host client with 400/401/403, also at the first token request before the socket is opened; the
+  message names the HTTP status or the hub's code); -11 another live host agent runs for this context; -12 the socket
+  folder is refused (another user's, open to group or others, a link, a file, a path over the system limit).
 - **Token scope.** A container host requests its token with scope `octo_agent_host` (AB#11225): the per-workload client
   `octo-agent-host-workload-*` holds only that scope, which the AI service accepts on the agent host channel routes and
   every other platform API refuses. It needs identity-services with `System.Identity.Bootstrap` 1.17.0 (the scope) and an

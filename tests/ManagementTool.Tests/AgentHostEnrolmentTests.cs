@@ -489,6 +489,12 @@ public sealed class AgentHostEnrolmentTests : IDisposable
 
         Assert.Equal(expected, run.ExitCode);
         Assert.Equal(expected == -10, run.ExitCode == AgentHostLiveRunner.HostRefusedExitCode);
+        if (expected == -10)
+        {
+            // the -10 message names the HTTP status also at the start (AB#11434 AC5)
+            Assert.Contains($"identity service HTTP {(int)status}", run.All, StringComparison.Ordinal);
+        }
+
         Assert.Single(_stub.Requests, r => r.Path == "/connect/token");
         Assert.False(Directory.Exists(socketDir));
         Assert.Empty(run.StdoutLines);

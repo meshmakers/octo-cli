@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 
@@ -39,15 +40,14 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
             .Build();
         _connection.On<JsonElement>(MessageWaitingMethod, envelope =>
         {
-            var sessionId = envelope.TryGetProperty("sessionId", out var sid) && sid.ValueKind == JsonValueKind.String
-                ? sid.GetString()
-                : null;
-            DateTime? sentAt = envelope.TryGetProperty("sentAt", out var at) && at.TryGetDateTime(out var t)
-                ? t.ToUniversalTime()
-                : null;
-            if (sessionId != null)
+            if (ParseMessageWaiting(envelope) is var (sessionId, sentAt))
             {
                 onMessageWaiting(sessionId, sentAt);
+            }
+            else
+            {
+                _logger.LogWarning("Live hub: a message-waiting hint of an unknown shape was ignored ({Kind})",
+                    envelope.ValueKind);
             }
         });
         _connection.Reconnecting += e =>
@@ -55,10 +55,21 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
             _logger.LogWarning("Live hub: connection lost ({Type}); reconnecting", e?.GetType().Name ?? "closed");
             return Task.CompletedTask;
         };
-        _connection.Reconnected += _ =>
+        _connection.Reconnected += async _ =>
         {
-            _logger.LogInformation("Live hub: reconnected");
-            return Task.CompletedTask;
+            // the client's own reconnect: the hub ran its admission again; say so only once it confirmed it
+            try
+            {
+                await ConfirmAdmissionAsync(CancellationToken.None);
+                _retry.MarkConnected();
+                _logger.LogInformation("Live hub: reconnected");
+            }
+            catch (Exception e)
+            {
+                // a refusal closes the connection; the close reaches LiveHubSupervisor with the hub's code
+                _logger.LogWarning("Live hub: reconnected, admission not confirmed ({Reason})",
+                    LiveHubContract.CodeOf(e) ?? e.GetType().Name);
+            }
         };
         // a close the client does not reconnect from itself (the hub closed it, e.g. at a restart or a refusal), or the
         // client's own reconnect gave up on a refused host: LiveHubSupervisor connects again or stops on a refusal
@@ -103,21 +114,81 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
     public Task ConnectOnceAsync(CancellationToken cancellationToken) => _connection.StartAsync(cancellationToken);
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
+    public async Task ConfirmAdmissionAsync(CancellationToken cancellationToken)
+    {
+        JsonElement answer;
+        try
+        {
+            answer = await _connection.InvokeAsync<JsonElement>(LiveHubContract.AdmissionMethod, cancellationToken);
+        }
+        catch (HubException e) when (e.Message.Contains("Method does not exist", StringComparison.Ordinal))
+        {
+            // an M0 hub: it admitted the host before the handshake answer could be used, as M0 always did
+            _logger.LogInformation("Live hub: this hub has no admission check (milestone 0); taken as admitted");
+            _retry.MarkConnected();
+            return;
+        }
 
+        if (answer.ValueKind != JsonValueKind.Object ||
+            !answer.TryGetProperty("admitted", out var admitted) || admitted.ValueKind != JsonValueKind.True)
+        {
+            throw new HubException($"[agent-host:{LiveHubContract.HostRefused}] the hub did not confirm the admission");
+        }
+
+        _retry.MarkConnected();
+    }
+
+    /// <inheritdoc />
+    public Task DisconnectAsync() => _connection.StopAsync();
+
+    /// <summary>
+    ///     The session id and send time of a message-waiting hint, or <c>null</c> for any other shape (not an object, no
+    ///     string session id); a <c>sentAt</c> that is no string or no date is dropped, never thrown on.
+    /// </summary>
+    public static (string SessionId, DateTime? SentAt)? ParseMessageWaiting(JsonElement envelope)
+    {
+        if (envelope.ValueKind != JsonValueKind.Object ||
+            !envelope.TryGetProperty("sessionId", out var sid) || sid.ValueKind != JsonValueKind.String ||
+            sid.GetString() is not { } sessionId)
+        {
+            return null;
+        }
+
+        DateTime? sentAt = envelope.TryGetProperty("sentAt", out var at) && at.ValueKind == JsonValueKind.String &&
+                           at.TryGetDateTime(out var t)
+            ? t.ToUniversalTime()
+            : null;
+        return (sessionId, sentAt);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
 }
 
 /// <summary>
-///     The SignalR client's own reconnect after a lost connection (network loss, sleep, a restarted AI service): 0, 2, 5,
-///     then every 10 s, for as long as the host is not refused. When the last attempt failed because the host is refused
+///     The SignalR client's own reconnect after a lost connection (network loss, sleep, a restarted AI service), with
+///     the supervisor's backoff (<see cref="LiveHubSupervisor.Backoff" />: 1 s doubling to 30 s with jitter, never 0 s).
+///     The count of failures in a row restarts only after a connection stayed admitted for
+///     <see cref="LiveHubSupervisor.MaxDelay" />, so a hub that drops the connection after every handshake is retried
+///     with the growing backoff (AB#11434 AC5). When the last attempt failed because the host is refused
 ///     (<see cref="LiveHubSupervisor.IsRefusal" />: a revoked or disabled host client at the token request, 401/403 at the
-///     upgrade, the hub's refusal) it gives up, keeps that reason in <see cref="Refusal" />, and the close reaches
-///     <see cref="LiveHubSupervisor" /> with it, which ends the host agent (exit -10) instead of retrying for ever.
+///     upgrade, the hub's code host-refused) it gives up, keeps that reason in <see cref="Refusal" />, and the close
+///     reaches <see cref="LiveHubSupervisor" /> with it, which ends the host agent (exit -10) instead of retrying for ever.
 /// </summary>
-public sealed class LiveHubRetryPolicy : IRetryPolicy
+/// <param name="now">Test seam of the clock.</param>
+/// <param name="random">Test seam of the jitter.</param>
+public sealed class LiveHubRetryPolicy(Func<DateTimeOffset>? now = null, Func<double>? random = null) : IRetryPolicy
 {
+    private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<double> _random = random ?? Random.Shared.NextDouble;
+    private DateTimeOffset? _admittedAt;
+    private int _failures;
+
     /// <summary>The refusal the reconnect gave up on, or null.</summary>
     public Exception? Refusal { get; private set; }
+
+    /// <summary>The hub confirmed the admission of the current connection.</summary>
+    public void MarkConnected() => _admittedAt = _now();
 
     /// <inheritdoc />
     public TimeSpan? NextRetryDelay(RetryContext retryContext)
@@ -128,6 +199,13 @@ public sealed class LiveHubRetryPolicy : IRetryPolicy
             return null;
         }
 
-        return TimeSpan.FromSeconds(retryContext.PreviousRetryCount switch { 0 => 0, 1 => 2, 2 => 5, _ => 10 });
+        if (retryContext.PreviousRetryCount == 0 && _admittedAt is { } admitted &&
+            _now() - admitted >= LiveHubSupervisor.MaxDelay)
+        {
+            _failures = 0; // a new loss after a connection that stayed up
+        }
+
+        _admittedAt = null;
+        return LiveHubSupervisor.Backoff(_failures++, _random());
     }
 }

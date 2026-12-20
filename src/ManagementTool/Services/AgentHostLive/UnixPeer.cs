@@ -66,16 +66,25 @@ public sealed class UnixPeer : IUnixPeer
 }
 
 /// <summary>
-///     What lstat says about a path without following a link: the type and permission bits of <c>st_mode</c> and the
-///     owner's user id. Read through the runtime's own System.Native shim, whose <c>FileStatus</c> starts with the same
-///     fields on macOS and Linux (Flags, Mode, Uid, Gid, ...; the fields .NET's own file APIs read), so no per-platform
-///     layout of libc's <c>struct stat</c> is needed.
+///     What lstat says about a path without following a link: the type and permission bits of <c>st_mode</c>, the
+///     owner's user id, and the device and inode that identify the file itself. Read through the runtime's own
+///     System.Native shim, whose <c>FileStatus</c> has the same layout on macOS and Linux (Flags, Mode, Uid, Gid, Size,
+///     six time fields, BirthTime and its nanoseconds, Dev, RDev, Ino, UserFlags: the fields .NET's own file APIs read),
+///     so no per-platform layout of libc's <c>struct stat</c> is needed. The offsets are pinned by a test against
+///     <c>/usr/bin/stat</c>.
 /// </summary>
-public readonly record struct UnixFileStatus(int Mode, uint Uid)
+public readonly record struct UnixFileStatus(int Mode, uint Uid, long Device = 0, long Inode = 0)
 {
     private const int TypeMask = 0xF000; // S_IFMT
     private const int DirectoryType = 0x4000; // S_IFDIR
     private const int LinkType = 0xA000; // S_IFLNK
+    private const int RegularType = 0x8000; // S_IFREG
+    private const int SocketType = 0xC000; // S_IFSOCK
+
+    private const int ModeOffset = 4;
+    private const int UidOffset = 8;
+    private const int DeviceOffset = 88;
+    private const int InodeOffset = 104;
 
     /// <summary>Whether the path itself is a directory (a link to one is not).</summary>
     public bool IsDirectory => (Mode & TypeMask) == DirectoryType;
@@ -83,8 +92,17 @@ public readonly record struct UnixFileStatus(int Mode, uint Uid)
     /// <summary>Whether the path itself is a symbolic link.</summary>
     public bool IsLink => (Mode & TypeMask) == LinkType;
 
+    /// <summary>Whether the path itself is a regular file.</summary>
+    public bool IsRegularFile => (Mode & TypeMask) == RegularType;
+
+    /// <summary>Whether the path itself is a Unix domain socket.</summary>
+    public bool IsSocket => (Mode & TypeMask) == SocketType;
+
     /// <summary>The permission bits (rwx for user, group and other).</summary>
     public UnixFileMode Permissions => (UnixFileMode)(Mode & 0x1FF);
+
+    /// <summary>True when <paramref name="other" /> is the same file: same device and inode.</summary>
+    public bool IsSameFile(UnixFileStatus other) => Device == other.Device && Inode == other.Inode;
 
     /// <summary>lstat of <paramref name="path" />; <c>null</c> when nothing is there or it cannot be read.</summary>
     public static UnixFileStatus? LStat(string path)
@@ -92,7 +110,8 @@ public readonly record struct UnixFileStatus(int Mode, uint Uid)
         // FileStatus is 120 bytes in .NET 10; the buffer leaves room for fields a later runtime appends
         var buffer = new byte[512];
         if (SystemNativeLStat(path, buffer) != 0) return null;
-        return new UnixFileStatus(BitConverter.ToInt32(buffer, 4), BitConverter.ToUInt32(buffer, 8));
+        return new UnixFileStatus(BitConverter.ToInt32(buffer, ModeOffset), BitConverter.ToUInt32(buffer, UidOffset),
+            BitConverter.ToInt64(buffer, DeviceOffset), BitConverter.ToInt64(buffer, InodeOffset));
     }
 
     [DllImport("libSystem.Native", EntryPoint = "SystemNative_LStat", SetLastError = true)]

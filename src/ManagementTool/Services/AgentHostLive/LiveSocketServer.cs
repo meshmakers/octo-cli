@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,16 +19,35 @@ public interface ILiveBatchForwarder
 }
 
 /// <summary>
+///     Another live host agent holds the lock of the same socket folder (the same context): this one starts nothing and
+///     removes nothing.
+/// </summary>
+public sealed class LiveHostAlreadyRunningException(string message) : Exception(message);
+
+/// <summary>
 ///     The owner-only local socket of the live host agent. Invariant: only a process of this machine's user reaches the
 ///     live connection - the directory is 0700 and the socket 0600, both created by this process (an existing directory
 ///     of another user, with group or other bits, or a path that is not a directory, is refused), and every accepted connection whose peer
 ///     user id differs from this process's is closed before a byte is read. The socket carries batches that the
 ///     publisher already redacted and sequenced; this side never logs their content.
+///     Second invariant (AB#11434): the host agent removes or changes nothing in a folder it refused, and removes only
+///     the socket inode it bound itself. One instance per folder holds an exclusive lock on <see cref="LockFileName" />
+///     before it touches anything; a second instance is refused (<see cref="LiveHostAlreadyRunningException" />) and the
+///     first one's socket stays.
 /// </summary>
 public sealed class LiveSocketServer : IAsyncDisposable
 {
     /// <summary>The socket's file name inside the directory.</summary>
     public const string SocketFileName = "live.sock";
+
+    /// <summary>
+    ///     The lock file of the one instance per folder (empty, 0600, never removed: removing it would let a second
+    ///     instance lock a new file while the first still holds the old one).
+    /// </summary>
+    public const string LockFileName = "live.lock";
+
+    private const int LockExclusive = 2; // LOCK_EX, macOS and Linux
+    private const int LockNonBlocking = 4; // LOCK_NB, macOS and Linux
 
     /// <summary>Longest accepted request line (a batch is below 2 MiB on the publisher side).</summary>
     public const int MaxLineBytes = 3 * 1024 * 1024;
@@ -45,17 +65,33 @@ public sealed class LiveSocketServer : IAsyncDisposable
     private readonly ILiveBatchForwarder _forwarder;
     private readonly ILogger _logger;
     private readonly IUnixPeer _peer;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private Task? _acceptLoop;
+    private UnixFileStatus? _bound;
     private Socket? _listener;
+    private FileStream? _lock;
 
     /// <summary>Creates the server for <paramref name="directory" />; nothing is created before <see cref="Start" />.</summary>
-    public LiveSocketServer(string directory, ILiveBatchForwarder forwarder, IUnixPeer peer, ILogger logger)
+    /// <param name="directory">The owner-only folder.</param>
+    /// <param name="forwarder">Hands a batch to the hub.</param>
+    /// <param name="peer">The user id check of an accepted connection.</param>
+    /// <param name="logger">Log of counts, reasons and times, never content.</param>
+    /// <param name="delay">Test seam of the accept loop's backoff.</param>
+    public LiveSocketServer(string directory, ILiveBatchForwarder forwarder, IUnixPeer peer, ILogger logger,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         Directory = Path.GetFullPath(directory);
         _forwarder = forwarder;
         _peer = peer;
         _logger = logger;
+        _delay = delay ?? Task.Delay;
     }
+
+    /// <summary>The lock file's path.</summary>
+    public string LockPath => Path.Combine(Directory, LockFileName);
+
+    /// <summary>Accept errors in a row, for tests (reset by the next accepted connection).</summary>
+    public int AcceptFailures { get; private set; }
 
     /// <summary>The owner-only directory of the socket and the wake files.</summary>
     public string Directory { get; }
@@ -70,30 +106,47 @@ public sealed class LiveSocketServer : IAsyncDisposable
     public int RefusedPeers { get; private set; }
 
     /// <summary>
-    ///     Creates or checks the owner-only directory (0700), binds the socket (0600) and starts accepting. A stale socket
-    ///     file of an earlier run is replaced; anything else at the socket path is refused.
+    ///     Creates or checks the owner-only directory (0700), takes the folder's lock, binds the socket (0600) and starts
+    ///     accepting. Order (AB#11434 AC1, AC3): nothing is created, replaced or removed before the folder passed
+    ///     <see cref="EnsureOwnerOnlyDirectory(string)" /> and this instance holds the lock; only then is a stale socket
+    ///     of an earlier run (lstat: a socket, no link) replaced; anything else at the socket path is refused. The socket
+    ///     this instance binds is remembered by device and inode, and <see cref="DisposeAsync" /> unlinks only that one.
     /// </summary>
     public void Start()
     {
         if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
         EnsureSocketPathFits(SocketPath);
         EnsureOwnerOnlyDirectory(Directory);
-        if (File.Exists(SocketPath) || System.IO.Directory.Exists(SocketPath))
+        _lock = TakeLock(LockPath);
+        var existing = UnixFileStatus.LStat(SocketPath);
+        if (existing != null)
         {
-            var info = new FileInfo(SocketPath);
-            if (System.IO.Directory.Exists(SocketPath) || info.LinkTarget != null)
+            if (!existing.Value.IsSocket)
             {
                 throw new ToolException($"{SocketPath} is not a socket of an earlier run; remove it and start again.");
             }
 
-            File.Delete(SocketPath); // a stale socket of an earlier run, inside the owner-only directory
+            // a stale socket of an earlier run: the lock proves that no other instance of this folder runs
+            File.Delete(SocketPath);
+        }
+
+        // bound under a name of this process and renamed into place: the runtime unlinks the path a socket was bound to
+        // when the socket is disposed, so binding live.sock itself would let the dispose remove whatever lies at
+        // live.sock by then (a socket another instance bound, a planted file). The rename is atomic within the folder.
+        var bindPath = Path.Combine(Directory, $".l{Environment.ProcessId}"); // never longer than live.sock
+        EnsureSocketPathFits(bindPath);
+        if (UnixFileStatus.LStat(bindPath) is { IsSocket: true })
+        {
+            File.Delete(bindPath); // a leftover of an earlier run with the same process id; the lock is ours
         }
 
         var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
-            listener.Bind(new UnixDomainSocketEndPoint(SocketPath));
-            File.SetUnixFileMode(SocketPath, OwnerOnlyFile);
+            listener.Bind(new UnixDomainSocketEndPoint(bindPath));
+            File.SetUnixFileMode(bindPath, OwnerOnlyFile);
+            _bound = UnixFileStatus.LStat(bindPath);
+            File.Move(bindPath, SocketPath, true);
             listener.Listen(16);
         }
         catch
@@ -105,6 +158,46 @@ public sealed class LiveSocketServer : IAsyncDisposable
         _listener = listener;
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_stop.Token));
     }
+
+    /// <summary>
+    ///     Opens (or creates, 0600) the lock file and takes an exclusive, non-blocking flock on it. A lock file that is
+    ///     not a regular file (a link, a folder) is refused; a lock another process holds refuses this instance with
+    ///     <see cref="LiveHostAlreadyRunningException" />. The lock ends with this process or <see cref="DisposeAsync" />.
+    /// </summary>
+    private static FileStream TakeLock(string path)
+    {
+        if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
+        var status = UnixFileStatus.LStat(path);
+        if (status is { IsRegularFile: false })
+        {
+            throw new ToolException($"{path} is not a regular file; remove it and start again.");
+        }
+
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(path, new FileStreamOptions
+            {
+                Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.ReadWrite,
+                UnixCreateMode = OwnerOnlyFile
+            });
+        }
+        catch (IOException)
+        {
+            throw new LiveHostAlreadyRunningException($"another live host agent holds {path}");
+        }
+
+        if (Flock((int)stream.SafeFileHandle.DangerousGetHandle(), LockExclusive | LockNonBlocking) != 0)
+        {
+            stream.Dispose();
+            throw new LiveHostAlreadyRunningException($"another live host agent holds {path}");
+        }
+
+        return stream;
+    }
+
+    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static extern int Flock(int fd, int operation);
 
     /// <summary>
     ///     The longest socket path in bytes (UTF-8) the system takes: the kernel's <c>sun_path</c> holds 104 bytes on
@@ -191,13 +284,30 @@ public sealed class LiveSocketServer : IAsyncDisposable
             }
             catch (SocketException e)
             {
-                _logger.LogWarning("Live socket: accept failed ({Error})", e.SocketErrorCode);
+                // a persistent error (descriptors used up) must not spin: back off 100 ms doubling to 5 s
+                var wait = AcceptBackoff(AcceptFailures++);
+                _logger.LogWarning("Live socket: accept failed ({Error}); next accept in {Milliseconds} ms",
+                    e.SocketErrorCode, (int)wait.TotalMilliseconds);
+                try
+                {
+                    await _delay(wait, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
                 continue;
             }
 
+            AcceptFailures = 0;
             _ = Task.Run(() => ServeAsync(client, cancellationToken), cancellationToken);
         }
     }
+
+    /// <summary>The wait after <paramref name="failures" /> accept errors in a row: 100 ms doubling, at most 5 s.</summary>
+    public static TimeSpan AcceptBackoff(int failures) =>
+        TimeSpan.FromMilliseconds(Math.Min(5000, 100 * Math.Pow(2, Math.Clamp(failures, 0, 6))));
 
     private async Task ServeAsync(Socket client, CancellationToken cancellationToken)
     {
@@ -272,12 +382,17 @@ public sealed class LiveSocketServer : IAsyncDisposable
         {
             return await _forwarder.ForwardAsync(batch, cancellationToken);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            // also an invocation the hub's clean close cancelled (TaskCanceledException while this server runs on): the
+            // batch may have reached the hub, so the publisher must not resend it now (live-lost), never an EOF
             _logger.LogWarning("Live socket: forwarding failed ({Type})", e.GetType().Name);
-            return new JsonObject { ["forwarded"] = null, ["status"] = 0, ["reason"] = "live-lost" };
+            return LiveLost();
         }
     }
+
+    /// <summary>The outcome is unknown: the publisher must not send this batch another way now.</summary>
+    public static JsonObject LiveLost() => new() { ["forwarded"] = null, ["status"] = 0, ["reason"] = "live-lost" };
 
     /// <summary>A refusal the publisher may answer with its REST fallback: nothing reached the hub.</summary>
     public static JsonObject Refusal(int status, string reason) =>
@@ -313,6 +428,35 @@ public sealed class LiveSocketServer : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    ///     Unlinks the socket path only when this instance bound a socket and lstat still shows that very socket (same
+    ///     device and inode, a socket, no link): after a refused start, a socket another instance bound meanwhile, or a
+    ///     file planted in its place nothing is removed. Errors are logged by type only.
+    /// </summary>
+    private void RemoveBoundSocket()
+    {
+        if (_bound is not { } bound)
+        {
+            return;
+        }
+
+        var now = UnixFileStatus.LStat(SocketPath);
+        if (now is not { IsSocket: true } current || !current.IsSameFile(bound))
+        {
+            _logger.LogInformation("Live socket: the socket path no longer holds the socket of this run; left alone");
+            return;
+        }
+
+        try
+        {
+            File.Delete(SocketPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Live socket: the socket of this run could not be removed ({Type})", e.GetType().Name);
+        }
+    }
+
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
@@ -323,13 +467,10 @@ public sealed class LiveSocketServer : IAsyncDisposable
             await _acceptLoop;
         }
 
-        try
+        RemoveBoundSocket();
+        if (_lock != null)
         {
-            File.Delete(SocketPath);
-        }
-        catch (IOException)
-        {
-            // gone already
+            await _lock.DisposeAsync(); // closing the descriptor ends the flock; the file stays
         }
 
         _stop.Dispose();
