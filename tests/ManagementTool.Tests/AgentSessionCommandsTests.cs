@@ -379,11 +379,44 @@ public sealed class AgentSessionCommandsTests : IDisposable
         _stub.TokenAnswer = (HttpStatusCode.BadRequest, "{\"error\":\"invalid_client\"}");
         outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "codex"))); // identity refused
 
-        Assert.Equal([-9, 0, 0, -1, 0, -3, -4], outcomes.Select(o => o.ExitCode));
+        Assert.Equal([-9, 0, 0, -1, 0, 0, 0], outcomes.Select(o => o.ExitCode));
         foreach (var outcome in outcomes)
         {
             Assert.Empty(outcome.Stdout);
             Assert.NotEqual(2, outcome.ExitCode);
+        }
+    }
+
+    /// <summary>
+    ///     A report the server refuses in hook mode (the AI service, or the identity service refusing the host client)
+    ///     writes exactly one fixed line to standard error - its code, never the service's answer, the payload, the token
+    ///     or the secret - writes nothing to standard output and exits 0, so the engine's hook never fails on it.
+    /// </summary>
+    [Fact]
+    public async Task Hook_ServerRefusesTheReport_WritesOneStderrLine_NothingToStdout_AndExitsZero()
+    {
+        Enrol();
+        const string Planted = "PlantedPromptText";
+        var payload = JsonSerializer.Serialize(new
+        {
+            session_id = Sid, hook_event_name = "Stop", prompt = Planted, last_assistant_message = Planted
+        });
+        _stub.ReportAnswer = (HttpStatusCode.Forbidden, "{\"detail\":\"ServiceDetailText not this host's session\"}");
+        var service = await RunAsync(Hook(payload, "--hook", "claude"));
+        _stub.TokenAnswer = (HttpStatusCode.BadRequest, "{\"error\":\"invalid_client\",\"error_description\":\"IdentityDetailText\"}");
+        var identity = await RunAsync(Hook(payload, "--hook", "codex"));
+
+        foreach (var (run, code) in new[] { (service, AgentHostChannel.ServiceExitCode), (identity, AgentHostChannel.AuthenticationExitCode) })
+        {
+            Assert.Equal(0, run.ExitCode);
+            Assert.Empty(run.Stdout);
+            var lines = run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var line = Assert.Single(lines);
+            Assert.Equal($"ReportAgentSession: the server refused the report (code {code}); the hook goes on", line);
+            Assert.DoesNotContain("DetailText", run.Stderr);
+            Assert.DoesNotContain(Planted, run.Stderr);
+            Assert.DoesNotContain(_token, run.Stderr);
+            Assert.DoesNotContain(_secret, run.Stderr);
         }
     }
 
@@ -676,7 +709,8 @@ public sealed class AgentSessionCommandsTests : IDisposable
             return command.Execute;
         };
 
-    private sealed record RunResult(int ExitCode, string Stdout, IReadOnlyList<string> StdoutLines, string All);
+    private sealed record RunResult(int ExitCode, string Stdout, IReadOnlyList<string> StdoutLines, string All,
+        string Stderr = "");
 
     /// <summary>Runs the command through <see cref="Runner" /> and captures standard output, standard error and the log.</summary>
     private async Task<RunResult> RunAsync(Func<ILoggerFactory, IStandardStreams, Func<Task>> create)
@@ -718,7 +752,8 @@ public sealed class AgentSessionCommandsTests : IDisposable
 
         var text = stdout.ToString();
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new RunResult(exitCode, text, lines, string.Join('\n', memory.Logs) + "\n" + text + "\n" + stderr);
+        return new RunResult(exitCode, text, lines, string.Join('\n', memory.Logs) + "\n" + text + "\n" + stderr,
+            stderr.ToString());
     }
 
     private sealed class CapturingStreams(TextWriter stdout, TextWriter stderr) : IStandardStreams

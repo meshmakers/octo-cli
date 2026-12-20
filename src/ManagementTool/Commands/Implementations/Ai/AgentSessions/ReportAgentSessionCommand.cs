@@ -2,6 +2,7 @@ using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Common.CommandLineParser.Commands;
 using Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.AgentHosts;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 using Meshmakers.Octo.Frontend.ManagementTool.Services.AgentSessions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -108,7 +109,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 "Only ids and states leave the machine: agent type, state, step, Feature, lane, workstation, version, pull request URL, attach reference, permission count and answer, and two guarded free texts (status sentence, session name). The prompt, tool input and output, paths and host names of the hook payload are never read into a value.",
                 "Status sentence and session name: one line, at most 140 (name: 80) characters, Latin letters, no URL, absolute or home path, host name, IP address, token-like run, secret shape, credential assignment, markup or command output. A sentence that breaks a rule is left out and the report goes without it; standard error names the rule, never the value.",
                 "Uses only the agent host enrolled for the context (EnrolAgentHost); never the user login of the context. With --hook, standard output stays empty.",
-                "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. Never 2."
+                "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. With --hook a refusal of either service exits 0 and writes one line to standard error (its code, never the answer or the payload). Never 2."
             ]);
 
     public override async Task Execute()
@@ -169,11 +170,26 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
             body["workstationId"] = _service.Host(contextName).WorkstationId;
         }
 
-        await _service.ReportAsync(contextName, sessionId, body);
-        if (hook == null)
+        if (hook != null)
         {
-            // only checked values: the session id and the state that was sent
-            _streams.WriteOutput($"session {sessionId}: {state}");
+            try
+            {
+                await _service.ReportAsync(contextName, sessionId, body);
+            }
+            catch (CommandExitException e) when (e.ExitCode is AgentHostChannel.ServiceExitCode
+                                                     or AgentHostChannel.AuthenticationExitCode)
+            {
+                // a refused report must not fail the engine's hook: one fixed line on standard error (the exit code
+                // only, never the service's answer or the payload), nothing on standard output, exit 0
+                _streams.WriteError(
+                    $"ReportAgentSession: the server refused the report (code {e.ExitCode}); the hook goes on");
+            }
+
+            return;
         }
+
+        await _service.ReportAsync(contextName, sessionId, body);
+        // only checked values: the session id and the state that was sent
+        _streams.WriteOutput($"session {sessionId}: {state}");
     }
 }

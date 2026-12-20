@@ -418,6 +418,9 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   nothing (exit 0). Prompt, tool input and output, transcript path and working directory are never read into a value.
   In hook mode standard output stays empty (Claude Code adds the output of SessionStart and UserPromptSubmit hooks to
   the model's context) and no outcome exits with 2 (a blocking hook error); logs and notes go to standard error.
+  When the AI service refuses the report or the identity service refuses the host client, hook mode writes exactly one
+  line to standard error (`ReportAgentSession: the server refused the report (code -3|-4); the hook goes on`, never the
+  service's answer or the payload) and exits 0.
 - **Hand-over.** `SetAgentSessionHandover` checks Feature, next action, lane, branches (`<repo>=<branch>[@<sha>]`, at
   most 20) and work items (`AB#<id>=<State>`, at most 20). In a session the octo-claude-pm session commander started
   (`OCTO_SESSION_COMMANDER=1` and `OCTO_SESSION_FEATURE`) only its own Feature, branch, repositories
@@ -429,7 +432,7 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   without control (but line break and tab), invisible or direction-changing characters and without markup; at most 20
   per read.
 - **Exit codes.** 0 done; -1 a value outside its rule (nothing was sent); -9 not enrolled (nothing was sent); -3 the AI
-  service refused; -4 the identity service refused the host client; -13 `GetAgentSessionHandover`: no hand-over yet.
+  service refused; -4 the identity service refused the host client (with `--hook` both exit 0, see Hooks); -13 `GetAgentSessionHandover`: no hand-over yet.
   Never 2. Standard output is machine readable (`MachineReadableOutput`).
 
 ## Knowledge MCP server: ServeKnowledgeMcp

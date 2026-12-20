@@ -8,7 +8,8 @@ All notable changes to octo-cli are listed here. Newest first.
   `AcknowledgeAgentSessionMessage` (AI Services) report a Claude Code or Codex session's start, state and hand-over to
   Studio and read the owner's messages, with the agent host enrolled for the context only (never the user login; not
   enrolled: nothing is sent, exit -9). `ReportAgentSession --hook claude|codex` reads the engine's hook payload from
-  standard input and uses only its session id and event; standard output stays empty and no outcome exits with 2. Only
+  standard input and uses only its session id and event; standard output stays empty and no outcome exits with 2; a
+  report the server refuses writes one line to standard error and exits 0. Only
   ids and states leave the machine (publisher allow list, closed pattern per field); the status sentence and the
   session name pass the same guard as the octo-claude-pm client (140/80 characters, no URL, path, host, IP, token-like
   value, secret shape, credential assignment, markup or command output) and are left out, never sent, when they break
