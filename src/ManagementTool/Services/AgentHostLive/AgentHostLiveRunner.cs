@@ -14,7 +14,10 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
     /// <summary>The exit code when the hub or the identity service refuses this host (not enrolled, revoked, disabled).</summary>
     public const int HostRefusedExitCode = -10;
 
-    /// <summary>The exit code when another live host agent runs for the same context (socket folder).</summary>
+    /// <summary>
+    ///     The exit code when another live host agent runs for the same context (its per-context lock, whatever socket
+    ///     folder) or uses the same socket folder.
+    /// </summary>
     public const int AlreadyRunningExitCode = -11;
 
     /// <summary>
@@ -37,6 +40,22 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
 
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octo-cli",
             "agent-host-live", name);
+    }
+
+    /// <summary>
+    ///     The per-context lock file, independent of <c>--socket-dir</c>:
+    ///     <c>~/.octo-cli/agent-host-live/&lt;context&gt;.lock</c>, next to the default folders (AB#11438). A context name
+    ///     that cannot be a file name gets <c>ctx-&lt;first 16 hex digits of its SHA-256&gt;.lock</c>, still one per context.
+    /// </summary>
+    public static string ContextLockPath(string contextName, string? home = null)
+    {
+        var name = contextName.ToLowerInvariant();
+        var file = ContextRx().IsMatch(name)
+            ? name
+            : "ctx-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(name)))[..16];
+        return Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octo-cli",
+            "agent-host-live", file + ".lock");
     }
 
     /// <summary>The hub URL of a host: <c>&lt;AI service&gt;/&lt;tenant&gt;/agentHostHub</c>.</summary>
@@ -96,7 +115,8 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
                     sessionId, sentAt, receivedAt, woke ? "touched" : "refused (not a session id)");
             });
         // a refused start removes nothing: the server unlinks only a socket it bound itself (AB#11434 AC1)
-        await using var server = new LiveSocketServer(directory, new LiveForwarder(hub, logger), new UnixPeer(), logger);
+        await using var server = new LiveSocketServer(directory, new LiveForwarder(hub, logger), new UnixPeer(), logger,
+            contextLockPath: ContextLockPath(contextName));
         try
         {
             server.Start();
