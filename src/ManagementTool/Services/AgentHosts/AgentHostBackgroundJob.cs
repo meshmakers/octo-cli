@@ -19,7 +19,8 @@ public enum AgentHostJobPlatform
 /// <summary>
 ///     The definitions of the user-level background job that sends the heartbeat of the agent host of one octo-cli
 ///     context every five minutes (AB#11178). Invariant: a definition holds only the path of the octo-cli binary, the
-///     context name and the fixed command <c>SendAgentHostHeartbeat</c> - never a secret, a one-time code or a token -
+///     context name, the fixed command <c>SendAgentHostHeartbeat</c> and, on Windows, the windowless launcher
+///     <see cref="WindowlessLauncher" /> - never a secret, a one-time code or a token -
 ///     and the job runs with the rights of the user who installed it, never as SYSTEM, root or elevated. Values are
 ///     written through an XML writer (escaped), and the context name is checked against the closed pattern first.
 /// </summary>
@@ -36,6 +37,17 @@ public static partial class AgentHostJobDefinition
 
     /// <summary>The command the job runs; nothing else is ever put into a definition.</summary>
     public const string HeartbeatCommand = "SendAgentHostHeartbeat";
+
+    /// <summary>
+    ///     The windowless launcher of the Scheduled Task: the console host of Windows in headless mode (the mode ConPTY
+    ///     uses, Windows 10 1809 and later). octo-cli is a console program; started directly by a task of the logged-on
+    ///     user it would open a console window every five minutes. Started through <c>conhost.exe --headless</c> it gets
+    ///     a console without a window. The path is expanded by the Task Scheduler and lies in the system folder.
+    /// </summary>
+    public const string WindowlessLauncher = "%SystemRoot%\\System32\\conhost.exe";
+
+    /// <summary>The first argument of <see cref="WindowlessLauncher" />: no console window.</summary>
+    public const string HeadlessSwitch = "--headless";
 
     private const string TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
@@ -134,11 +146,19 @@ public static partial class AgentHostJobDefinition
     ///     The Task Scheduler XML of the Scheduled Task: the principal is <paramref name="userId" /> (the installing user)
     ///     with logon type <c>InteractiveToken</c> and run level <c>LeastPrivilege</c>, so it runs only while that user is
     ///     logged on, with that user's rights, never as SYSTEM or elevated, and no password is stored. Triggers: at the
-    ///     user's logon and from <paramref name="start" />, each repeated every five minutes.
+    ///     user's logon and from <paramref name="start" />, each repeated every five minutes. The action starts
+    ///     <see cref="WindowlessLauncher" /> with <c>--headless "&lt;octo-cli&gt;" --context &lt;ctx&gt; -c
+    ///     SendAgentHostHeartbeat</c>, so no console window opens.
     /// </summary>
     public static string ScheduledTaskXml(string contextName, string octoCliPath, string userId, DateTime start)
     {
         CheckPath(octoCliPath, "octo-cli path");
+        if (octoCliPath.EndsWith('\\'))
+        {
+            // a trailing backslash would escape the closing quote of the quoted path
+            throw new ToolException("The octo-cli path of the background job must not end with a backslash.");
+        }
+
         if (string.IsNullOrWhiteSpace(userId) || userId.Any(char.IsControl) || IsSystemAccount(userId))
         {
             throw new ToolException("The Scheduled Task needs the current user as its principal, never a system account.");
@@ -146,7 +166,8 @@ public static partial class AgentHostJobDefinition
 
         XNamespace ns = TaskNamespace;
         var interval = $"PT{IntervalSeconds / 60}M";
-        var arguments = string.Join(' ', Arguments(contextName).Select(QuoteWindowsArgument));
+        var arguments = $"{HeadlessSwitch} \"{octoCliPath}\" " +
+                        string.Join(' ', Arguments(contextName).Select(QuoteWindowsArgument));
         var task = new XElement(ns + "Task", new XAttribute("version", "1.2"),
             new XElement(ns + "RegistrationInfo",
                 new XElement(ns + "Description",
@@ -177,7 +198,7 @@ public static partial class AgentHostJobDefinition
                 new XElement(ns + "Priority", "7")),
             new XElement(ns + "Actions", new XAttribute("Context", "Author"),
                 new XElement(ns + "Exec",
-                    new XElement(ns + "Command", octoCliPath),
+                    new XElement(ns + "Command", WindowlessLauncher),
                     new XElement(ns + "Arguments", arguments))));
         var document = new XDocument(new XDeclaration("1.0", "UTF-16", null), task);
         return document.Declaration + "\n" + document.Root;

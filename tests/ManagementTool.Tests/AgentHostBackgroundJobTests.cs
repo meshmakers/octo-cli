@@ -75,8 +75,9 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.Equal([_cli, "--context", Context, "-c", "SendAgentHostHeartbeat"], PlistArray(plist, "ProgramArguments"));
         Assert.Equal(["PATH"], PlistDict(plist, "EnvironmentVariables").Keys);
         var exec = XDocument.Parse(xml).Descendants(TaskNs + "Exec").Single();
-        Assert.Equal(_cli, exec.Element(TaskNs + "Command")!.Value);
-        Assert.Equal("--context lane -c SendAgentHostHeartbeat", exec.Element(TaskNs + "Arguments")!.Value);
+        Assert.Equal(AgentHostJobDefinition.WindowlessLauncher, exec.Element(TaskNs + "Command")!.Value);
+        Assert.Equal($"--headless \"{_cli}\" --context lane -c SendAgentHostHeartbeat",
+            exec.Element(TaskNs + "Arguments")!.Value);
         Assert.Equal(0, _store.Reads); // the definition is built without the secret
     }
 
@@ -95,7 +96,9 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.Null(principal.Element(TaskNs + "GroupId"));
         Assert.Empty(xml.Descendants(TaskNs + "Password"));
         Assert.Equal(UserSid, xml.Descendants(TaskNs + "LogonTrigger").Single().Element(TaskNs + "UserId")!.Value);
-        var text = xml.ToString();
+        // the launcher path %SystemRoot%\System32\conhost.exe is the only place "System" may appear
+        var text = xml.ToString().Replace(AgentHostJobDefinition.WindowlessLauncher, string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("NT AUTHORITY", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("S-1-5-18", text);
         Assert.DoesNotContain("HighestAvailable", text);
         Assert.DoesNotContain("SYSTEM", text, StringComparison.OrdinalIgnoreCase);
@@ -115,6 +118,33 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.StartsWith(Path.Combine(_home, "Library", "LaunchAgents"),
             Installer(AgentHostJobPlatform.LaunchAgent).PlistPath(Context));
         Assert.DoesNotContain("LaunchDaemons", Installer(AgentHostJobPlatform.LaunchAgent).PlistPath(Context));
+    }
+
+    // ------------------------------------------------------------------ Windows: no console window
+
+    [Fact]
+    public async Task ScheduledTask_StartsOctoCliThroughTheHeadlessConsoleHost_SoNoWindowOpens()
+    {
+        Enrol();
+
+        var xml = XDocument.Parse(await Installer(AgentHostJobPlatform.ScheduledTask).DefinitionAsync(Context, Ct));
+        var exec = Assert.Single(xml.Descendants(TaskNs + "Exec"));
+        var command = exec.Element(TaskNs + "Command")!.Value;
+        var arguments = exec.Element(TaskNs + "Arguments")!.Value;
+
+        // the console host of the system folder, never octo-cli directly (that would open a console window)
+        Assert.Equal("%SystemRoot%\\System32\\conhost.exe", command);
+        Assert.NotEqual(_cli, command);
+        Assert.DoesNotContain("powershell", command + arguments, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wscript", command + arguments, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("cmd.exe", command + arguments, StringComparison.OrdinalIgnoreCase);
+        // --headless comes first, then the quoted binary and exactly the heartbeat arguments
+        Assert.StartsWith("--headless \"", arguments);
+        Assert.Equal($"--headless \"{_cli}\" --context lane -c SendAgentHostHeartbeat", arguments);
+        // the task itself stays visible in the Task Scheduler (Hidden hides the task, not the window)
+        Assert.Empty(xml.Descendants(TaskNs + "Hidden"));
+        // the principal is unchanged: the logged-on user, least privilege
+        Assert.Equal("InteractiveToken", xml.Descendants(TaskNs + "LogonType").Single().Value);
     }
 
     // ------------------------------------------------------------------ abuse case 3: not enrolled
@@ -176,7 +206,10 @@ public sealed class AgentHostBackgroundJobTests : IDisposable
         Assert.Equal([odd, "--context", Context, "-c", "SendAgentHostHeartbeat"], PlistArray(plist, "ProgramArguments"));
         Assert.Contains("a&amp;b&lt;c&gt;d", plist);
         var xml = XDocument.Parse(AgentHostJobDefinition.ScheduledTaskXml(Context, odd, UserSid, DateTime.Now));
-        Assert.Equal(odd, xml.Descendants(TaskNs + "Command").Single().Value);
+        Assert.Equal($"--headless \"{odd}\" --context lane -c SendAgentHostHeartbeat",
+            xml.Descendants(TaskNs + "Arguments").Single().Value);
+        Assert.Throws<ToolException>(() => // a trailing backslash would escape the closing quote
+            AgentHostJobDefinition.ScheduledTaskXml(Context, odd + "\\", UserSid, DateTime.Now));
 
         foreach (var path in new[] { "relative/octo-cli", Path.Combine(_home, "a\"b", "octo-cli"),
                      Path.Combine(_home, "a\nb", "octo-cli"), "" })

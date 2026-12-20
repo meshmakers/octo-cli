@@ -301,8 +301,10 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   folder aside), checked with `/usr/bin/stat`. Windows: Scheduled Task `\OctoMesh\octo-cli agent host <context>`,
   registered with `schtasks /Create /XML` from a UTF-16 file that is deleted again, principal the user's SID with
   `InteractiveToken` and `LeastPrivilege` (a system account is refused), logon and time triggers repeated every 5
-  minutes, then `schtasks /Run`. The definition holds only the binary path, the context name and the command - never a
-  secret, code or token. Install refuses without an enrolled host (exit -9, nothing written or started), for a container
+  minutes, then `schtasks /Run`. The action starts `%SystemRoot%\System32\conhost.exe --headless "<octo-cli>" --context
+  <context> -c SendAgentHostHeartbeat`: the headless console host (Windows 10 1809 and later) gives octo-cli a console
+  without a window, so no console window flashes every 5 minutes. The definition holds only the launcher, the binary
+  path, the context name and the command - never a secret, code or token. Install refuses without an enrolled host (exit -9, nothing written or started), for a container
   host (exit -1), on Linux (exit -1) and from a binary that is not `octo-cli` (exit -2). `UninstallAgentHostService`
   removes only the job of the context (never the octo-claude-pm plugin's `io.meshmakers.octo-agent-host*` jobs) and
   needs no enrolment. Child processes get only PATH and HOME (Windows: PATH, SystemRoot, USERPROFILE).
