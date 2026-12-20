@@ -352,6 +352,8 @@ internal static class Program
         services.AddSingleton<AgentHostService>();
         // The session registry (Claude Code / Codex hooks): only with the host enrolled for the context.
         services.AddSingleton<Services.AgentSessions.AgentSessionService>();
+        services.AddSingleton(sp =>
+            new Services.AgentSessions.AgentSessionHookWindow(sp.GetRequiredService<IContextManager>()));
         services.AddSingleton<Services.KnowledgeMcp.IKnowledgeMcpStdio, Services.KnowledgeMcp.KnowledgeMcpStdio>();
         services.AddSingleton<Services.AgentHostLive.AgentHostLiveRunner>();
         services.AddTransient<ICommand, ListKnowledgePlatformUpdatesCommand>();

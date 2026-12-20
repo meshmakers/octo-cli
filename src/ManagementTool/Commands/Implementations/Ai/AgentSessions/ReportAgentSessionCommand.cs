@@ -18,12 +18,21 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai.Ag
 /// </summary>
 internal class ReportAgentSessionCommand : Command<OctoToolOptions>
 {
+    /// <summary>The default limit of a report in hook mode, in seconds.</summary>
+    public const int DefaultHookTimeoutSeconds = 5;
+
+    /// <summary>The largest limit of a report in hook mode, in seconds.</summary>
+    public const int MaxHookTimeoutSeconds = 60;
+
     private readonly IArgument _agentTypeArg;
     private readonly IArgument _attachRefArg;
     private readonly IContextManager _contextManager;
     private readonly Func<string, string?> _environment;
     private readonly IArgument _featureArg;
     private readonly IArgument _hookArg;
+    private readonly IArgument _hookTimeoutArg;
+    private readonly AgentSessionHookWindow _window;
+    private readonly IArgument _windowArg;
     private readonly IArgument _laneArg;
     private readonly IArgument _pendingArg;
     private readonly IArgument _permissionAnswerArg;
@@ -41,7 +50,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
 
     public ReportAgentSessionCommand(ILogger<ReportAgentSessionCommand> logger, IOptions<OctoToolOptions> options,
         IContextManager contextManager, AgentSessionService service, IStandardStreams streams,
-        Func<string, string?>? environment = null)
+        AgentSessionHookWindow window, Func<string, string?>? environment = null)
         : base(logger, Constants.AiServicesGroup, "ReportAgentSession",
             "Reports a Claude Code or Codex session's start and state to Studio with this machine's agent host (no user sign-in). Ids and states only; one guarded status sentence.",
             options)
@@ -49,9 +58,16 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
         _contextManager = contextManager;
         _service = service;
         _streams = streams;
+        _window = window;
         _environment = environment ?? Environment.GetEnvironmentVariable;
         _hookArg = CommandArgumentValue.AddArgument("hk", "hook",
             ["Read the hook payload of this engine from standard input: claude or codex. Only its session id and event are read; nothing is printed"],
+            false, 1);
+        _hookTimeoutArg = CommandArgumentValue.AddArgument("ht", "hook-timeout",
+            [$"With --hook: seconds the whole report may take (token and request) before the hook goes on without it, 1..{MaxHookTimeoutSeconds} (default {DefaultHookTimeoutSeconds})"],
+            false, 1);
+        _windowArg = CommandArgumentValue.AddArgument("dw", "dedup-window",
+            [$"With --hook: seconds in which an identical report of the same session is sent only once, 0 (off)..{AgentSessionHookWindow.MaxSeconds} (default {AgentSessionHookWindow.DefaultSeconds})"],
             false, 1);
         _sessionArg = CommandArgumentValue.AddArgument("s", "session",
             ["The session's UUID (default: CLAUDE_CODE_SESSION_ID); not with --hook"], false, 1);
@@ -109,8 +125,23 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 "Only ids and states leave the machine: agent type, state, step, Feature, lane, workstation, version, pull request URL, attach reference, permission count and answer, and two guarded free texts (status sentence, session name). The prompt, tool input and output, paths and host names of the hook payload are never read into a value.",
                 "Status sentence and session name: one line, at most 140 (name: 80) characters, Latin letters, no URL, absolute or home path, host name, IP address, token-like run, secret shape, credential assignment, markup or command output. A sentence that breaks a rule is left out and the report goes without it; standard error names the rule, never the value.",
                 "Uses only the agent host enrolled for the context (EnrolAgentHost); never the user login of the context. With --hook, standard output stays empty.",
+                $"Hook mode is cheap on every tool call: an identical report of the same session within --dedup-window seconds (default {AgentSessionHookWindow.DefaultSeconds}) is sent only once (an owner-only file per session in the octo-cli folder holds the report's hash and time, no value), and the whole report gives up after --hook-timeout seconds (default {DefaultHookTimeoutSeconds}) with one line on standard error and exit 0.",
                 "Exit codes: 0 reported (or an event that reports nothing); -1 a value outside its rule (nothing was sent); -9 no host enrolled for this context (nothing was sent); -3 the AI service refused; -4 the identity service refused the host client. With --hook a refusal of either service exits 0 and writes one line to standard error (its code, never the answer or the payload). Never 2."
             ]);
+
+    private int Seconds(IArgument argument, string name, int min, int max, int fallback)
+    {
+        var text = Optional(CommandArgumentValue, argument);
+        if (text == null)
+        {
+            return fallback;
+        }
+
+        return text.Length is > 0 and <= 4 && text.All(char.IsAsciiDigit) && int.Parse(text) is var value &&
+               value >= min && value <= max
+            ? value
+            : throw AgentSessionRules.Refused($"{name} must be a whole number of seconds from {min} to {max}");
+    }
 
     public override async Task Execute()
     {
@@ -119,12 +150,18 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
         var given = Optional(CommandArgumentValue, _sessionArg);
         var state = Optional(CommandArgumentValue, _stateArg);
         string sessionId;
+        var hookTimeout = DefaultHookTimeoutSeconds;
+        var window = 0;
         if (hook != null)
         {
             if (given != null || state != null)
             {
                 throw AgentSessionRules.Refused("--session and --state come from the hook payload with --hook");
             }
+
+            hookTimeout = Seconds(_hookTimeoutArg, "--hook-timeout", 1, MaxHookTimeoutSeconds, DefaultHookTimeoutSeconds);
+            window = Seconds(_windowArg, "--dedup-window", 0, AgentSessionHookWindow.MaxSeconds,
+                AgentSessionHookWindow.DefaultSeconds);
 
             if (!_streams.IsInputRedirected)
             {
@@ -143,6 +180,11 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
         }
         else
         {
+            if (CommandArgumentValue.IsArgumentUsed(_hookTimeoutArg) || CommandArgumentValue.IsArgumentUsed(_windowArg))
+            {
+                throw AgentSessionRules.Refused("--hook-timeout and --dedup-window apply only with --hook");
+            }
+
             sessionId = SessionId(given, _environment);
         }
 
@@ -172,9 +214,30 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
 
         if (hook != null)
         {
+            if (_window.SentAgo(sessionId, body, window) is { } ago)
+            {
+                _streams.WriteError(
+                    $"ReportAgentSession: the same report went out {ago} s ago (window {window} s); nothing was sent");
+                return;
+            }
+
+            _window.Record(sessionId, body);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(hookTimeout));
             try
             {
-                await _service.ReportAsync(contextName, sessionId, body);
+                await _service.ReportAsync(contextName, sessionId, body, limit.Token);
+            }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested)
+            {
+                // a service that does not answer must not hold the engine's hook: one fixed line, exit 0
+                _streams.WriteError(
+                    $"ReportAgentSession: no answer within {hookTimeout} s; the report was given up and the hook goes on");
+            }
+            catch (CommandExitException e) when (e.ExitCode == AgentHostService.NotEnrolledExitCode)
+            {
+                // nothing left the machine: the next hook call reports again, so exit -9 stays visible on every call
+                _window.Forget(sessionId);
+                throw;
             }
             catch (CommandExitException e) when (e.ExitCode is AgentHostChannel.ServiceExitCode
                                                      or AgentHostChannel.AuthenticationExitCode)

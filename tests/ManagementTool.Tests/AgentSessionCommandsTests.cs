@@ -45,6 +45,7 @@ public sealed class AgentSessionCommandsTests : IDisposable
     private readonly InMemorySecretStore _store = new();
     private readonly AgentHostSettingsStore _settings;
     private readonly Dictionary<string, string> _environment = new() { ["CLAUDE_CODE_SESSION_ID"] = Sid };
+    private DateTimeOffset _clock = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
 
     public AgentSessionCommandsTests()
     {
@@ -205,7 +206,9 @@ public sealed class AgentSessionCommandsTests : IDisposable
 
     /// <summary>
     ///     Abuse case 3: without an enrolment nothing is sent, exit -9 and one line; the user login token of the context is
-    ///     never used as a fallback (it is in the options the command gets, and it reaches no request).
+    ///     never used as a fallback: the faked context manager hands it out wherever a fallback could read it (the
+    ///     effective context's stored authentication and <see cref="IContextManager.ReadStoredAuthentication" />), and it
+    ///     reaches no request and no output.
     /// </summary>
     [Fact]
     public async Task NotEnrolled_SendsNothing_ExitsMinusNine_AndNeverUsesTheUserLoginToken()
@@ -372,12 +375,12 @@ public sealed class AgentSessionCommandsTests : IDisposable
         outcomes.Add(await RunAsync(Hook(ClaudePayload("SessionStart"), "--hook", "claude"))); // reported
         outcomes.Add(await RunAsync(Hook(ClaudePayload("Notification"), "--hook", "claude"))); // no state
         outcomes.Add(await RunAsync(Hook("not json", "--hook", "claude"))); // refused payload
-        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude", "--status",
+        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude", "--dedup-window", "0", "--status",
             $"key {FakeGh}"))); // sentence dropped
         _stub.ReportAnswer = (HttpStatusCode.Forbidden, "{\"detail\":\"not this host's session\"}");
-        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"))); // service refused
+        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude", "--dedup-window", "0"))); // service refused
         _stub.TokenAnswer = (HttpStatusCode.BadRequest, "{\"error\":\"invalid_client\"}");
-        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "codex"))); // identity refused
+        outcomes.Add(await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "codex", "--dedup-window", "0"))); // identity refused
 
         Assert.Equal([-9, 0, 0, -1, 0, 0, 0], outcomes.Select(o => o.ExitCode));
         foreach (var outcome in outcomes)
@@ -404,7 +407,7 @@ public sealed class AgentSessionCommandsTests : IDisposable
         _stub.ReportAnswer = (HttpStatusCode.Forbidden, "{\"detail\":\"ServiceDetailText not this host's session\"}");
         var service = await RunAsync(Hook(payload, "--hook", "claude"));
         _stub.TokenAnswer = (HttpStatusCode.BadRequest, "{\"error\":\"invalid_client\",\"error_description\":\"IdentityDetailText\"}");
-        var identity = await RunAsync(Hook(payload, "--hook", "codex"));
+        var identity = await RunAsync(Hook(payload, "--hook", "codex", "--dedup-window", "0"));
 
         foreach (var (run, code) in new[] { (service, AgentHostChannel.ServiceExitCode), (identity, AgentHostChannel.AuthenticationExitCode) })
         {
@@ -418,6 +421,229 @@ public sealed class AgentSessionCommandsTests : IDisposable
             Assert.DoesNotContain(_token, run.Stderr);
             Assert.DoesNotContain(_secret, run.Stderr);
         }
+    }
+
+    // ------------------------------------------------------------------ hook cost: same-report window and timeout
+
+    /// <summary>
+    ///     PreToolUse and PostToolUse both mean Working: within the window the second, identical report sends nothing at
+    ///     all (no token request either), exits 0 with one line on standard error and nothing on standard output; after
+    ///     the window it goes again.
+    /// </summary>
+    [Fact]
+    public async Task Hook_PreAndPostToolUse_SendTheIdenticalReportOnlyOnce_WithinTheWindow()
+    {
+        Enrol();
+
+        var pre = await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude", "--feature", "AB#10088"));
+        var preRequests = _stub.Requests;
+        _clock = _clock.AddSeconds(AgentSessionHookWindow.DefaultSeconds - 1);
+        var post = await RunAsync(Hook(ClaudePayload("PostToolUse"), "--hook", "claude", "--feature", "AB#10088"));
+        var postRequests = _stub.Requests;
+        _clock = _clock.AddSeconds(1);
+        var later = await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude", "--feature", "AB#10088"));
+
+        Assert.Equal(0, pre.ExitCode);
+        Assert.Single(preRequests, r => r.Method == "PUT");
+        Assert.Equal(0, post.ExitCode);
+        Assert.Empty(postRequests);
+        Assert.Empty(post.Stdout);
+        Assert.Equal(
+            $"ReportAgentSession: the same report went out {AgentSessionHookWindow.DefaultSeconds - 1} s ago (window {AgentSessionHookWindow.DefaultSeconds} s); nothing was sent",
+            Assert.Single(post.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal(0, later.ExitCode);
+        Assert.Single(_stub.Requests, r => r.Method == "PUT");
+    }
+
+    /// <summary>A changed state (or any other changed value) is never held back by the window.</summary>
+    [Fact]
+    public async Task Hook_AChangedReport_GoesAtOnce_InsideTheWindow()
+    {
+        Enrol();
+        var states = new List<string>();
+
+        foreach (var (hookEvent, feature) in new[]
+                 {
+                     ("UserPromptSubmit", "AB#10088"), ("Stop", "AB#10088"), ("UserPromptSubmit", "AB#10088"),
+                     ("UserPromptSubmit", "AB#10089")
+                 })
+        {
+            var run = await RunAsync(Hook(ClaudePayload(hookEvent), "--hook", "claude", "--feature", feature));
+            Assert.Equal(0, run.ExitCode);
+            var put = Assert.Single(_stub.Requests, r => r.Method == "PUT");
+            states.Add(JsonNode.Parse(put.Body)!["state"]!.GetValue<string>());
+        }
+
+        Assert.Equal(["Working", "Waiting", "Working", "Working"], states);
+    }
+
+    /// <summary>Another session is not held back by this session's window.</summary>
+    [Fact]
+    public async Task Hook_TheWindowIsPerSession()
+    {
+        Enrol();
+
+        await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude"));
+        var other = await RunAsync(Hook(ClaudePayload("PreToolUse", Sid2), "--hook", "claude"));
+
+        Assert.Equal(0, other.ExitCode);
+        Assert.Equal($"/acme/v1/agentSessions/{Sid2}", Assert.Single(_stub.Requests, r => r.Method == "PUT").Path);
+    }
+
+    [Fact]
+    public async Task Hook_DedupWindowZero_SendsEveryReport()
+    {
+        Enrol();
+
+        foreach (var hookEvent in new[] { "PreToolUse", "PostToolUse", "PreToolUse" })
+        {
+            var run = await RunAsync(Hook(ClaudePayload(hookEvent), "--hook", "claude", "--dedup-window", "0"));
+            Assert.Equal(0, run.ExitCode);
+            Assert.Single(_stub.Requests, r => r.Method == "PUT");
+        }
+    }
+
+    /// <summary>
+    ///     The state file is owner-only (folder 0700, file 0600 on Unix) and holds only the report's SHA-256 and the time:
+    ///     no session id, state, Feature, lane, sentence or name. SessionEnd (Stopped) removes it.
+    /// </summary>
+    [Fact]
+    public async Task Hook_StateFile_IsOwnerOnly_HoldsNoValueOfTheReport_AndSessionEndRemovesIt()
+    {
+        Enrol();
+
+        await RunAsync(Hook(ClaudePayload("UserPromptSubmit"), "--hook", "claude", "--feature", "AB#10088", "--lane",
+            "ab10088-session-registry", "--status", Plain));
+        var file = Path.Combine(WindowFolder, Sid + ".last");
+        var text = File.ReadAllText(file);
+
+        Assert.Matches("^[0-9a-f]{64} [0-9]+$", text);
+        foreach (var value in new[] { Sid, "Working", "AB#10088", "ab10088-session-registry", Plain, "wks-1", Tenant })
+        {
+            Assert.DoesNotContain(value, text, StringComparison.Ordinal);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(WindowFolder));
+        }
+
+        var end = await RunAsync(Hook(ClaudePayload("SessionEnd"), "--hook", "claude", "--feature", "AB#10088"));
+
+        Assert.Equal(0, end.ExitCode);
+        Assert.Single(_stub.Requests, r => r.Method == "PUT");
+        Assert.False(File.Exists(file));
+        Assert.Empty(Directory.GetFiles(WindowFolder, "*.tmp"));
+    }
+
+    /// <summary>Not enrolled (no settings, or no secret): nothing is recorded, so exit -9 shows on every hook call.</summary>
+    [Fact]
+    public async Task Hook_NotEnrolled_RecordsNothing_AndExitsMinusNineEveryTime()
+    {
+        var withoutSettings = new[]
+        {
+            await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude")),
+            await RunAsync(Hook(ClaudePayload("PostToolUse"), "--hook", "claude"))
+        };
+        Enrol();
+        _store.Items.Clear();
+        var withoutSecret = new[]
+        {
+            await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude")),
+            await RunAsync(Hook(ClaudePayload("PostToolUse"), "--hook", "claude"))
+        };
+
+        Assert.All(withoutSettings.Concat(withoutSecret),
+            run => Assert.Equal(AgentHostService.NotEnrolledExitCode, run.ExitCode));
+        Assert.False(File.Exists(Path.Combine(WindowFolder, Sid + ".last")));
+        Assert.Empty(_stub.Requests);
+    }
+
+    /// <summary>
+    ///     A service that does not answer (the AI service's report, or the identity service's token endpoint) holds the
+    ///     hook at most --hook-timeout seconds: then one fixed line on standard error, nothing on standard output, exit 0;
+    ///     the next identical call within the window does not wait again.
+    /// </summary>
+    [Theory]
+    [InlineData("report")]
+    [InlineData("token")]
+    public async Task Hook_AServiceThatDoesNotAnswer_IsGivenUpAfterTheHookTimeout_AndExitsZero(string silent)
+    {
+        Enrol();
+        if (silent == "report")
+        {
+            _stub.ReportDelay = TimeSpan.FromSeconds(30);
+        }
+        else
+        {
+            _stub.TokenDelay = TimeSpan.FromSeconds(30);
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var run = await RunAsync(Hook(ClaudePayload("PreToolUse"), "--hook", "claude", "--hook-timeout", "1"));
+        var elapsed = watch.Elapsed;
+        var again = await RunAsync(Hook(ClaudePayload("PostToolUse"), "--hook", "claude", "--hook-timeout", "1"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.True(elapsed < TimeSpan.FromSeconds(10), $"the hook waited {elapsed}");
+        Assert.Equal("ReportAgentSession: no answer within 1 s; the report was given up and the hook goes on",
+            Assert.Single(run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+        Assert.DoesNotContain(_token, run.All, StringComparison.Ordinal);
+        Assert.DoesNotContain(_secret, run.All, StringComparison.Ordinal);
+        Assert.Equal(0, again.ExitCode);
+        Assert.Empty(_stub.Requests);
+        Assert.Contains("nothing was sent", again.Stderr);
+    }
+
+    [Fact]
+    public async Task Hook_TheDefaultTimeoutIsAFewSeconds()
+    {
+        Enrol();
+        _stub.ReportDelay = TimeSpan.FromSeconds(30);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(ReportAgentSessionCommand.DefaultHookTimeoutSeconds - 1),
+            TimeSpan.FromSeconds(ReportAgentSessionCommand.DefaultHookTimeoutSeconds + 10));
+        Assert.Contains($"no answer within {ReportAgentSessionCommand.DefaultHookTimeoutSeconds} s", run.Stderr);
+    }
+
+    [Theory]
+    [InlineData("--hook-timeout", "0")]
+    [InlineData("--hook-timeout", "61")]
+    [InlineData("--hook-timeout", "-1")]
+    [InlineData("--hook-timeout", "1.5")]
+    [InlineData("--hook-timeout", "five")]
+    [InlineData("--dedup-window", "3601")]
+    [InlineData("--dedup-window", "-1")]
+    [InlineData("--dedup-window", "+60")]
+    public async Task Hook_ATimeoutOrWindowOutOfRange_IsRefused_BeforeAnyCall(string option, string value)
+    {
+        Enrol();
+
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude", option, value));
+
+        Assert.Equal(-1, run.ExitCode);
+        Assert.Empty(_stub.Requests);
+        Assert.Contains(option, run.All);
+    }
+
+    [Theory]
+    [InlineData("--hook-timeout", "5")]
+    [InlineData("--dedup-window", "60")]
+    public async Task TimeoutAndWindow_WithoutHook_AreRefused(string option, string value)
+    {
+        Enrol();
+
+        var run = await RunAsync(Report("--state", "Working", option, value));
+
+        Assert.Equal(-1, run.ExitCode);
+        Assert.Empty(_stub.Requests);
     }
 
     /// <summary>Abuse case 8: a payload whose session id is no UUID, or that is no JSON object, sends nothing.</summary>
@@ -650,8 +876,25 @@ public sealed class AgentSessionCommandsTests : IDisposable
     {
         var contexts = A.Fake<IContextManager>();
         A.CallTo(() => contexts.GetEffectiveContextName()).Returns(Context);
+        A.CallTo(() => contexts.ConfigurationFilePath).Returns(Path.Combine(_home, ".octo-cli", "contexts.json"));
+        // the user login of the context, where a fallback would find it: it must never reach a request
+        A.CallTo(() => contexts.GetEffectiveContext()).Returns(new ContextEntry
+        {
+            OctoToolOptions = new OctoToolOptions { TenantId = Tenant, AiServiceUrl = _stub.BaseUrl },
+            Authentication = UserLogin()
+        });
+        A.CallTo(() => contexts.ReadStoredAuthentication(A<string>._)).Returns(UserLogin());
         return contexts;
     }
+
+    private OctoToolAuthenticationOptions UserLogin() => new()
+    {
+        AccessToken = _userToken, AccessTokenExpiresAt = DateTime.UtcNow.AddHours(1), RefreshToken = "refresh-" + _userToken
+    };
+
+    private string WindowFolder => Path.Combine(_home, ".octo-cli", "agent-sessions");
+
+    private AgentSessionHookWindow Window() => new(WindowFolder, () => _clock);
 
     private AgentSessionService Service()
     {
@@ -668,7 +911,7 @@ public sealed class AgentSessionCommandsTests : IDisposable
         {
             ((CapturingStreams)streams).Input = input;
             var command = new ReportAgentSessionCommand(l.CreateLogger<ReportAgentSessionCommand>(), Options(), Contexts(),
-                Service(), streams, Env);
+                Service(), streams, Window(), Env);
             command.CommandArgumentValue.ParseLayer(args);
             return command.Execute;
         };
@@ -823,6 +1066,12 @@ public sealed class AgentSessionCommandsTests : IDisposable
         public (HttpStatusCode Status, string Body) LatestAnswer { get; set; } = (HttpStatusCode.NotFound, "");
         public (HttpStatusCode Status, string Body) InboxAnswer { get; set; } = (HttpStatusCode.OK, "{\"messages\":[]}");
 
+        /// <summary>How long the token endpoint waits before it answers (a service that does not answer).</summary>
+        public TimeSpan TokenDelay { get; set; } = TimeSpan.Zero;
+
+        /// <summary>How long the report (PUT) waits before it answers.</summary>
+        public TimeSpan ReportDelay { get; set; } = TimeSpan.Zero;
+
         public IReadOnlyList<Recorded> Requests
         {
             get
@@ -886,11 +1135,30 @@ public sealed class AgentSessionCommandsTests : IDisposable
                         JsonSerializer.Serialize(new { sessionId = path[(path.LastIndexOf('/') + 1)..], state = "x" })),
                     _ => (HttpStatusCode.NotFound, "")
                 };
+                var delay = path == "/connect/token" ? TokenDelay : method == "PUT" ? ReportDelay : TimeSpan.Zero;
+                _ = AnswerAsync(context, answer, delay);
+            }
+        }
+
+        private static async Task AnswerAsync(HttpListenerContext context, (HttpStatusCode Status, string Body) answer,
+            TimeSpan delay)
+        {
+            try
+            {
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay);
+                }
+
                 var bytes = Encoding.UTF8.GetBytes(answer.Body);
                 context.Response.StatusCode = (int)answer.Status;
                 context.Response.ContentType = "application/json";
                 await context.Response.OutputStream.WriteAsync(bytes);
                 context.Response.Close();
+            }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                // the client gave up (hook timeout) or the stub was disposed
             }
         }
     }

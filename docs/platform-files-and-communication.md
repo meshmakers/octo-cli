@@ -421,6 +421,17 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   When the AI service refuses the report or the identity service refuses the host client, hook mode writes exactly one
   line to standard error (`ReportAgentSession: the server refused the report (code -3|-4); the hook goes on`, never the
   service's answer or the payload) and exits 0.
+- **Hook cost.** A hook fires on every tool call (PreToolUse and PostToolUse both mean Working). An identical report of
+  the same session within `--dedup-window` seconds (default 60, 0 = off, at most 3600) is sent only once: no token
+  request, no call, one line on standard error, exit 0. `AgentSessionHookWindow` keeps one owner-only file per session,
+  `agent-sessions/<session>.last` next to `contexts.json` (folder 0700, file 0600 on Unix), with only the SHA-256 of
+  the report body and the time it was about to be sent; a changed value (state, Feature, sentence ...) goes at once, a
+  Stopped report removes the file, files older than a day are removed, and an I/O problem only means the report goes.
+  The time is recorded before the call, so a report that timed out or was refused is not repeated within the window
+  either; not enrolled (exit -9) records nothing. The whole report (host secret, discovery, token and `PUT`) gives up
+  after `--hook-timeout` seconds (default 5, 1..60) with one line on standard error
+  (`ReportAgentSession: no answer within <n> s; the report was given up and the hook goes on`) and exit 0. Both options
+  apply only with `--hook`.
 - **Hand-over.** `SetAgentSessionHandover` checks Feature, next action, lane, branches (`<repo>=<branch>[@<sha>]`, at
   most 20) and work items (`AB#<id>=<State>`, at most 20). In a session the octo-claude-pm session commander started
   (`OCTO_SESSION_COMMANDER=1` and `OCTO_SESSION_FEATURE`) only its own Feature, branch, repositories
