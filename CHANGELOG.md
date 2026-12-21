@@ -4,6 +4,24 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11179 New: `ReportAgentSession`, `SetAgentSessionHandover`, `GetAgentSessionHandover`, `GetAgentSessionInbox` and
+  `AcknowledgeAgentSessionMessage` (AI Services) report a Claude Code or Codex session's start, state and hand-over to
+  Studio and read the owner's messages, with the agent host enrolled for the context only (never the user login; not
+  enrolled: nothing is sent, exit -9). `ReportAgentSession --hook claude|codex` reads the engine's hook payload from
+  standard input and uses only its session id and event; standard output stays empty and no outcome exits with 2; a
+  report the server refuses, or a service that cannot be reached, writes one fixed line to standard error and exits 0,
+  and a local setup error of the host (settings file, credential store, client file) has a fixed line of its own, also
+  exit 0, never a path or value. Hook mode stays cheap on every tool call:
+  an identical report of the same session within `--dedup-window` seconds (default 60, 0 = off) is sent only once
+  (an owner-only file per session in the octo-cli folder holds only the report's hash and time), and the whole report
+  gives up after `--hook-timeout` seconds (default 5) with one line on standard error and exit 0. Only
+  ids and states leave the machine (publisher allow list, closed pattern per field); the status sentence and the
+  session name pass the same guard as the octo-claude-pm client (140/80 characters, no URL, path, host, IP, token-like
+  value, secret shape, credential assignment, markup or command output); a status sentence that breaks a rule is left
+  out, a session name that breaks one is replaced by `Session name withheld`, and neither is sent. `GetAgentSessionHandover` exits -13 when the Feature has no hand-over yet. The printed
+  hand-over shows every server value only after its own rule, otherwise `?`; a hook report the server refused or that could
+  not be sent is sent again within the dedup window (after a timeout it is not).
+
 - AB#11178 New: `InstallAgentHostService` / `UninstallAgentHostService` (AI Services) install and remove a user-level
   background job that sends the heartbeat of the agent host of the context at login and every 5 minutes, so the host
   shows as online in Studio without Python: on macOS a LaunchAgent `io.meshmakers.octo-cli-agent-host.<context>`

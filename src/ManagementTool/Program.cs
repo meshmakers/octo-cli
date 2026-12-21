@@ -350,6 +350,10 @@ internal static class Program
         services.AddSingleton<IAgentHostChannel>(_ => new AgentHostChannel());
         services.AddSingleton<IAgentHostMachine, AgentHostMachine>();
         services.AddSingleton<AgentHostService>();
+        // The session registry (Claude Code / Codex hooks): only with the host enrolled for the context.
+        services.AddSingleton<Services.AgentSessions.AgentSessionService>();
+        services.AddSingleton(sp =>
+            new Services.AgentSessions.AgentSessionHookWindow(sp.GetRequiredService<IContextManager>()));
         services.AddSingleton<Services.KnowledgeMcp.IKnowledgeMcpStdio, Services.KnowledgeMcp.KnowledgeMcpStdio>();
         services.AddSingleton<Services.AgentHostLive.AgentHostLiveRunner>();
         services.AddTransient<ICommand, ListKnowledgePlatformUpdatesCommand>();
@@ -537,6 +541,11 @@ internal static class Program
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.InstallAgentHostServiceCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.UninstallAgentHostServiceCommand>();
         services.AddTransient<ICommand, ServeKnowledgeMcpCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentSessions.ReportAgentSessionCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentSessions.SetAgentSessionHandoverCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentSessions.GetAgentSessionHandoverCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentSessions.GetAgentSessionInboxCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.AgentSessions.AcknowledgeAgentSessionMessageCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RunAgentHostLiveCommand>();
 
         // Communication - Adapters

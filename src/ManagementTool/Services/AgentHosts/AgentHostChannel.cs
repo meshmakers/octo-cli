@@ -35,6 +35,15 @@ public interface IAgentHostChannel
     /// </summary>
     Task<JsonObject> PostAsync(Uri aiServiceUrl, string tenantId, string path, JsonObject body, string? accessToken,
         string what, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Sends <paramref name="method" /> to <c>{AiServiceUrl}/{tenant}/v1/{resourcePath}</c> with the host's token and
+    ///     returns the status and the parsed answer (null when it is empty or no JSON), success or not; the caller decides
+    ///     what a refusal means. Used by the session registry (<c>agentSessions</c>); <paramref name="resourcePath" /> is
+    ///     built from checked values only.
+    /// </summary>
+    Task<(int Status, JsonNode? Answer)> SendAsync(HttpMethod method, Uri aiServiceUrl, string tenantId,
+        string resourcePath, JsonObject? body, string accessToken, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc cref="IAgentHostChannel" />
@@ -83,14 +92,24 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         var (status, node) = await SendAsync(request, identityServiceUrl, "the identity service", cancellationToken);
         if (status != HttpStatusCode.OK)
         {
-            throw new ToolException($"The identity discovery failed (HTTP {(int)status}).");
+            throw new AgentHostServiceUnreachableException($"The identity discovery failed (HTTP {(int)status}).");
         }
 
-        var tokenUrl = Member(node, "token_endpoint");
-        var tokenEndpoint = AgentHostRules.CheckUrl(tokenUrl, "The token endpoint of the identity service");
+        Uri tokenEndpoint;
+        try
+        {
+            tokenEndpoint = AgentHostRules.CheckUrl(Member(node, "token_endpoint"),
+                "The token endpoint of the identity service");
+        }
+        catch (ToolException e)
+        {
+            // the discovery document is the service's answer, not this machine's setup
+            throw new AgentHostServiceUnreachableException(e.Message);
+        }
+
         if (!AgentHostRules.SameOrigin(tokenEndpoint, identityServiceUrl))
         {
-            throw new ToolException(
+            throw new AgentHostServiceUnreachableException(
                 "Refused: the token endpoint is not on the configured identity service (same scheme, host and port).");
         }
 
@@ -156,6 +175,24 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             $"The AI service refused {what} (HTTP {(int)status})" + (detail != null ? $": {detail}" : "."));
     }
 
+    /// <inheritdoc />
+    public async Task<(int Status, JsonNode? Answer)> SendAsync(HttpMethod method, Uri aiServiceUrl, string tenantId,
+        string resourcePath, JsonObject? body, string accessToken, CancellationToken cancellationToken = default)
+    {
+        var endpoint = new Uri(
+            $"{aiServiceUrl.ToString().TrimEnd('/')}/{Uri.EscapeDataString(tenantId)}/v1/{resourcePath.TrimStart('/')}");
+        using var request = new HttpRequestMessage(method, endpoint);
+        if (body != null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
+
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var (status, node) = await SendAsync(request, aiServiceUrl, "the AI service", cancellationToken);
+        return ((int)status, node);
+    }
+
     /// <summary>
     ///     A string member of a JSON object answer, or null - also when the answer is an array, a number or a string
     ///     (indexing those by name would throw and end in a stack trace).
@@ -180,7 +217,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
         catch (Exception e) when (e is HttpRequestException ||
                                    (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            throw new ToolException(
+            throw new AgentHostServiceUnreachableException(
                 $"{char.ToUpperInvariant(service[0])}{service[1..]} is not reachable at {configured.GetLeftPart(UriPartial.Authority)} ({e.GetType().Name}).");
         }
 
@@ -189,7 +226,7 @@ public sealed class AgentHostChannel : IAgentHostChannel, IDisposable
             var code = (int)response.StatusCode;
             if (code is >= 300 and < 400)
             {
-                throw new ToolException($"Refused: {service} answered with a redirect (HTTP {code}); redirects are never followed.");
+                throw new AgentHostServiceUnreachableException($"Refused: {service} answered with a redirect (HTTP {code}); redirects are never followed.");
             }
 
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
