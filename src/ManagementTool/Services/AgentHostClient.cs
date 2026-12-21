@@ -9,7 +9,7 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Services;
 ///     Calls the agent host channel of the AI service (<c>{AiServiceUrl}/{tenant}/v1/agentHosts/...</c>) with the signed-in
 ///     user's own token: the owner creates a one-time enrolment code for a workstation, revokes a host, or turns its
 ///     transcript publishing on or off. The rules
-///     (configured owner only, revoked stays revoked) live in the AI service; the CLI applies none of its own.
+///     (the signed-in owner, codes only from Refinery Studio, revoked stays revoked) live in the AI service; the CLI applies none of its own.
 /// </summary>
 public interface IAgentHostClient
 {

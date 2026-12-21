@@ -153,12 +153,12 @@ public sealed class AgentHostCommandsTests
     public async Task CreateAgentHostCode_Refused_EndsWithTheServiceReason_AndPrintsNothing()
     {
         _handler.Answer = (HttpStatusCode.Forbidden,
-            "{\"detail\":\"this user may not enrol this workstation (AgentHosts:AllowedHosts)\"}");
+            "{\"detail\":\"enrolment codes are created only in Refinery Studio (AI > Machines)\"}");
 
         var e = await Assert.ThrowsAsync<ToolException>(() => CreateCode(Options(), Auth(), "-w", "wks-2", "-k", "Pc"));
 
         Assert.Contains("HTTP 403", e.Message);
-        Assert.Contains("AllowedHosts", e.Message);
+        Assert.Contains("created only in Refinery Studio", e.Message);
         Assert.DoesNotContain(UserToken, e.Message);
         Assert.Empty(_printed);
         Assert.Contains("\"hostKind\":\"Pc\"", Assert.Single(_handler.Requests).Body);
