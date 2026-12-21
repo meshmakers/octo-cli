@@ -381,7 +381,8 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
   **-9 not enrolled**; never 2.
 - **Server-side prerequisites (deployment, not octo-cli).** Enrolment works only when the target environment has both:
   1. **ai-services** with System.Ai 4.38.0 or later (AB#11552): a tenant administrator switched the tenant's agent host
-     channel on (Refinery Studio, AI > Machines, or `PUT agentHosts/settings`); the person creates the code in Refinery
+     channel on in Refinery Studio, AI > Machines (settings change only from a Studio sign-in; `PUT agentHosts/settings`
+     from octo-cli or another client is refused with 403 `not-a-creator`); the person creates the code in Refinery
      Studio and becomes the owner. `CreateAgentHostCode` from octo-cli is refused there (403, "enrolment codes are created only in Refinery Studio"); the
      deployment list `AgentHosts:AllowedHosts` of older versions no longer decides anything. Other refusals answer 403
      with the service's message, which octo-cli prints: the channel is off, the person lacks the tenant's enrol role, the
