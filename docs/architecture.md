@@ -73,6 +73,10 @@ The CLI uses:
   cannot lose each other's changes
 - **Legacy file**: `settings.json` (auto-migrated to `contexts.json` on first run)
 - **Context manager**: `IContextManager` for loading/saving context configuration
+- **Logging**: `nlog.config` next to the binary; an optional `appsettings.json` (only its `NLog` section is used) is
+  read from the folder of the binary (`AppContext.BaseDirectory`), never from the working directory, and is not
+  watched for changes. octo-cli may run as a long-lived background job with the working directory `/`; a file watcher
+  there would touch every folder below it.
 
 Environment variables are prefixed with `OCTO_`:
 

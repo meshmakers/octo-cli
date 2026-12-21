@@ -109,6 +109,20 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    ///     AB#11592: the optional <c>appsettings.json</c> (only read by NLog) is loaded from the folder of the binary, never
+    ///     from the working directory, and without reload on change. A file watcher over the working directory made
+    ///     macOS ask for OneDrive access again and again when octo-cli ran from launchd with the working directory
+    ///     <c>/</c> (<c>RunAgentHostLive</c>).
+    /// </summary>
+    internal static IConfigurationRoot BuildAppConfiguration() => BuildAppConfiguration(AppContext.BaseDirectory);
+
+    internal static IConfigurationRoot BuildAppConfiguration(string baseDirectory) =>
+        new ConfigurationBuilder()
+            .SetBasePath(baseDirectory)
+            .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+            .Build();
+
     private static IServiceProvider BuildDi()
     {
         var services = new ServiceCollection();
@@ -133,10 +147,7 @@ internal static class Program
 
         var effectiveContext = contextManager.GetEffectiveContext();
 
-        var config = new ConfigurationBuilder()
-            .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", true, true)
-            .Build();
+        var config = BuildAppConfiguration();
 
         services.AddSingleton<IContextManager>(contextManager);
         services.AddSingleton(contextSelection);
