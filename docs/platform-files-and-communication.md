@@ -433,13 +433,19 @@ Code: `Commands/Implementations/Ai/AgentSessions/`, `Services/AgentSessions/` (`
   `agent-sessions/<session>.last` next to `contexts.json` (folder 0700, file 0600 on Unix), with only the SHA-256 of
   the report body and the time it was about to be sent; a changed value (state, Feature, sentence ...) goes at once, a
   Stopped report removes the file, files older than a day (and temporary files a killed run left) are removed, and an I/O problem only means the report goes.
-  The time is recorded before the call, so a report that timed out or was refused is not repeated within the window
-  either; not enrolled (exit -9) records nothing. The whole report (host secret, discovery, token and `PUT`) gives up
+  The time is recorded before the call (so an identical hook call running at the same time is not sent twice) and
+  removed again on every path on which the report surely did not arrive (refused, not reachable, local setup error, not
+  enrolled): the next identical report is sent again. After a timeout it stays: the report may have arrived late, and a
+  silent service must not cost every following tool call the full timeout again. The whole report (host secret, discovery, token and `PUT`) gives up
   after `--hook-timeout` seconds (default 5, 1..60) with one line on standard error
   (`ReportAgentSession: no answer within <n> s; the report was given up and the hook goes on`) and exit 0. Both options
   apply only with `--hook`.
 - **Hand-over.** `SetAgentSessionHandover` checks Feature, next action, lane, branches (`<repo>=<branch>[@<sha>]`, at
-  most 20) and work items (`AB#<id>=<State>`, at most 20). In a session the octo-claude-pm session commander started
+  most 20; a branch is `[A-Za-z0-9][A-Za-z0-9._/#-]{0,199}`, so our own names `<user>/AB#<id>_<desc>` pass, a control
+  character, blank or invisible character does not) and work items (`AB#<id>=<State>`, at most 20). Both commands
+  print the hand-over the server answers (`GetAgentSessionHandover` the newest of a Feature); every printed value is
+  checked against the rule of its field first and printed as `?` when it breaks it (a line break, an escape sequence,
+  markup, a path or host in an answer never reaches the agent's context). In a session the octo-claude-pm session commander started
   (`OCTO_SESSION_COMMANDER=1` and `OCTO_SESSION_FEATURE`) only its own Feature, branch, repositories
   (`OCTO_SESSION_REPOS`, or a real git checkout in `OCTO_SESSION_LANE_DIRS`), work items (`OCTO_SESSION_WORK_ITEMS`) and
   lane (`OCTO_SESSION_LANE`) are accepted, and `--session` is refused. octo-cli does not write the plugin's local focus

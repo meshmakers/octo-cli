@@ -112,6 +112,10 @@ public static partial class AgentSessionRules
     [GeneratedRegex(@"\A[0-9a-f]{40}\z", Plain)]
     public static partial Regex Sha();
 
+    /// <summary>A time stamp as the registry writes it (ISO 8601, optional fraction, Z or an offset).</summary>
+    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\z", Plain)]
+    public static partial Regex Timestamp();
+
     /// <summary>A pull request of the organisation meshmakers, nothing after its number.</summary>
     [GeneratedRegex(
         @"\A(https://github\.com/meshmakers/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/pull/[1-9][0-9]{0,6}|https://dev\.azure\.com/meshmakers/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/_git/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/pullrequest/[1-9][0-9]{0,6})\z",

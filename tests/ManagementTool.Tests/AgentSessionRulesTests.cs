@@ -12,6 +12,11 @@ namespace ManagementTool.Tests;
 ///     Invariant: only the allowed keys leave the machine, each value checked; the only free texts are the status sentence
 ///     and the session name after the guard; a refusal names the rule, never the value.
 /// </summary>
+/// <remarks>
+///     One collection with <see cref="AgentSessionCommandsTests" />: a test here replaces the process-wide
+///     <see cref="AgentSessionRules.SecretShapes" /> for a moment, so no test that publishes a sentence may run beside it.
+/// </remarks>
+[Collection("NLog configuration")]
 public sealed class AgentSessionRulesTests
 {
     internal const string Sid = "0f8e5c3a-1b2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -125,6 +130,58 @@ public sealed class AgentSessionRulesTests
         {
             Feature = "AB#10088", Next = "Done", Branches = branches, WorkItems = items
         }), null, FakeGh, FakeRun, PrivatePath, CommandText, Prompt);
+    }
+
+    /// <summary>Our own branch names (wiki 141: <c>&lt;user&gt;/AB#&lt;id&gt;_&lt;desc&gt;</c>) are accepted as they are.</summary>
+    [Theory]
+    [InlineData("gerald/AB#11014_octo-cli-host-agent-3")]
+    [InlineData("reimar/AB#8625_explicit-null-enum-record")]
+    [InlineData("dev/AB#9785_feature_lane.v2")]
+    [InlineData("release/plugin-0.53.68")]
+    [InlineData("main")]
+    public void Handover_OurOwnBranchNames_AreAccepted(string branch)
+    {
+        var body = AgentSessionBodies.Handover(new AgentSessionHandoverInput
+        {
+            Feature = "AB#10088", Next = "Done", Branches = [$"octo-cli={branch}"]
+        });
+
+        Assert.Equal(branch, body["branches"]![0]!["branch"]!.GetValue<string>());
+    }
+
+    public static TheoryData<string> RefusedBranchNames => new()
+    {
+        "gerald/AB#1_x\n", "gerald/AB#1_x\r", "gerald/AB#1_\tx", "gerald/AB#1_x\u001b[31m", "gerald/AB#1 x",
+        " gerald/AB#1_x", "gerald/AB#1_x\u00a0", "gerald/AB#1_x\u200b", "_gerald/AB#1_x", LongBranch(201)
+    };
+
+    // A branch name of the given length without a run of letters and digits (so only the length decides).
+    private static string LongBranch(int length) => ("g/AB#1_" + string.Concat(Enumerable.Repeat("ab-", 80)))[..length];
+
+    [Fact]
+    public void Handover_ABranchOfTwoHundredCharacters_IsAccepted_OneMoreIsNot()
+    {
+        var body = AgentSessionBodies.Handover(new AgentSessionHandoverInput
+        {
+            Feature = "AB#10088", Next = "Done", Branches = [$"octo-cli={LongBranch(200)}"]
+        });
+
+        Assert.Equal(LongBranch(200), body["branches"]![0]!["branch"]!.GetValue<string>());
+        AssertRefused(() => AgentSessionBodies.Handover(new AgentSessionHandoverInput
+        {
+            Feature = "AB#10088", Next = "Done", Branches = [$"octo-cli={LongBranch(201)}"]
+        }), "--branch branch");
+    }
+
+    /// <summary>A branch with a control character, a blank or an invisible character, or longer than 200, is refused.</summary>
+    [Theory]
+    [MemberData(nameof(RefusedBranchNames))]
+    public void Handover_ABranchWithAControlCharacterBlankOrOverLong_IsRefused(string branch)
+    {
+        AssertRefused(() => AgentSessionBodies.Handover(new AgentSessionHandoverInput
+        {
+            Feature = "AB#10088", Next = "Done", Branches = [$"octo-cli={branch}"]
+        }), "--branch branch", branch.Trim());
     }
 
     [Fact]

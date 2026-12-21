@@ -250,6 +250,9 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 return;
             }
 
+            // recorded before the call, so an identical hook call running at the same time is not sent twice; every path
+            // on which the report surely did not arrive (refused, unreachable, local setup, not enrolled) forgets it again,
+            // so the next identical report is sent (review app round 1, finding 4); a timeout keeps it (see there)
             _window.Record(sessionId, body);
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(hookTimeout));
             try
@@ -258,7 +261,9 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested)
             {
-                // a service that does not answer must not hold the engine's hook: one fixed line, exit 0
+                // a service that does not answer must not hold the engine's hook: one fixed line, exit 0. The window stays
+                // recorded: the report may have arrived late, and a silent service must not cost every following tool call
+                // the full timeout again
                 _streams.WriteError(
                     $"ReportAgentSession: no answer within {hookTimeout} s; the report was given up and the hook goes on");
             }
@@ -273,6 +278,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
             {
                 // a refused report must not fail the engine's hook: one fixed line on standard error (the exit code
                 // only, never the service's answer or the payload), nothing on standard output, exit 0
+                _window.Forget(sessionId);
                 _streams.WriteError(
                     $"ReportAgentSession: the server refused the report (code {e.ExitCode}); the hook goes on");
             }
@@ -280,6 +286,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
             {
                 // the service could not be reached (connection refused, DNS) or answered outside its contract: one fixed
                 // line without the exception's text, exit 0, so the engine shows no hook error
+                _window.Forget(sessionId);
                 _streams.WriteError(UnreachableLine);
             }
             catch (ToolException)
@@ -287,6 +294,7 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
                 // this machine's host setup could not be used (settings file, credential store, client file): a line of
                 // its own, so nobody looks for a network fault; the exception's text (it may name a path) stays out, and
                 // SendAgentHostHeartbeat shows the reason outside the hook
+                _window.Forget(sessionId);
                 _streams.WriteError(LocalSetupLine);
             }
 

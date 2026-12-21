@@ -18,7 +18,9 @@ All notable changes to octo-cli are listed here. Newest first.
   ids and states leave the machine (publisher allow list, closed pattern per field); the status sentence and the
   session name pass the same guard as the octo-claude-pm client (140/80 characters, no URL, path, host, IP, token-like
   value, secret shape, credential assignment, markup or command output); a status sentence that breaks a rule is left
-  out, a session name that breaks one is replaced by `Session name withheld`, and neither is sent. `GetAgentSessionHandover` exits -13 when the Feature has no hand-over yet.
+  out, a session name that breaks one is replaced by `Session name withheld`, and neither is sent. `GetAgentSessionHandover` exits -13 when the Feature has no hand-over yet. The printed
+  hand-over shows every server value only after its own rule, otherwise `?`; a hook report the server refused or that could
+  not be sent is sent again within the dedup window (after a timeout it is not).
 
 - AB#11178 New: `InstallAgentHostService` / `UninstallAgentHostService` (AI Services) install and remove a user-level
   background job that sends the heartbeat of the agent host of the context at login and every 5 minutes, so the host

@@ -128,7 +128,7 @@ public sealed class AgentSessionHookWindow
         }
     }
 
-    /// <summary>Removes the state file of <paramref name="sessionId" /> (a report that never left). Never throws for I/O.</summary>
+    /// <summary>Removes the state file of <paramref name="sessionId" /> (a report that did not arrive). Never throws for I/O.</summary>
     public void Forget(string sessionId)
     {
         try
