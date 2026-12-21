@@ -382,9 +382,11 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
 - **Server-side prerequisites (deployment, not octo-cli).** Enrolment works only when the target environment has both:
   1. **ai-services** with System.Ai 4.38.0 or later (AB#11552): a tenant administrator switched the tenant's agent host
      channel on (Refinery Studio, AI > Machines, or `PUT agentHosts/settings`); the person creates the code in Refinery
-     Studio and becomes the owner. `CreateAgentHostCode` from octo-cli is refused there (403 `not-a-creator`); the
-     deployment list `AgentHosts:AllowedHosts` of older versions no longer decides anything. Other refusals: 403
-     `channel-off`, `not-in-enrol-role`, `id-taken`, `host-cap` (the reason is printed). While the channel is off an
+     Studio and becomes the owner. `CreateAgentHostCode` from octo-cli is refused there (403, "enrolment codes are created only in Refinery Studio"); the
+     deployment list `AgentHosts:AllowedHosts` of older versions no longer decides anything. Other refusals answer 403
+     with the service's message, which octo-cli prints: the channel is off, the person lacks the tenant's enrol role, the
+     id is taken (the other owner is not named), or the person reached the host cap. The reason codes go only to the
+     service's audit log. While the channel is off an
      enrolled host's heartbeats and live connection are refused too; it stays enrolled.
   2. **identity-services** `Identity:ClientProvisioning:AllowedClientIdPrefixes` contains `agent-host-`: the AI service
      provisions the host client `agent-host-<workstation>` through the identity service. Without the prefix the

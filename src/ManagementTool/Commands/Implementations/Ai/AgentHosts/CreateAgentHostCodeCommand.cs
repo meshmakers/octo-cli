@@ -29,7 +29,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAgentHostClient agentHostClient,
         IConsoleService consoleService, ITenantTokenProvider? tenantTokenProvider = null)
         : base(logger, Constants.AiServicesGroup, "CreateAgentHostCode",
-            "Requests a one-time enrolment code (valid 15 minutes, single use) for a workstation and prints it once, as its own line (the banner and log lines share standard output). Since System.Ai 4.38.0 (AB#11552) the AI service issues codes only to a person signed in to Refinery Studio (AI > Machines); from octo-cli it answers 403 not-a-creator. Create the code in Studio; this command stays for AI services older than 4.38.0.",
+            "Requests a one-time enrolment code (valid 15 minutes, single use) for a workstation and prints it once, as its own line (the banner and log lines share standard output). Since System.Ai 4.38.0 (AB#11552) the AI service issues codes only to a person signed in to Refinery Studio (AI > Machines); from octo-cli it answers 403 with the message that codes are created only in Refinery Studio. Create the code in Studio; this command stays for AI services older than 4.38.0.",
             options, aiServicesClient, authenticationService)
     {
         _authenticationOptions = authenticationOptions;
@@ -51,7 +51,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
             Notes:
             [
                 "Usual path (AB#11552): Refinery Studio > AI > Machines > Enrol machine shows the code once with its expiry and the one command for the machine; type the code at the hidden prompt of EnrolAgentHost there.",
-                "Refusals (403, the reason is printed): channel-off (a tenant administrator has not switched agent hosts on), not-a-creator (codes only from Studio), not-in-enrol-role (names the role), id-taken (the id belongs to another person, who is not named), host-cap (your Pending plus Enrolled hosts reached the tenant's cap).",
+                "Refusals (403, the service's message is printed): codes are created only in Refinery Studio; agent hosts are switched off in this tenant (a tenant administrator switches them on); enrolment only for holders of a named role; the workstation id is taken (the other person is not named); you reached the tenant's cap of pending or enrolled hosts.",
                 "The code is printed once as a line of its own; pipe the output into EnrolAgentHost on that machine (it takes the one line that is a code) instead of copying it.",
                 "Calls <AiServiceUrl of the context>/<tenant>/v1/agentHosts/enrolmentCodes with your token."
             ]);
