@@ -29,7 +29,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAgentHostClient agentHostClient,
         IConsoleService consoleService, ITenantTokenProvider? tenantTokenProvider = null)
         : base(logger, Constants.AiServicesGroup, "CreateAgentHostCode",
-            "Creates a one-time enrolment code (valid 15 minutes, single use) for a workstation you own and prints it once, as its own line (the banner and log lines share standard output). Your own sign-in only; the AI service checks that you are the workstation's configured owner.",
+            "Requests a one-time enrolment code (valid 15 minutes, single use) for a workstation and prints it once, as its own line (the banner and log lines share standard output). Since System.Ai 4.38.0 (AB#11552) the AI service issues codes only to a person signed in to Refinery Studio (AI > Machines); from octo-cli it answers 403 not-a-creator. Create the code in Studio; this command stays for AI services older than 4.38.0.",
             options, aiServicesClient, authenticationService)
     {
         _authenticationOptions = authenticationOptions;
@@ -37,7 +37,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
         _consoleService = consoleService;
         _tenantTokenProvider = tenantTokenProvider;
         _workstationArg = CommandArgumentValue.AddArgument("w", "workstation",
-            ["Workstation id of the team list, e.g. wks-1"], true, 1);
+            ["Workstation id, e.g. wks-1 (unique per tenant; a free id becomes yours, one another person holds is refused)"], true, 1);
         _kindArg = CommandArgumentValue.AddArgument("k", "kind", ["Mac (default) or Pc"], false, 1);
     }
 
@@ -50,6 +50,8 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
             ],
             Notes:
             [
+                "Usual path (AB#11552): Refinery Studio > AI > Machines > Enrol machine shows the code once with its expiry and the one command for the machine; type the code at the hidden prompt of EnrolAgentHost there.",
+                "Refusals (403, the reason is printed): channel-off (a tenant administrator has not switched agent hosts on), not-a-creator (codes only from Studio), not-in-enrol-role (names the role), id-taken (the id belongs to another person, who is not named), host-cap (your Pending plus Enrolled hosts reached the tenant's cap).",
                 "The code is printed once as a line of its own; pipe the output into EnrolAgentHost on that machine (it takes the one line that is a code) instead of copying it.",
                 "Calls <AiServiceUrl of the context>/<tenant>/v1/agentHosts/enrolmentCodes with your token."
             ]);

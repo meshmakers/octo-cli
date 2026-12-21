@@ -42,7 +42,7 @@ internal class EnrolAgentHostCommand : Command<OctoToolOptions>
         _secretConsole = secretConsole;
         _consoleService = consoleService;
         _workstationArg = CommandArgumentValue.AddArgument("w", "workstation",
-            ["Workstation id of the team list, e.g. wks-1 (Mac and Pc)"], false, 1);
+            ["Workstation id the code was created for, e.g. wks-1 (Mac and Pc)"], false, 1);
         _kindArg = CommandArgumentValue.AddArgument("k", "kind",
             ["Mac, Pc or Container (default: Mac on macOS, Pc elsewhere)"], false, 1);
         _clientFileArg = CommandArgumentValue.AddArgument("cf", "client-file",
