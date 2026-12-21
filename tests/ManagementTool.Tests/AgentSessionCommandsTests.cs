@@ -655,6 +655,60 @@ public sealed class AgentSessionCommandsTests : IDisposable
         Assert.Empty(_stub.Requests);
     }
 
+    /// <summary>
+    ///     An unreadable or invalid settings file in hook mode, without --workstation: the local setup line, exit 0, nothing
+    ///     sent, never the settings path (Kassandra f9beb87 finding 1).
+    /// </summary>
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("{\"kind\":\"Mac\"}")]
+    public async Task Hook_AnInvalidSettingsFile_ExitsZero_WithTheLocalSetupLine_AndNoPath(string content)
+    {
+        Enrol();
+        var path = _settings.PathFor(Context);
+        File.WriteAllText(path, content);
+
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Equal(ReportAgentSessionCommand.LocalSetupLine,
+            Assert.Single(run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim());
+        // the runner's banner names the context file; the settings file and its folder must not appear
+        Assert.DoesNotContain(path, run.All, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent-hosts", run.All, StringComparison.Ordinal);
+        Assert.Empty(_stub.Requests);
+    }
+
+    /// <summary>
+    ///     An identity service answer outside the contract (a redirect, a failed discovery, a token endpoint on another
+    ///     origin) is the service's fault, not this machine's: the unreachable line, exit 0, no token request, no report.
+    /// </summary>
+    [Theory]
+    [InlineData("redirect")]
+    [InlineData("discovery-500")]
+    [InlineData("foreign-token-endpoint")]
+    public async Task Hook_AnIdentityAnswerOutsideTheContract_ExitsZero_WithTheUnreachableLine(string answer)
+    {
+        Enrol();
+        _stub.DiscoveryAnswer = answer switch
+        {
+            "redirect" => (HttpStatusCode.Found, ""),
+            "discovery-500" => (HttpStatusCode.InternalServerError, "{}"),
+            _ => (HttpStatusCode.OK,
+                JsonSerializer.Serialize(new { token_endpoint = "https://other.example.invalid/connect/token" }))
+        };
+
+        var run = await RunAsync(Hook(ClaudePayload("Stop"), "--hook", "claude"));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Empty(run.Stdout);
+        Assert.Equal(ReportAgentSessionCommand.UnreachableLine,
+            Assert.Single(run.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim());
+        Assert.DoesNotContain("other.example", run.All, StringComparison.Ordinal);
+        Assert.DoesNotContain(_stub.Requests, r => r.Path == "/connect/token" || r.Method == "PUT");
+    }
+
     /// <summary>A temporary state file left by a run the engine ended between write and move is removed once it is stale.</summary>
     [Fact]
     public async Task Hook_AStaleTemporaryStateFile_IsRemoved()
@@ -1142,6 +1196,9 @@ public sealed class AgentSessionCommandsTests : IDisposable
 
         public string BaseUrl { get; }
         public (HttpStatusCode Status, string Body) TokenAnswer { get; set; } = (HttpStatusCode.OK, "{}");
+
+        /// <summary>The answer of the identity discovery; null = a document with the stub's own token endpoint.</summary>
+        public (HttpStatusCode Status, string Body)? DiscoveryAnswer { get; set; }
         public (HttpStatusCode Status, string Body)? ReportAnswer { get; set; }
         public (HttpStatusCode Status, string Body) HandoverAnswer { get; set; } = (HttpStatusCode.Created, "{}");
         public (HttpStatusCode Status, string Body) LatestAnswer { get; set; } = (HttpStatusCode.NotFound, "");
@@ -1205,7 +1262,7 @@ public sealed class AgentSessionCommandsTests : IDisposable
 
                 (HttpStatusCode Status, string Body) answer = path switch
                 {
-                    "/.well-known/openid-configuration" => (HttpStatusCode.OK,
+                    "/.well-known/openid-configuration" => DiscoveryAnswer ?? (HttpStatusCode.OK,
                         JsonSerializer.Serialize(new { token_endpoint = BaseUrl + "connect/token" })),
                     "/connect/token" => TokenAnswer,
                     _ when path.EndsWith("/handovers/latest") => LatestAnswer,

@@ -219,9 +219,26 @@ internal class ReportAgentSessionCommand : Command<OctoToolOptions>
         };
         // every value is checked before the host's settings are read and before anything is sent
         var body = AgentSessionBodies.Report(input, note => _streams.WriteError("ReportAgentSession: " + note));
-        if (input.Workstation == null && AgentSessionRules.Workstation().IsMatch(_service.Host(contextName).WorkstationId))
+        if (input.Workstation == null)
         {
-            body["workstationId"] = _service.Host(contextName).WorkstationId;
+            AgentHostSettings host;
+            try
+            {
+                host = _service.Host(contextName);
+            }
+            catch (ToolException) when (hook != null)
+            {
+                // an unreadable or invalid settings file in hook mode: the local setup line, exit 0, nothing sent; the
+                // exception's text names the settings path and stays out ("not enrolled" is no ToolException and still
+                // exits -9)
+                _streams.WriteError(LocalSetupLine);
+                return;
+            }
+
+            if (AgentSessionRules.Workstation().IsMatch(host.WorkstationId))
+            {
+                body["workstationId"] = host.WorkstationId;
+            }
         }
 
         if (hook != null)
