@@ -4,6 +4,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11592 Fix: octo-cli reads the optional `appsettings.json` (only used by NLog) from the folder of the binary instead
+  of the working directory, and no longer reloads it on change. Run from launchd with the working directory `/`
+  (`RunAgentHostLive`), the file watcher over `/` made macOS ask for OneDrive access again and again. An
+  `appsettings.json` placed in the working directory is no longer read; `nlog.config` next to the binary is unchanged.
+
 - AB#11179 New: `ReportAgentSession`, `SetAgentSessionHandover`, `GetAgentSessionHandover`, `GetAgentSessionInbox` and
   `AcknowledgeAgentSessionMessage` (AI Services) report a Claude Code or Codex session's start, state and hand-over to
   Studio and read the owner's messages, with the agent host enrolled for the context only (never the user login; not
