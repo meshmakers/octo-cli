@@ -41,6 +41,7 @@ public sealed class AgentHostKeychainTests
     [Fact]
     public void ServiceAccountAndSettingsNames_AreTheContractTheClaudePluginReads()
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix path of a macOS keychain file");
         Assert.Equal("octo-cli.agent-host", MacKeychainAgentHostSecretStore.ServiceName);
         var settings = new AgentHostSettings
         {
@@ -154,6 +155,7 @@ public sealed class AgentHostKeychainTests
     [Fact]
     public void ChildProcess_GetsOnlyPathAndHome()
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix environment of a child process");
         var startInfo = AgentHostProcessRunner.CreateStartInfo("/usr/bin/security", ["-i"]);
 
         Assert.Equal(["HOME", "PATH"], startInfo.Environment.Keys.Order(StringComparer.Ordinal));
