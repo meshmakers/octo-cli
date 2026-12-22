@@ -475,6 +475,8 @@ internal static class Program
         services.AddTransient<ICommand, GetOperation>();
         services.AddTransient<ICommand, ListOperations>();
         services.AddTransient<ICommand, RestoreTenant>();
+        services.AddTransient<ICommand, GetIndexUpgradeState>();
+        services.AddTransient<ICommand, StartIndexUpgrade>();
         services.AddTransient<ICommand, ExportArchiveData>();
         services.AddTransient<ICommand, ImportArchiveData>();
 

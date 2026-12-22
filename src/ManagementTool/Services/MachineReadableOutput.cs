@@ -17,7 +17,8 @@ public static class MachineReadableOutput
     /// <summary>Names of the commands (the value of <c>-c</c>) whose standard output is machine readable.</summary>
     public static readonly IReadOnlyList<string> CommandNames =
         [
-            "GraphQl", "GetOperation", "ListOperations", "GetClientRoles", "EnrolAgentHost", "SendAgentHostHeartbeat", "RunAgentHostLive",
+            "GraphQl", "GetOperation", "ListOperations", "GetIndexUpgradeState", "GetClientRoles",
+            "EnrolAgentHost", "SendAgentHostHeartbeat", "RunAgentHostLive",
             "GetAgentHostStatus", "RemoveAgentHost", "ServeKnowledgeMcp", "ReportAgentSession", "SetAgentSessionHandover",
             "GetAgentSessionHandover", "GetAgentSessionInbox", "AcknowledgeAgentSessionMessage"
         ];

@@ -4,6 +4,13 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#9301 New: `GetIndexUpgradeState` (tenant of the context, `-tid <tenant>` or `-all`, `-j` for JSON) shows per collection
+  whether the paging indexes are upgraded, how the last upgrade ended and whether a job is pending or running;
+  `StartIndexUpgrade -tid <tenant>` starts the upgrade of one tenant and returns the job id. Both call CK methods of
+  `System.Bot/TenantRepository` in the tenant of the context, with its own token, and name another tenant as a parameter the
+  service checks. The tenant of the context needs System.Bot 3.11.0; without it the commands say so. A tenant `-all` cannot
+  read is listed with its reason and the command ends with exit code -3.
+
 - AB#11592 Fix: octo-cli reads the optional `appsettings.json` (only used by NLog) from the folder of the binary instead
   of the working directory, and no longer reloads it on change. Run from launchd with the working directory `/`
   (`RunAgentHostLive`), the file watcher over `/` made macOS ask for OneDrive access again and again. An

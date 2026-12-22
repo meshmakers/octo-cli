@@ -294,6 +294,26 @@ and runs `System.Bot/TenantRepository.Restore-1` with that upload id.
   and warnings through `RestoreOutcome`, System.Bot 3.9.0 / none / failed read to the job API with the same upload). `RestoreOutcomeTests`, `RestoreOutcomeContractTests` and `TusUploadCommandTests`
   run in context `system` and so cover the job API path.
 
+## Index upgrade state and start
+
+`GetIndexUpgradeState [-tid <tenant> | -all] [-j]` and `StartIndexUpgrade -tid <tenant>` run the synchronous CK methods
+`System.Bot/TenantRepository.GetIndexUpgradeState-1` and `StartIndexUpgrade-1` (System.Bot 3.11.0, generated
+`RtTenantRepositoryMethodClient`) through `IndexUpgradeMethodCall`.
+
+- **One token, one tenant.** Every call goes to the tenant of the context with its own token. Another tenant travels only as
+  the parameter `targetTenantId`; the bot service checks it. There is no token exchange and no `ChildTenantAccess` here: after
+  an exchange the caller is no longer a user of the system tenant, who alone can start while the build window is closed.
+- **`-all`** reads the tenants of the installation (`GetAllTenantsAsync`, answered by the system tenant only; on a 403 the
+  direct children, `GetTenantsAsync`) and calls once per tenant, the tenant of the context first. A tenant that cannot be
+  read is listed with its reason, the others are still read, exit -3 at the end. A failed login ends the command.
+- **No fallback.** A context tenant without the methods, or without a running handler, ends with one message that names
+  System.Bot 3.11.0 (`IndexUpgradeUnavailableException`, exit -3); `-all` makes no further call then.
+- **Refusals** print code, text and parameters (exit -3), e.g. `INDEX_UPGRADE_WINDOW_CLOSED` with `reason=window-closed`.
+- `GetIndexUpgradeState` is in `MachineReadableOutput.CommandNames`; the shape of its JSON is defined in `IndexUpgradeText`.
+- These commands show only the paging index upgrade, not every index a model declares.
+- Tests: `IndexUpgradeCommandTests` (real SDK `TenantClient` against a local listener; every call must go to the tenant of the
+  context).
+
 ## Create with a blueprint
 
 `Create --blueprint <Name>-<version>` (`-b`) sends `blueprintId` with the create call
