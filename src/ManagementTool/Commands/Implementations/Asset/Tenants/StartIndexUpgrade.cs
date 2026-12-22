@@ -38,9 +38,10 @@ internal class StartIndexUpgrade : ServiceClientOctoCommand<ITenantClient>
             Notes:
             [
                 "The command does not wait. Follow the job with GetIndexUpgradeState -tid <tenant>. A tenant with a pending or running job keeps that job; the command says so.",
-                "The role TenantManagement is needed in the tenant of the context. A user reaches the own tenant and its direct children, a user of the system tenant every tenant, a client-credentials login only the own tenant. Every other tenant is refused with METHOD_FORBIDDEN, whether it exists or not.",
+                "The role TenantManagement is needed in the tenant of the context. A user reaches the own tenant and its direct children, a user of the system tenant every tenant, a client-credentials login or a delegated token only the own tenant. Every other tenant is refused with METHOD_FORBIDDEN, whether it exists or not.",
                 "While the build window of the installation is closed or switched off, only a user of the system tenant can start (INDEX_UPGRADE_WINDOW_CLOSED). When the upgrade is switched off, nobody can (INDEX_UPGRADE_SWITCHED_OFF).",
                 "The rebuild of a large collection slows down every tenant of the installation. On a production installation get the same approval as for opening the build window first.",
+                "Do not start an upgrade by hand on a shared staging or production cluster before an octo-mesh chart with the value services.bot.indexUpgrade.maxConcurrent is deployed there. Closing the build window does not stop a job started by hand; only the value 0 does, and an older chart cannot set it.",
                 "The tenant of the context needs System.Bot 3.11.0 or newer; the target tenant does not. A refusal ends with exit code -3."
             ]);
 

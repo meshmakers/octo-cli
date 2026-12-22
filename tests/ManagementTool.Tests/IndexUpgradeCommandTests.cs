@@ -92,6 +92,18 @@ public sealed class IndexUpgradeCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task State_OfATenantWithoutPagingIndexes_SaysThatTheDatabaseIsEmptyOrMissing()
+    {
+        _service.RespondInOrder(Answer(StateField,
+            """{"isUpgraded":true,"legacyIndexCount":0,"collections":[],"lastRun":null,"jobId":null,"jobState":null}"""));
+
+        await State("-tid", "child").Execute();
+
+        Assert.Equal(
+            "child: upgraded, 0 of 0 collection(s) upgraded (no paging index: the database is empty or missing)", _lines[0]);
+    }
+
+    [Fact]
     public async Task State_OfOneTenant_Refused_EndsWithTheReason()
     {
         _service.RespondInOrder(Error(StateField, "METHOD_FORBIDDEN", "not-authorized"));
@@ -237,6 +249,23 @@ public sealed class IndexUpgradeCommandTests : IDisposable
         Assert.Contains(text, e.Message, StringComparison.Ordinal);
         Assert.EndsWith($"(reason={reason})", e.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Start_OfATenantTheCallerDoesNotReach_EndsWithTheReason()
+    {
+        _service.RespondInOrder(Error(StartField, "METHOD_FORBIDDEN", "not-authorized"));
+
+        var e = await Assert.ThrowsAsync<CkMethodCallException>(() => Start("-tid", "sibling").Execute());
+
+        Assert.EndsWith("METHOD_FORBIDDEN (reason=not-authorized)", CkMethodErrorText.Format(e), StringComparison.Ordinal);
+        Assert.Empty(_startLogger.Entries);
+    }
+
+    [Fact]
+    public void Start_Help_NamesTheConditionForAManualStartOnASharedCluster() =>
+        Assert.Contains(Start("-tid", "child").GetDocumentation()!.Notes!,
+            n => n.Contains("services.bot.indexUpgrade.maxConcurrent", StringComparison.Ordinal) &&
+                 n.Contains("shared staging or production cluster", StringComparison.Ordinal));
 
     [Fact]
     public async Task Start_WithABlankTenant_CallsNothing()

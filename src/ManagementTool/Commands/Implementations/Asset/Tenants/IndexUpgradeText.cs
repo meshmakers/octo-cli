@@ -51,7 +51,8 @@ internal static class IndexUpgradeText
                      (state.IsUpgraded == true
                          ? "upgraded"
                          : $"not upgraded, {Number(state.LegacyIndexCount)} legacy index(es)") +
-                     $", {Number(upgraded)} of {Number(collections.Count)} collection(s) upgraded";
+                     $", {Number(upgraded)} of {Number(collections.Count)} collection(s) upgraded" +
+                     (collections.Count == 0 ? " (no paging index: the database is empty or missing)" : string.Empty);
         yield return state.JobId == null ? "  Job:      none" : $"  Job:      {state.JobState} ({state.JobId})";
         if (state.LastRun is { } run)
         {

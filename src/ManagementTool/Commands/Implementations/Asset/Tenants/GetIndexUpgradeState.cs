@@ -62,7 +62,8 @@ internal class GetIndexUpgradeState : ServiceClientOctoCommand<ITenantClient>
             [
                 "Upgraded is decided by the keys of the indexes, never by their name. A collection that is not upgraded names the reason: Managed (the next upgrade changes it), ModelNotAvailable (no upgrade can change it until the named model is Available), Orphaned (no type of the tenant uses the collection, no upgrade can change it) or Unknown (the model data of the tenant could not be read).",
                 "With --all a tenant that cannot be read is listed with its reason and the others are read all the same; the command then ends with exit code -3. The text output of --all lists only the collections that are not upgraded, the JSON output all of them.",
-                "The role TenantManagement is needed in the tenant of the context. A user reaches the own tenant and its direct children, a user of the system tenant every tenant, a client-credentials login only the own tenant. Every other tenant is refused with METHOD_FORBIDDEN, whether it exists or not.",
+                "A tenant without any paging index counts as upgraded with 0 of 0 collections: its database is empty or missing, for example after a failed restore.",
+                "The role TenantManagement is needed in the tenant of the context. A user reaches the own tenant and its direct children, a user of the system tenant every tenant, a client-credentials login or a delegated token only the own tenant. Every other tenant is refused with METHOD_FORBIDDEN, whether it exists or not.",
                 "The tenant of the context needs System.Bot 3.11.0 or newer; the target tenant does not.",
                 "Standard output carries only the answer (text or -j JSON); banner and log lines go to standard error, so the output can be piped (e.g. to jq)."
             ]);

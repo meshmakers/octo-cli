@@ -9,7 +9,8 @@ All notable changes to octo-cli are listed here. Newest first.
   `StartIndexUpgrade -tid <tenant>` starts the upgrade of one tenant and returns the job id. Both call CK methods of
   `System.Bot/TenantRepository` in the tenant of the context, with its own token, and name another tenant as a parameter the
   service checks. The tenant of the context needs System.Bot 3.11.0; without it the commands say so. A tenant `-all` cannot
-  read is listed with its reason and the command ends with exit code -3.
+  read is listed with its reason and the command ends with exit code -3. Do not start by hand on a shared staging or production
+  cluster before an octo-mesh chart with the value `services.bot.indexUpgrade.maxConcurrent` is deployed there.
 
 - AB#11592 Fix: octo-cli reads the optional `appsettings.json` (only used by NLog) from the folder of the binary instead
   of the working directory, and no longer reloads it on change. Run from launchd with the working directory `/`
