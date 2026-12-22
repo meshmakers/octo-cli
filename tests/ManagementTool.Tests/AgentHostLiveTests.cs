@@ -365,6 +365,7 @@ public sealed class AgentHostLiveTests : IAsyncDisposable
     [InlineData("not-a-session")]
     public void Wake_RefusesANameThatIsNotASessionId(string sessionId)
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "Unix sockets and file modes");
         var wake = new WakeFiles(_dir);
 
         Assert.False(wake.Touch(sessionId, DateTime.UtcNow));
