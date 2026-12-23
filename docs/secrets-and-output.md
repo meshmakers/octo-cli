@@ -94,6 +94,16 @@ standard output (the banner and the log lines go to standard output too), so the
 enrolment on the machine, which takes the one line that is a code; no log line and no error text names it. The code is valid at most 15 minutes and enrols once; the AI service
 stores only its hash. `RevokeAgentHost` prints no credential.
 
+**Never log the code** (AB#11675): because it is on standard output it can end up in a log, a chat or an agent
+transcript; keep it out of all of them and pipe it straight into `EnrolAgentHost`. Since System.Ai 4.39.0 the AI service
+issues codes to the signed-in user's own octo-cli device login (decision 5e = B on AB#11552), under the same rules as in
+Studio (channel on, owner from the token, first come, host cap, 15 minutes, single use) plus the octo-cli limits of the
+tenant (at most 1 open octo-cli code and 3 per 24 hours per owner; refusals `cli-code-open`, `cli-code-daily-cap`,
+`cli-codes-off`). A client-credentials context or a host's own client is refused (`not-a-person`), every other client
+`not-a-creator`. Studio (AI > Machines) shows each such code and machine with the badge "via octo-cli" and its time and
+revokes it with one click; a machine enrolled this way accepts no remote session start until a tenant administrator marks
+it in Studio.
+
 ## Agent host secret: EnrolAgentHost, SendAgentHostHeartbeat
 
 The host side of the agent host channel keeps one invariant: the one-time code and the host secret exist only on standard

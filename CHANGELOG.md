@@ -4,6 +4,11 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11675 New: `CreateAgentHostCode` works for the signed-in user against System.Ai 4.39.0 (decision 5e = B): help and
+  docs describe the octo-cli path, its limits (1 open octo-cli code, 3 per 24 hours; `cli-code-open`,
+  `cli-code-daily-cap`, `cli-codes-off`), the badge "via octo-cli" in Studio, and say never to log the code, which is
+  printed to standard output.
+
 - AB#9301 New: `GetIndexUpgradeState` (tenant of the context, `-tid <tenant>` or `-all`, `-j` for JSON) shows per collection
   whether the paging indexes are upgraded, how the last upgrade ended and whether a job is pending or running;
   `StartIndexUpgrade -tid <tenant>` starts the upgrade of one tenant and returns the job id. Both call CK methods of

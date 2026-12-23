@@ -29,7 +29,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
         IOptions<OctoToolAuthenticationOptions> authenticationOptions, IAgentHostClient agentHostClient,
         IConsoleService consoleService, ITenantTokenProvider? tenantTokenProvider = null)
         : base(logger, Constants.AiServicesGroup, "CreateAgentHostCode",
-            "Requests a one-time enrolment code (valid 15 minutes, single use) for a workstation and prints it once, as its own line (the banner and log lines share standard output). Since System.Ai 4.38.0 (AB#11552) the AI service issues codes only to a person signed in to Refinery Studio (AI > Machines); from octo-cli it answers 403 with the message that codes are created only in Refinery Studio. Create the code in Studio; this command stays for AI services older than 4.38.0.",
+            "Requests a one-time enrolment code (valid 15 minutes, single use) for a workstation of the signed-in user and prints it once, as its own line (the banner and log lines share standard output). Since System.Ai 4.39.0 (AB#11675) the AI service issues codes to your own device login in octo-cli under the same rules as in Studio, plus its octo-cli limits (at most 1 open octo-cli code and 3 in 24 hours, set by your tenant administrator). Studio (AI > Machines) shows each such code and machine with the badge 'via octo-cli' and revokes it with one click. Never log the code or paste it into a chat or an agent session.",
             options, aiServicesClient, authenticationService)
     {
         _authenticationOptions = authenticationOptions;
@@ -50,8 +50,10 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
             ],
             Notes:
             [
-                "Usual path (AB#11552): Refinery Studio > AI > Machines > Enrol machine shows the code once with its expiry and the one command for the machine; type the code at the hidden prompt of EnrolAgentHost there.",
-                "Refusals (403, the service's message is printed): codes are created only in Refinery Studio; agent hosts are switched off in this tenant (a tenant administrator switches them on); enrolment only for holders of a named role; the workstation id is taken (the other person is not named); you reached the tenant's cap of pending or enrolled hosts.",
+                "Sign in as yourself first (LogIn, device login): a client-credentials context or a host's own client is refused (not-a-person). The owner of the machine is the signed-in user from the token, never an argument.",
+                "Never log the code: it is printed to standard output, so keep it out of logs, chats and agent transcripts; it is single use and expires after 15 minutes.",
+                "Studio (AI > Machines) shows every code issued and every machine enrolled through octo-cli with the badge 'via octo-cli' and its time; the owner revokes such a machine there with one click. A machine enrolled this way accepts no remote session starts until a tenant administrator marks it in Studio.",
+                "Refusals (403, the service's message is printed): agent hosts are switched off in this tenant (a tenant administrator switches them on); enrolment only for holders of a named role; the workstation id is taken (the other person is not named); you reached the tenant's cap of pending or enrolled hosts; you hold an open octo-cli code already (cli-code-open: redeem it, let it expire or use Studio); you got the most octo-cli codes for 24 hours (cli-code-daily-cap); octo-cli codes are switched off in this tenant (cli-codes-off); an AI service older than System.Ai 4.39.0 answers that codes are created only in Refinery Studio.",
                 "The code is printed once as a line of its own; pipe the output into EnrolAgentHost on that machine (it takes the one line that is a code) instead of copying it.",
                 "Calls <AiServiceUrl of the context>/<tenant>/v1/agentHosts/enrolmentCodes with your token."
             ]);
@@ -71,6 +73,7 @@ internal class CreateAgentHostCodeCommand : ServiceClientOctoCommand<IAiServices
                    throw new ToolException("The AI service answered without a code.");
         Logger.LogInformation("Enrolment code created for '{Workstation}', valid until {ExpiresAt} (UTC)", workstation,
             answer["expiresAt"]?.ToString());
+        Logger.LogInformation("Never log or share the code; it enrols the machine once within 15 minutes");
         _consoleService.WriteLine(code);
     }
 }
