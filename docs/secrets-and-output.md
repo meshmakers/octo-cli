@@ -99,7 +99,7 @@ transcript; keep it out of all of them and pipe it straight into `EnrolAgentHost
 issues codes to the signed-in user's own octo-cli device login (decision 5e = B on AB#11552), under the same rules as in
 Studio (channel on, owner from the token, first come, host cap, 15 minutes, single use) plus the octo-cli limits of the
 tenant (at most 1 open octo-cli code and 3 per 24 hours per owner; refusals `cli-code-open`, `cli-code-daily-cap`,
-`cli-codes-off`). A client-credentials context or a host's own client is refused (`not-a-person`), every other client
+`cli-codes-off`; 409 `cli-code-busy` when two octo-cli codes of one owner are created at the same moment). A client-credentials context or a host's own client is refused (`not-a-person`), every other client
 `not-a-creator`. Studio (AI > Machines) shows each such code and machine with the badge "via octo-cli" and its time and
 revokes it with one click; a machine enrolled this way accepts no remote session start until a tenant administrator marks
 it in Studio.

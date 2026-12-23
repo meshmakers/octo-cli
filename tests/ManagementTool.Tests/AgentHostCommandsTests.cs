@@ -191,6 +191,7 @@ public sealed class AgentHostCommandsTests
         Assert.Contains("Never log the code", notes);
         Assert.Contains("via octo-cli", notes);
         Assert.Contains("cli-code-open", notes);
+        Assert.Contains("cli-code-busy", notes);
         Assert.Contains("Sign in as yourself first", notes);
     }
 
