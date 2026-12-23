@@ -164,6 +164,37 @@ public sealed class AgentHostCommandsTests
         Assert.Contains("\"hostKind\":\"Pc\"", Assert.Single(_handler.Requests).Body);
     }
 
+    [Theory]
+    [InlineData("you hold 1 open octo-cli enrolment code(s), the most this tenant allows; redeem it, let it expire (15 minutes) or create the code in Refinery Studio")]
+    [InlineData("you got 3 octo-cli enrolment codes in the last 24 hours, the most this tenant allows; create the code in Refinery Studio")]
+    public async Task CreateAgentHostCode_TheOctoCliLimits_EndWithTheServiceReason_AndPrintNothing(string detail)
+    {
+        // AB#11675 (Tyr M2): the AI service refuses the second open and the fourth daily octo-cli code
+        _handler.Answer = (HttpStatusCode.Forbidden, "{\"detail\":\"" + detail + "\"}");
+
+        var e = await Assert.ThrowsAsync<ToolException>(() => CreateCode(Options(), Auth(), "-w", "wks-3"));
+
+        Assert.Contains("HTTP 403", e.Message);
+        Assert.Contains(detail, e.Message);
+        Assert.Empty(_printed);
+    }
+
+    [Fact]
+    public void CreateAgentHostCode_DocumentsTheOctoCliPath_AndNeverToLogTheCode()
+    {
+        // AB#11675 AC5: the command's help says that octo-cli issues codes and never to log the code
+        var command = new CreateAgentHostCodeCommand(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CreateAgentHostCodeCommand>.Instance, Options(),
+            A.Fake<IAiServicesClient>(), A.Fake<IAuthenticationService>(), Auth(), new AgentHostClient(_handler), _console);
+        var notes = string.Join("\n", command.GetDocumentation()!.Notes!);
+
+        Assert.Contains("Never log the code", notes);
+        Assert.Contains("via octo-cli", notes);
+        Assert.Contains("cli-code-open", notes);
+        Assert.Contains("cli-code-busy", notes);
+        Assert.Contains("Sign in as yourself first", notes);
+    }
+
     [Fact]
     public async Task CreateAgentHostCode_NeedsAiUrlTenantAndSignIn_BeforeAnyRequest()
     {

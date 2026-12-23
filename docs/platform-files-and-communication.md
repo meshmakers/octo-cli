@@ -384,7 +384,9 @@ These commands run **on the host** and need no user sign-in; the owner's side (`
      channel on in Refinery Studio, AI > Machines (settings change only from a sign-in in a creator client, Refinery
      Studio by default; `PUT agentHosts/settings` with an octo-cli token is refused with 403, "agent host settings and
      command marks are changed only in Refinery Studio (AI > Machines)"); the person creates the code in Refinery
-     Studio and becomes the owner. `CreateAgentHostCode` from octo-cli is refused there (403, "enrolment codes are created only in Refinery Studio"); the
+     Studio and becomes the owner. On System.Ai 4.38.x `CreateAgentHostCode` from octo-cli is refused (403, "enrolment
+     codes are created only in Refinery Studio"); from System.Ai 4.39.0 on it issues a code to the signed-in user's own
+     device login under the octo-cli limits of the tenant (AB#11675, see [Secrets and output](secrets-and-output.md)); the
      deployment list `AgentHosts:AllowedHosts` of older versions no longer decides anything. Other refusals answer 403
      with the service's message, which octo-cli prints: the channel is off, the person lacks the tenant's enrol role, the
      id is taken (the other owner is not named), or the person reached the host cap. The reason codes go only to the
