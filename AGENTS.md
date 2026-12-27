@@ -5,7 +5,7 @@ code it covers.
 
 ## What this repo is
 
-Octo CLI (`octo-cli`) is a .NET 10 command-line management tool for the Octo Mesh Platform. It provides commands for
+Octo CLI (`octo-cli`) is a .NET 11 command-line management tool for the Octo Mesh Platform. It provides commands for
 managing tenants, users, roles, clients, identity providers, and other platform resources across all Octo services.
 
 ## Read before you change

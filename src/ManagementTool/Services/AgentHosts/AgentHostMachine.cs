@@ -1,3 +1,5 @@
+using Meshmakers.Common.Shared;
+
 namespace Meshmakers.Octo.Frontend.ManagementTool.Services.AgentHosts;
 
 /// <summary>Facts of this machine the enrolment and the heartbeat report. Injected so tests are independent of it.</summary>
@@ -56,7 +58,7 @@ public sealed class AgentHostMachine : IAgentHostMachine
         try
         {
             var drive = new DriveInfo(Path.GetFullPath(path));
-            return drive.TotalSize > 0 ? Math.Round((double)drive.AvailableFreeSpace / drive.TotalSize, 4) : null;
+            return drive.TotalSize > 0 ? LegacyNumeric.Round((double)drive.AvailableFreeSpace / drive.TotalSize, 4) : null;
         }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
         {
