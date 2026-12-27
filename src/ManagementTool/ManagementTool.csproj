@@ -34,6 +34,7 @@
         <PackageReference Include="Duende.IdentityModel" Version="8.1.0" />
         <PackageReference Include="Meshmakers.Common.CommandLineParser" Version="$(MeshmakerVersion)" />
         <PackageReference Include="Meshmakers.Common.Configuration" Version="$(MeshmakerVersion)" />
+        <PackageReference Include="Meshmakers.Common.Shared" Version="$(MeshmakerVersion)" />
         <PackageReference Include="Meshmakers.Octo.Sdk.ServiceClient" Version="$(OctoCoreLibVersion)" />
         <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
         <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
