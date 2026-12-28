@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11743 New: every build publishes `setup/octo-cli-<version>-<runtime>.zip.sha256` next to each zip (sha256sum
+  format, lower-case hex). The plugin's host setup (octo-claude-pm `setup_agent_host.py`) checks a downloaded zip against
+  it and refuses a release build without it.
+
 - AB#11675 New: `CreateAgentHostCode` works for the signed-in user against System.Ai 4.39.0 (decision 5e = B): help and
   docs describe the octo-cli path, its limits (1 open octo-cli code, 3 per 24 hours; `cli-code-open`,
   `cli-code-daily-cap`, `cli-codes-off`; 409 `cli-code-busy` for two codes of one owner at the same moment), the
