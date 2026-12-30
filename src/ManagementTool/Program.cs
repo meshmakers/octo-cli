@@ -547,6 +547,9 @@ internal static class Program
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.CreateAgentHostCodeCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.RevokeAgentHostCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SetAgentHostTranscriptPublishingCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.TranscriptProjects.ReleaseTranscriptProjectCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.TranscriptProjects.GetTranscriptProjectsCommand>();
+        services.AddTransient<ICommand, Commands.Implementations.Ai.TranscriptProjects.RevokeTranscriptProjectCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.EnrolAgentHostCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.SendAgentHostHeartbeatCommand>();
         services.AddTransient<ICommand, Commands.Implementations.Ai.AgentHosts.GetAgentHostStatusCommand>();
