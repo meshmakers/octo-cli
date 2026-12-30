@@ -20,14 +20,25 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
     /// <summary>The hub's push of a waiting message.</summary>
     public const string MessageWaitingMethod = "OnSessionMessageWaitingAsync";
 
+    /// <summary>The hub method that takes a working-state event (AB#11410 criterion 3).</summary>
+    public const string StateMethod = "PublishSessionStateAsync";
+
+    /// <summary>The hub's push of a waiting session command (AB#11410 criterion 4).</summary>
+    public const string CommandWaitingMethod = "OnSessionCommandWaitingAsync";
+
+    /// <summary>The hub's push of a rename from Studio (AB#11375 AC3).</summary>
+    public const string RenameMethod = "OnSessionRenameAsync";
+
     private readonly HubConnection _connection;
     private readonly ILogger _logger;
     private readonly LiveHubRetryPolicy _retry = new();
 
     /// <summary>Builds the connection; nothing is sent before <see cref="ConnectOnceAsync" />.</summary>
     public SignalRLiveHub(Uri hubUrl, Func<Task<string?>> accessToken, ILogger logger,
-        Action<string, DateTime?> onMessageWaiting)
+        Action<string, DateTime?> onMessageWaiting, Action<DateTime?>? onCommandWaiting = null,
+        Action<string, string, DateTime?>? onRename = null, Action<bool>? onConnectionChanged = null)
     {
+        _onConnectionChanged = onConnectionChanged;
         _logger = logger;
         _connection = new HubConnectionBuilder()
             .WithUrl(hubUrl, options =>
@@ -50,8 +61,31 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
                     envelope.ValueKind);
             }
         });
+        _connection.On<JsonElement>(CommandWaitingMethod, envelope =>
+        {
+            if (envelope.ValueKind != JsonValueKind.Object)
+            {
+                _logger.LogWarning("Live hub: a command-waiting hint of an unknown shape was ignored ({Kind})",
+                    envelope.ValueKind);
+                return;
+            }
+
+            onCommandWaiting?.Invoke(SentAtOf(envelope));
+        });
+        _connection.On<JsonElement>(RenameMethod, envelope =>
+        {
+            if (ParseRename(envelope) is var (sessionId, name, sentAt))
+            {
+                onRename?.Invoke(sessionId, name, sentAt);
+            }
+            else
+            {
+                _logger.LogWarning("Live hub: a rename of an unknown shape was ignored ({Kind})", envelope.ValueKind);
+            }
+        });
         _connection.Reconnecting += e =>
         {
+            _onConnectionChanged?.Invoke(false);
             _logger.LogWarning("Live hub: connection lost ({Type}); reconnecting", e?.GetType().Name ?? "closed");
             return Task.CompletedTask;
         };
@@ -62,6 +96,7 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
             {
                 await ConfirmAdmissionAsync(CancellationToken.None);
                 _retry.MarkConnected();
+                _onConnectionChanged?.Invoke(true);
                 _logger.LogInformation("Live hub: reconnected");
             }
             catch (Exception e)
@@ -75,6 +110,7 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
         // client's own reconnect gave up on a refused host: LiveHubSupervisor connects again or stops on a refusal
         _connection.Closed += async e =>
         {
+            _onConnectionChanged?.Invoke(false);
             if (Closed is { } handler)
             {
                 await handler(_retry.Refusal ?? e);
@@ -82,8 +118,31 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
         };
     }
 
+    private readonly Action<bool>? _onConnectionChanged;
+
     /// <inheritdoc />
     public event Func<Exception?, Task>? Closed;
+
+    /// <inheritdoc />
+    public async Task<JsonObject> PublishStateAsync(JsonObject state, CancellationToken cancellationToken)
+    {
+        if (!IsConnected)
+        {
+            throw new LiveNotSentException("not connected");
+        }
+
+        JsonElement answer;
+        try
+        {
+            answer = await _connection.InvokeAsync<JsonElement>(StateMethod, state, cancellationToken);
+        }
+        catch (InvalidOperationException) when (!IsConnected)
+        {
+            throw new LiveNotSentException("not connected");
+        }
+
+        return JsonNode.Parse(answer.GetRawText()) as JsonObject ?? new JsonObject { ["status"] = 0 };
+    }
 
     /// <inheritdoc />
     public bool IsConnected => _connection.State == HubConnectionState.Connected;
@@ -160,6 +219,28 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
             : null;
         return (sessionId, sentAt);
     }
+
+    /// <summary>
+    ///     The session id, name and send time of a rename, or <c>null</c> for any other shape (not an object, no string
+    ///     session id or name).
+    /// </summary>
+    public static (string SessionId, string Name, DateTime? SentAt)? ParseRename(JsonElement envelope)
+    {
+        if (envelope.ValueKind != JsonValueKind.Object ||
+            !envelope.TryGetProperty("sessionId", out var sid) || sid.ValueKind != JsonValueKind.String ||
+            sid.GetString() is not { } sessionId ||
+            !envelope.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String || n.GetString() is not { } name)
+        {
+            return null;
+        }
+
+        return (sessionId, name, SentAtOf(envelope));
+    }
+
+    private static DateTime? SentAtOf(JsonElement envelope) =>
+        envelope.TryGetProperty("sentAt", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTime(out var t)
+            ? t.ToUniversalTime()
+            : null;
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
