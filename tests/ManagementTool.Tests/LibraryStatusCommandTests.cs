@@ -165,8 +165,64 @@ public sealed class LibraryStatusCommandTests
         var entries = await Run(response);
 
         Assert.Contains(entries, e => e.Message == "1 model(s) (1 need action):");
-        Assert.Contains(" Update ", Assert.Single(entries, e => e.Message.StartsWith("Basic       ")).Message);
+        var row = Assert.Single(entries, e => e.Message.StartsWith("Basic       ")).Message;
+        Assert.Contains(" Update ", row);
+        Assert.Contains(" unknown ", row);
+        Assert.Contains(entries, e => e.Message.Contains("too old to report them", StringComparison.Ordinal));
         Assert.DoesNotContain(entries, e => e.Message == "Would break:");
+    }
+
+    private static CkModelLibraryStatusItemDto Indexes(string name, int? failed, int? missing,
+        string? state = "Available") => new()
+    {
+        Name = name, InstalledVersion = state == null ? null : "1.0.0", ModelState = state, FailedIndexCount = failed,
+        MissingIndexCount = missing
+    };
+
+    [Theory]
+    [InlineData(0, 0, "Available", " ok ")]
+    [InlineData(2, 1, "Available", " 2 failed, 1 missing ")]
+    [InlineData(0, 3, "Available", " 0 failed, 3 missing ")]
+    [InlineData(2, null, "Available", " 2 failed, ? missing ")]
+    [InlineData(null, 1, "Available", " ? failed, 1 missing ")]
+    [InlineData(null, null, "Available", " unknown ")]
+    [InlineData(0, null, "Available", " unknown ")]
+    [InlineData(null, null, "ResolveFailed", " - ")]
+    [InlineData(null, null, null, " - ")]
+    public async Task Execute_ShowsTheIndexCounts_AndNeverAnUnknownOneAsFine(int? failed, int? missing, string? state,
+        string cell)
+    {
+        var entries = await Run(new CkModelLibraryStatusResponseDto { Items = [Indexes("Basic", failed, missing, state)] });
+
+        var header = Assert.Single(entries, e => e.Message.StartsWith("NAME ")).Message;
+        var row = Assert.Single(entries, e => e.Message.StartsWith("Basic ")).Message;
+        var column = header.IndexOf("INDEXES", StringComparison.Ordinal);
+        Assert.StartsWith(cell, row[(column - 1)..], StringComparison.Ordinal);
+        Assert.Equal(cell == " unknown " || cell.Contains('?'), entries.Exists(e => e.Message.Contains("are not (all) known")));
+    }
+
+    [Fact]
+    public async Task Execute_CountsTheModelsWithIndexProblems_AlsoWhenTheyAreNotListed()
+    {
+        var response = new CkModelLibraryStatusResponseDto
+        {
+            Items = [Indexes("A", 1, 0), Indexes("B", 0, 2), Indexes("C", 0, 0), Indexes("D", null, null)]
+        };
+
+        var entries = await Run(response, "-na");
+
+        Assert.Contains(entries, e => e.Message == "0 model(s) (0 need action, 2 with failed or missing indexes):");
+        Assert.Contains(entries, e => e.Message.Contains("GetIndexStates", StringComparison.Ordinal));
+        Assert.Contains(entries, e => e.Message.StartsWith("The indexes of 1 model(s) are not (all) known"));
+    }
+
+    [Fact]
+    public async Task Execute_WithEveryIndexApplied_PrintsNoIndexNote()
+    {
+        var entries = await Run(new CkModelLibraryStatusResponseDto { Items = [Indexes("Basic", 0, 0)] });
+
+        Assert.Contains(entries, e => e.Message == "1 model(s) (0 need action):");
+        Assert.StartsWith("Basic ", entries[^1].Message, StringComparison.Ordinal);
     }
 
     [Fact]
