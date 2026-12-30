@@ -62,6 +62,14 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
         }
 
         var name = batch["sessionName"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
+        // AB#11872: the project key (SHA-256 of the project folder's name, lowercase hex) passes only in that shape; any
+        // other value is refused, never forwarded or logged; no key stays no key (the hub decides)
+        var projectKey = Text(batch, "projectKey");
+        if (batch["projectKey"] is not null && (projectKey == null || !ProjectKeyRx().IsMatch(projectKey)))
+        {
+            return LiveSocketServer.Refusal(400, "bad-request");
+        }
+
         var sentAt = _clock.GetUtcNow().UtcDateTime;
         var outgoing = new JsonObject
         {
@@ -69,6 +77,7 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
             ["fromSeq"] = fromSeq,
             ["entries"] = entries.DeepClone(),
             ["sessionName"] = name,
+            ["projectKey"] = projectKey,
             ["hostSentAt"] = sentAt
         };
         JsonObject answer;
@@ -156,6 +165,9 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex AgentIdRx();
+
+    [GeneratedRegex("^[0-9a-f]{64}$")]
+    private static partial Regex ProjectKeyRx();
 }
 
 /// <summary>
