@@ -1,6 +1,8 @@
+using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Connections.Client;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
@@ -46,6 +48,9 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
                 options.AccessTokenProvider = accessToken;
                 options.Transports = HttpTransportType.WebSockets;
                 options.SkipNegotiation = true;
+                // origin binding (AB#11410 criterion 7): the default transport follows a redirect of the upgrade to
+                // another origin; this factory never does, so the upgrade goes only to the enrolled origin
+                options.WebSocketFactory = ConnectWithoutRedirectAsync;
             })
             .WithAutomaticReconnect(_retry)
             .Build();
@@ -199,6 +204,54 @@ public sealed class SignalRLiveHub : ILiveHub, ILiveHubLink, IAsyncDisposable
 
     /// <inheritdoc />
     public Task DisconnectAsync() => _connection.StopAsync();
+
+    /// <summary>
+    ///     The upgrade without redirects: one shared invoker with <c>AllowAutoRedirect = false</c> and no cookies, so an
+    ///     answer other than 101 (a 3xx to another origin too) fails the connect and nothing goes to the redirect target.
+    ///     The token comes from the connection's <see cref="HttpConnectionOptions.AccessTokenProvider" /> for every
+    ///     (re)connect and travels only in the <c>Authorization</c> header, as with the SDK's own factory.
+    /// </summary>
+    public static async ValueTask<WebSocket> ConnectWithoutRedirectAsync(WebSocketConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var socket = new ClientWebSocket();
+        try
+        {
+            context.Options.WebSocketConfiguration?.Invoke(socket.Options);
+            foreach (var (name, value) in context.Options.Headers)
+            {
+                socket.Options.SetRequestHeader(name, value);
+            }
+
+            if (context.Options.AccessTokenProvider is { } provider &&
+                await provider().ConfigureAwait(false) is { Length: > 0 } token)
+            {
+                socket.Options.SetRequestHeader("Authorization", $"Bearer {token}");
+            }
+
+            await socket.ConnectAsync(WebSocketUri(context.Uri), NoRedirectInvoker, cancellationToken)
+                .ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private static readonly HttpMessageInvoker NoRedirectInvoker = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    });
+
+    /// <summary>The <c>ws</c>/<c>wss</c> form of the hub URL (the transport hands over either form).</summary>
+    public static Uri WebSocketUri(Uri uri) => uri.Scheme switch
+    {
+        "http" => new UriBuilder(uri) { Scheme = "ws" }.Uri,
+        "https" => new UriBuilder(uri) { Scheme = "wss" }.Uri,
+        _ => uri
+    };
 
     /// <summary>
     ///     The session id and send time of a message-waiting hint, or <c>null</c> for any other shape (not an object, no

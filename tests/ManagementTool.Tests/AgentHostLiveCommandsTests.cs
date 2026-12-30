@@ -184,9 +184,7 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
         Assert.EndsWith("/agentHostHub", hub.AbsolutePath);
     }
 
-    [Fact(Skip = "AB#11410 item 7 code gap: the SignalR WebSockets transport follows a 307 to another origin (the foreign " +
-                 "origin got the upgrade request, job b5965); HttpMessageHandlerFactory with AllowAutoRedirect=false does " +
-                 "not reach it - fix with an own WebSocketFactory (no redirect) in the next run")]
+    [Fact]
     public async Task Redirect_ToAnotherOrigin_IsRefused_AndThatOriginGetsNothing()
     {
         var foreignRequests = 0;
@@ -219,6 +217,43 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
         Assert.Equal(0, foreignRequests);
         Assert.Equal(0, foreignAuth);
     }
+
+    [Fact]
+    public async Task Upgrade_CarriesTheTokenInTheHeaderOnly_ToTheEnrolledOrigin()
+    {
+        var withHeader = 0;
+        var withQueryToken = 0;
+        await using var enrolled = await StartAsync(context =>
+        {
+            // presence only, the value is never read or printed
+            if (context.Request.Headers.Authorization.Count > 0)
+            {
+                withHeader++;
+            }
+
+            if (context.Request.Query.ContainsKey("access_token"))
+            {
+                withQueryToken++;
+            }
+
+            context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+            return Task.CompletedTask;
+        });
+        await using var hub = new SignalRLiveHub(AgentHostLiveRunner.HubUrl(new Uri(Address(enrolled)), "acme"),
+            () => Task.FromResult<string?>("planted-token-11180"), NullLogger.Instance, (_, _) => { });
+
+        await Assert.ThrowsAnyAsync<Exception>(() => hub.ConnectOnceAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
+
+        Assert.Equal(1, withHeader);
+        Assert.Equal(0, withQueryToken);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5015/acme/agentHostHub", "ws://127.0.0.1:5015/acme/agentHostHub")]
+    [InlineData("https://ai.example.test/acme/agentHostHub", "wss://ai.example.test/acme/agentHostHub")]
+    [InlineData("wss://ai.example.test/acme/agentHostHub", "wss://ai.example.test/acme/agentHostHub")]
+    public void WebSocketUri_KeepsHostPortAndPath(string given, string expected) =>
+        Assert.Equal(new Uri(expected), SignalRLiveHub.WebSocketUri(new Uri(given)));
 
     private static JsonObject Batch(string? key)
     {
