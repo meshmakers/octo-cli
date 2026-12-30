@@ -94,7 +94,7 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
         var status = (answer["status"] as JsonValue)?.TryGetValue<int>(out var st) == true ? st : 0;
         if (LiveHubContract.IsRetryable(status, Text(answer, "reason")))
         {
-            // the publisher backs off and keeps the batch (AB#11447 key store, migration)
+            // the publisher backs off and keeps the batch (a briefly unavailable AI service)
             answer["retryable"] = true;
         }
 

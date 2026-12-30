@@ -41,8 +41,6 @@
       { "status": 413, "reason": "batch-size" },
       { "status": 429, "reason": "rate-limited" },
       { "status": 503, "reason": "unavailable" },
-      { "status": 503, "reason": "key-store-unavailable" },
-      { "status": 503, "reason": "migration-pending" },
       { "status": 507, "reason": "session-quota" },
       { "status": 507, "reason": "tenant-quota" }
     ]

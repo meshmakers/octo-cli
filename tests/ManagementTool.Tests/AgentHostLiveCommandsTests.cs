@@ -256,12 +256,12 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
         Assert.Equal(new Uri(expected), SignalRLiveHub.WebSocketUri(new Uri(given)));
 
     [Theory]
-    [InlineData(503, "key-store-unavailable", true)]
-    [InlineData(503, "migration-pending", true)]
     [InlineData(503, "unavailable", true)]
+    [InlineData(503, "key-store-unavailable", false)]
+    [InlineData(503, "migration-pending", false)]
     [InlineData(403, "project-not-released", false)]
     [InlineData(503, "something-new", false)]
-    public async Task A503OfTheKeyStoreOrAMigration_IsMarkedRetryable_NothingElse(int status, string reason,
+    public async Task OnlyA503Unavailable_IsMarkedRetryable_NothingElse(int status, string reason,
         bool retryable)
     {
         var hub = new RecordingHub { Answer = new JsonObject { ["ok"] = false, ["status"] = status, ["reason"] = reason } };
