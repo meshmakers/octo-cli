@@ -72,9 +72,22 @@ public static partial class LiveHubContract
             ["batch-size"] = 413,
             ["rate-limited"] = 429,
             ["unavailable"] = 503,
+            ["key-store-unavailable"] = 503,
+            ["migration-pending"] = 503,
             ["session-quota"] = 507,
             ["tenant-quota"] = 507
         };
+
+    /// <summary>
+    ///     The batch answers that are retryable (AB#11447: the transcript key store or a running migration of the AI
+    ///     service): the publisher backs off and keeps the batch, nothing was stored, and no long pause follows.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RetryableBatchReasons =
+        new HashSet<string>(StringComparer.Ordinal) { "unavailable", "key-store-unavailable", "migration-pending" };
+
+    /// <summary><c>true</c> for a 503 answer whose reason is in <see cref="RetryableBatchReasons" />.</summary>
+    public static bool IsRetryable(int status, string? reason) =>
+        status == 503 && reason != null && RetryableBatchReasons.Contains(reason);
 
     /// <summary>The first contract code in the exception chain, or <c>null</c>.</summary>
     public static string? CodeOf(Exception? exception)

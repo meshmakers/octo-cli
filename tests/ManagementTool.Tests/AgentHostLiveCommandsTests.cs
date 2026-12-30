@@ -255,6 +255,24 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
     public void WebSocketUri_KeepsHostPortAndPath(string given, string expected) =>
         Assert.Equal(new Uri(expected), SignalRLiveHub.WebSocketUri(new Uri(given)));
 
+    [Theory]
+    [InlineData(503, "key-store-unavailable", true)]
+    [InlineData(503, "migration-pending", true)]
+    [InlineData(503, "unavailable", true)]
+    [InlineData(403, "project-not-released", false)]
+    [InlineData(503, "something-new", false)]
+    public async Task A503OfTheKeyStoreOrAMigration_IsMarkedRetryable_NothingElse(int status, string reason,
+        bool retryable)
+    {
+        var hub = new RecordingHub { Answer = new JsonObject { ["ok"] = false, ["status"] = status, ["reason"] = reason } };
+
+        var answer = await new LiveForwarder(hub, NullLogger.Instance).ForwardAsync(Batch(null), Ct);
+
+        Assert.Equal(status, answer["status"]!.GetValue<int>());
+        Assert.Equal(retryable, answer["retryable"]?.GetValue<bool>() == true);
+        Assert.Equal(retryable, LiveHubContract.IsRetryable(status, reason));
+    }
+
     private static JsonObject Batch(string? key)
     {
         var batch = new JsonObject
@@ -291,10 +309,12 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
         public List<JsonObject> States { get; } = [];
         public bool IsConnected => true;
 
+        public JsonObject? Answer { get; set; }
+
         public Task<JsonObject> AppendAsync(JsonObject batch, CancellationToken cancellationToken)
         {
             Batches.Add(batch);
-            return Task.FromResult(new JsonObject { ["status"] = 200 });
+            return Task.FromResult(Answer?.DeepClone().AsObject() ?? new JsonObject { ["status"] = 200 });
         }
 
         public Task<JsonObject> PublishStateAsync(JsonObject state, CancellationToken cancellationToken)

@@ -92,6 +92,12 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
 
         answer["forwarded"] = true;
         var status = (answer["status"] as JsonValue)?.TryGetValue<int>(out var st) == true ? st : 0;
+        if (LiveHubContract.IsRetryable(status, Text(answer, "reason")))
+        {
+            // the publisher backs off and keeps the batch (AB#11447 key store, migration)
+            answer["retryable"] = true;
+        }
+
         logger.LogInformation(
             "Live batch {Session} {From}-{To}: status {Status}, hostSentAt {SentAt:O}, answered {AnsweredAt:O}",
             sessionId, fromSeq, fromSeq + entries.Count - 1, status, sentAt, _clock.GetUtcNow().UtcDateTime);
