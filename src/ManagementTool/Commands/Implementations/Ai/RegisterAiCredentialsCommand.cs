@@ -52,6 +52,21 @@ internal class RegisterAiCredentialsCommand : ServiceClientOctoCommand<IAiServic
             ["Path of the Claude Code CLI. Optional - default 'claude' from the PATH."], false, 1);
     }
 
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [], description: "Basic usage"),
+            ],
+            Notes:
+            [
+                "Needs the tenant role TenantManagement in the tenant (tenant owner or administrator) and a login " +
+                "for that tenant (AB#10698); without it the AI service answers 403 and the lease stays as it is. " +
+                "Existing leases are unaffected: the AI service refreshes them internally.",
+                "The audit event CredentialRegistered names the user or client that registered the lease.",
+            ]
+        );
+
     public override async Task Execute()
     {
         var tenantId = Options.Value.TenantId;
@@ -104,6 +119,14 @@ internal class RegisterAiCredentialsCommand : ServiceClientOctoCommand<IAiServic
             credential.SubscriptionType ?? "unknown");
     }
 
+    /// <summary>
+    ///     Why the AI service refuses a register or revoke with 403 (AB#10698): the tenant role TenantManagement in the
+    ///     tenant, held by its owners and administrators, and a login for that tenant.
+    /// </summary>
+    internal static string RoleRequiredHint(string tenantId) =>
+        $"Registering or revoking the tenant's AI credential needs the tenant role TenantManagement in tenant '{tenantId}' " +
+        "(tenant owner or administrator) and a login for this tenant ('octo-cli -c LogIn -i'). Ask a tenant administrator to grant the role.";
+
     /// <summary>Maps a failed register call to a message without any secret (the response body is never shown raw).</summary>
     internal static string DescribeFailure(ServiceClientResultException ex, string tenantId,
         ClaudeOAuthCredential credential)
@@ -111,7 +134,7 @@ internal class RegisterAiCredentialsCommand : ServiceClientOctoCommand<IAiServic
         var message = ex.HttpStatusCode switch
         {
             HttpStatusCode.Forbidden =>
-                $"No permission to register an AI credential for tenant '{tenantId}' (HTTP 403). Your login needs the octo_api scope for this tenant.",
+                $"No permission to register an AI credential for tenant '{tenantId}' (HTTP 403). {RoleRequiredHint(tenantId)}",
             HttpStatusCode.NotFound =>
                 $"The AI service has no credential register route for tenant '{tenantId}' (HTTP 404). Is AI enabled for the tenant (EnableAi) and the AI service current?",
             0 or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout =>

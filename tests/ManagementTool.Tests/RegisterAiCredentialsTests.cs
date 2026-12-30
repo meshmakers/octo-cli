@@ -549,6 +549,7 @@ public sealed class RegisterAiCredentialsTests : IDisposable
 
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "No permission to register")]
+    [InlineData(HttpStatusCode.Forbidden, "tenant role TenantManagement in tenant 'meshmakers-aidev'")]
     [InlineData((HttpStatusCode)0, "unreachable")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "unreachable")]
     [InlineData(HttpStatusCode.NotFound, "EnableAi")]

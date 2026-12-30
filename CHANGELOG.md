@@ -4,6 +4,10 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#10698 Fix: `RegisterAiCredentials` and `RevokeAiCredentials` explain a `403` of the AI service: registering or
+  revoking the tenant's AI credential needs the tenant role TenantManagement in the tenant (tenant owner or administrator)
+  and a login for that tenant. Existing leases are unaffected. `RevokeAiCredentials` says nothing was revoked.
+
 - AB#11743 New: every build publishes `setup/octo-cli-<version>-<runtime>.zip.sha256` next to each zip (sha256sum
   format, lower-case hex). The plugin's host setup (octo-claude-pm `setup_agent_host.py`) checks a downloaded zip against
   it and refuses a release build without it.
