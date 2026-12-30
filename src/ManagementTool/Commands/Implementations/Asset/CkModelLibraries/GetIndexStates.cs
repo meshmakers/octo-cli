@@ -33,7 +33,7 @@ internal class GetIndexStates : ServiceClientOctoCommand<IAssetServicesClient>
         _modelNameArg = CommandArgumentValue.AddArgument("m", "modelName",
             ["Only the types of this CK model (name without version, case-sensitive, e.g. Energy)"], false, 1);
         _ckTypeIdArg = CommandArgumentValue.AddArgument("t", "ckTypeId",
-            ["Only this CK type (without versions, e.g. Energy/MeteringPoint)"], false, 1);
+            ["Only this CK type (without the model version, e.g. Energy/MeteringPoint)"], false, 1);
         _allArg = CommandArgumentValue.AddArgument("all", "all",
             ["List every declared index, also the applied ones"], false, 0);
         _jsonArg = CommandArgumentValue.AddArgument("j", "json", ["Output the states as a JSON object"], false, 0);
@@ -65,7 +65,7 @@ internal class GetIndexStates : ServiceClientOctoCommand<IAssetServicesClient>
                 "Exit codes: 0 no index is failed, missing or unknown; -14 at least one index is failed or missing; -15 none is known to be failed or missing, but the indexes of a collection could not be read. Linux and macOS shells report 242 and 241, Git Bash on Windows 127 for every negative code. The output is the same in all three cases. Any other code means that there is no answer: -5 no type was checked, -3 the service refused or does not offer the call, -4 the sign-in failed.",
                 "States: applied (the database holds the index), failed (the last build failed, with its error), missing (the database does not hold it and no failure is recorded), unknown (the indexes of a collection could not be read) and noCollection (no collection stores the type yet). Failed, missing and unknown ones are listed by default. The counts always cover the whole selection.",
                 "An index that is failed or missing in one collection counts as such even when another collection could not be read. The output then says that more can be failed or missing; in JSON allCollectionsRead is false.",
-                "Only the types of models in the state Available are checked. When no type is checked, for example because a name is misspelled or carries a version, the command ends with exit code -5 instead of reporting a healthy tenant. LibraryStatus shows the state of the models.",
+                "Only the types of models in the state Available are checked. When no type is checked, for example because a name is misspelled or a model name carries a version, the command ends with exit code -5 instead of reporting a healthy tenant. LibraryStatus shows the state of the models.",
                 "To repair an index, clean the data first when a unique index failed because of duplicates, then import a new version of the CK model; raising its version is enough. Importing the installed version again, clearing the cache, restarting a service or reinstalling the blueprint does not build an index. A model marked Service-Managed in LibraryStatus cannot be imported by hand: its index needs a release of the service that owns it.",
                 "Standard output carries only the answer (text or -j JSON); banner and log lines go to standard error, so the output can be piped (e.g. to jq)."
             ]);
@@ -93,7 +93,7 @@ internal class GetIndexStates : ServiceClientOctoCommand<IAssetServicesClient>
                       modelName == null ? null : $"model '{modelName}'",
                       ckTypeId == null ? null : $"type '{ckTypeId}'"
                   }.OfType<string>()) +
-                  ". Names are case-sensitive and carry no version; LibraryStatus shows the state of the models.");
+                  ". Names are case-sensitive, and a model name carries no version; LibraryStatus shows the state of the models.");
         }
 
         var text = new IndexStateText(tenantId, states, CommandArgumentValue.IsArgumentUsed(_allArg));
