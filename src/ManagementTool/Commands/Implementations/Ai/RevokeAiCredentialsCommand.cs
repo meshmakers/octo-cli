@@ -31,6 +31,21 @@ internal class RevokeAiCredentialsCommand : ServiceClientOctoCommand<IAiServices
         _yesArg = CommandArgumentValue.AddArgument("y", "yes", ["Skip confirmation prompt"], false, 0);
     }
 
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [], description: "Basic usage"),
+            ],
+            Notes:
+            [
+                "Needs the tenant role TenantManagement in the tenant (tenant owner or administrator) and a login " +
+                "for that tenant (AB#10698); without it the AI service answers 403 and the lease stays as it is. " +
+                "Existing leases are unaffected: the AI service refreshes them internally.",
+                "The audit event CredentialRevoked names the user or client that revoked the lease.",
+            ]
+        );
+
     public override async Task Execute()
     {
         if (string.IsNullOrWhiteSpace(Options.Value.TenantId))

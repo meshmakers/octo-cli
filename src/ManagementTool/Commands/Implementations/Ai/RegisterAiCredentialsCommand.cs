@@ -52,6 +52,21 @@ internal class RegisterAiCredentialsCommand : ServiceClientOctoCommand<IAiServic
             ["Path of the Claude Code CLI. Optional - default 'claude' from the PATH."], false, 1);
     }
 
+    public override CommandDocumentation? GetDocumentation() =>
+        new(
+            Samples:
+            [
+                new CodeSample(arguments: [], description: "Basic usage"),
+            ],
+            Notes:
+            [
+                "Needs the tenant role TenantManagement in the tenant (tenant owner or administrator) and a login " +
+                "for that tenant (AB#10698); without it the AI service answers 403 and the lease stays as it is. " +
+                "Existing leases are unaffected: the AI service refreshes them internally.",
+                "The audit event CredentialRegistered names the user or client that registered the lease.",
+            ]
+        );
+
     public override async Task Execute()
     {
         var tenantId = Options.Value.TenantId;
