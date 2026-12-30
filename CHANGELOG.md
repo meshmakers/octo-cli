@@ -4,6 +4,12 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#5373 New: `GetIndexStates` lists the indexes declared by the CK models of the tenant that failed or are missing in the
+  database (`-m <model>`, `-t <type>`, `-all` for every index, `-j` for JSON). Exit code `-14`: at least one index failed or is
+  missing; `-15`: none is known to be, but at least one state is unknown. `LibraryStatus` has a new column INDEXES with the
+  number of failed and missing indexes per model. An index whose state is not known, also because the asset repository is
+  older, shows as `unknown`, never as 0. Needs an asset repository with the index states.
+
 - AB#10698 Fix: `RegisterAiCredentials` and `RevokeAiCredentials` explain a `403` of the AI service: registering or
   revoking the tenant's AI credential needs the tenant role TenantManagement in the tenant (tenant owner or administrator)
   and a login for that tenant. Existing leases are unaffected. `RevokeAiCredentials` says nothing was revoked.

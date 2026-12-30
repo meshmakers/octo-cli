@@ -1,5 +1,5 @@
 ---
-description: Tenant upgrade guard for catalog, file and blueprint imports, CK library status, empty-model checks.
+description: Tenant upgrade guard for catalog, file and blueprint imports, CK library status, declared index states, empty-model checks.
 applies_to: **/Asset/{CkModelLibraries,Models,Blueprints}/**, CkModelFileInspector.cs
 ---
 
@@ -68,6 +68,25 @@ Tests: `tests/ManagementTool.Tests/CkModelFileInspectorTests.cs`, `ImportConstru
   JSON output mode for these two commands. The SDK DTOs carry the new members, so MCP/GraphQL consumers see them.
 - Tests: `LibraryStatusCommandTests`, `CheckUpgradeCommandTests`. The command reference page is generated from the
   `GetDocumentation()` samples.
+
+### Declared index states: INDEXES column and GetIndexStates
+
+A failed index build does not fail a model import, so the two commands make it visible. Both only read; the service counts
+only the indexes of installed models in the state `Available`.
+
+- **INDEXES column of `LibraryStatus`** (`LibraryIndexText`): `ok`, `<n> failed, <m> missing`, `unknown` or `-` (not installed or not
+  `Available`). The counters are nullable: null is `unknown` (or `?` next to a known one), also against an older asset repository
+  that does not send them, and never prints as 0. The summary line counts the models with a finding over the whole answer;
+  ACTION, `--needs-action` and the exit code do not change, because the service does not make such a model "needs action".
+- **`GetIndexStates [-m <model>] [-t <type>] [-all] [-j]`** (`IndexStateText`) reads the tenant of the context without a state filter
+  and selects here: no filter value of the service returns an index whose state is not known. It is in
+  `MachineReadableOutput.CommandNames`; the shape of its JSON is its own and has no null state (`unknown`, `noCollection`).
+- **Exit codes** (constants of the command): 0 nothing found; `-14` at least one index failed or missing; `-15` none known to be, but at
+  least one unknown. The output is printed in all three cases. No answer: `-5` no type was checked (wrong name, or no model
+  `Available`; nothing on standard output), `-3` refused, or an older asset repository (`CkIndexStatesUnsupportedException`).
+- **Never claim more than the service knows.** Its unknown count is 0 for an index that is failed or missing in one collection and
+  unread in another; `allCollectionsRead` and the text line "could not be read" come from the affected collections of each index.
+- Tests: `GetIndexStatesCommandTests`, `LibraryStatusCommandTests` (`Execute_ShowsTheIndexCounts_*`).
 
 ### Tenant upgrade guard for the file import (CK v2 F2.5)
 

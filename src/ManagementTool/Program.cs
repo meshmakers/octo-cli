@@ -333,6 +333,7 @@ internal static class Program
         services.AddTransient<ICommand, ListCatalogs>();
         services.AddTransient<ICommand, ListCatalogModels>();
         services.AddTransient<ICommand, LibraryStatusCommand>();
+        services.AddTransient<ICommand, GetIndexStates>();
         services.AddTransient<ICommand, CheckDependenciesCommand>();
         services.AddTransient<ICommand, CheckUpgradeCommand>();
         services.AddTransient<ICommand, ImportFromCatalogCommand>();

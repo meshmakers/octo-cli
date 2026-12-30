@@ -317,7 +317,8 @@ and runs `System.Bot/TenantRepository.Restore-1` with that upload id.
 - **Refusals** print code, text and parameters (exit -3), e.g. `INDEX_UPGRADE_WINDOW_CLOSED` with `reason=window-closed`.
 - `GetIndexUpgradeState` is in `MachineReadableOutput.CommandNames`; the shape of its JSON is defined in `IndexUpgradeText`.
 - A tenant without any paging index (empty or missing database) is `upgraded` with 0 of 0 collections; the text output says so.
-- These commands show only the paging index upgrade, not every index a model declares.
+- These commands show only the paging index upgrade, not every index a model declares; that is `GetIndexStates`
+  ([ck-models-and-blueprints.md](ck-models-and-blueprints.md)).
 - Tests: `IndexUpgradeCommandTests` (real SDK `TenantClient` against a local listener; every call must go to the tenant of the
   context).
 

@@ -31,22 +31,34 @@ internal class LibraryStatusCommand : ServiceClientOctoCommand<IAssetServicesCli
                 new CodeSample(arguments: [new CodeSampleArgument(_needsActionArg)],
                     description: "Only models needing attention",
                     expectedOutput: """
-                    NAME                      INSTALLED    CATALOG      STATE           ACTION               REASON
-                    ------------------------- ------------ ------------ --------------- -------------------- ------
-                    System                    2.0.7        2.0.7        Available       Service-Managed      -
-                    Basic                     2.0.2        2.0.2        Available       -                    -
-                    Loxone                    5.2.0        5.3.0        ResolveFailed   Fix                  Unmet dependency: System.Communication-[4.5,5.0) (floor 4.5.0): installed System.Communication-4.4.0
-                    Industry.Energy           -            2.0.0        Not Installed   Install              -
+                    2 model(s) (2 need action):
+                    NAME                      INSTALLED    CATALOG      STATE           ACTION               INDEXES                REASON
+                    ------------------------- ------------ ------------ --------------- -------------------- ---------------------- ------
+                    Basic                     2.0.2        2.1.0        Available       Update               ok                     -
+                    Loxone                    5.2.0        5.3.0        ResolveFailed   Fix                  -                      Unmet dependency: System.Communication-[4.5,5.0) (floor 4.5.0): installed System.Communication-4.4.0
+                    """),
+                new CodeSample(arguments: [],
+                    description: "Failed or missing indexes: INDEXES has the number per model, GetIndexStates lists them. " +
+                                 "State and action do not change",
+                    expectedOutput: """
+                    3 model(s) (0 need action, 1 with failed or missing indexes):
+                    NAME                      INSTALLED    CATALOG      STATE           ACTION               INDEXES                REASON
+                    ------------------------- ------------ ------------ --------------- -------------------- ---------------------- ------
+                    Basic                     2.0.2        2.0.2        Available       -                    1 failed, 2 missing    -
+                    Industry.Energy           -            2.0.0        Not Installed   Install              -                      -
+                    System                    2.0.7        2.0.7        Available       Service-Managed      ok                     -
+
+                    Failed or missing indexes: octo-cli -c GetIndexStates lists them with the reason.
                     """),
                 new CodeSample(arguments: [],
                     description: "Blocked update (AB#6869): the offered catalog version would break an installed model. " +
                                  "A blocked row keeps its update but is not 'needs action', so --needs-action does not list it",
                     expectedOutput: """
                     2 model(s) (0 need action, 1 blocked):
-                    NAME                      INSTALLED    CATALOG      STATE           ACTION               REASON
-                    ------------------------- ------------ ------------ --------------- -------------------- ------
-                    Basic                     2.4.0        2.5.0        Available       Blocked              EnergyCommunity.Registration-2.8.0: exact pin Basic-2.4.0: Basic-2.5.0 replaces it (+1 more); update EnergyCommunity.Registration to 2.10.0 first
-                    System                    2.0.7        2.0.7        Available       Service-Managed      -
+                    NAME                      INSTALLED    CATALOG      STATE           ACTION               INDEXES                REASON
+                    ------------------------- ------------ ------------ --------------- -------------------- ---------------------- ------
+                    Basic                     2.4.0        2.5.0        Available       Blocked              ok                     EnergyCommunity.Registration-2.8.0: exact pin Basic-2.4.0: Basic-2.5.0 replaces it (+1 more); update EnergyCommunity.Registration to 2.10.0 first
+                    System                    2.0.7        2.0.7        Available       Service-Managed      ok                     -
 
                     Would break:
                     Basic 2.4.0 -> 2.5.0
@@ -54,6 +66,11 @@ internal class LibraryStatusCommand : ServiceClientOctoCommand<IAssetServicesCli
                           resolve: update EnergyCommunity.Registration to 2.10.0 first
                       - EnergyCommunity.Billing-1.3.0: exact pin Basic-2.4.0: Basic-2.5.0 replaces it
                     """),
+            ],
+            Notes:
+            [
+                "INDEXES is the state of the indexes the types of the installed model declare: ok (every index was checked), the number of failed and missing ones, or unknown. unknown means that the indexes could not be read or that the asset repository is too old to report them; it does not mean that they are fine. A question mark instead of a number means the same for that number. - stands for a model that is not installed or not Available.",
+                "Failed or missing indexes change neither STATE nor ACTION and block no update. --needs-action therefore does not list a model because of them; the summary line counts them for all models."
             ]
         );
 
@@ -73,15 +90,16 @@ internal class LibraryStatusCommand : ServiceClientOctoCommand<IAssetServicesCli
 
         // AB#6869: a blocked row (offered update would break an installed model) keeps HasUpdate=true but is not
         // NeedsAction, so --needs-action does not list it. The summary counts the blocked rows of the answer.
+        // The index problems are counted the same way: they do not make a model "needs action" either.
         var blockedCount = status.Items.Count(i => i.IsBlocked);
-        if (blockedCount > 0)
-            Logger.LogInformation("{Count} model(s) ({NeedsAction} need action, {Blocked} blocked):", items.Count,
-                status.ModelsNeedingActionCount, blockedCount);
-        else
-            Logger.LogInformation("{Count} model(s) ({NeedsAction} need action):", items.Count, status.ModelsNeedingActionCount);
+        var indexProblemCount = status.Items.Count(LibraryIndexText.HasProblem);
+        Logger.LogInformation("{Count} model(s) ({NeedsAction} need action{Blocked}{Indexes}):", items.Count,
+            status.ModelsNeedingActionCount,
+            blockedCount > 0 ? $", {blockedCount} blocked" : string.Empty,
+            indexProblemCount > 0 ? $", {indexProblemCount} with failed or missing indexes" : string.Empty);
         // AB#6674: REASON is last (it is free text and long): why a ResolveFailed model failed, "-" otherwise.
-        Logger.LogInformation("{N,-25} {I,-12} {C,-12} {S,-15} {A,-20} {R}", "NAME", "INSTALLED", "CATALOG", "STATE", "ACTION", "REASON");
-        Logger.LogInformation("{S1,-25} {S2,-12} {S3,-12} {S4,-15} {S5,-20} {S6}", new string('-', 25), new string('-', 12), new string('-', 12), new string('-', 15), new string('-', 20), new string('-', 6));
+        Logger.LogInformation("{N,-25} {I,-12} {C,-12} {S,-15} {A,-20} {X,-22} {R}", "NAME", "INSTALLED", "CATALOG", "STATE", "ACTION", "INDEXES", "REASON");
+        Logger.LogInformation("{S1,-25} {S2,-12} {S3,-12} {S4,-15} {S5,-20} {S6,-22} {S7}", new string('-', 25), new string('-', 12), new string('-', 12), new string('-', 15), new string('-', 20), new string('-', 22), new string('-', 6));
 
         foreach (var item in items)
         {
@@ -93,11 +111,17 @@ internal class LibraryStatusCommand : ServiceClientOctoCommand<IAssetServicesCli
                 : "-";
             var reason = action == "Blocked" ? UpgradeBlockerFormatter.Reason(item.Blockers)
                 : string.IsNullOrWhiteSpace(item.ResolveFailedReason) ? "-" : item.ResolveFailedReason;
-            Logger.LogInformation("{N,-25} {I,-12} {C,-12} {S,-15} {A,-20} {R}",
+            Logger.LogInformation("{N,-25} {I,-12} {C,-12} {S,-15} {A,-20} {X,-22} {R}",
                 item.Name, item.InstalledVersion ?? "-", item.CatalogVersion ?? "-",
-                item.ModelState ?? "Not Installed", action,
+                item.ModelState ?? "Not Installed", action, LibraryIndexText.Cell(item),
                 reason);
         }
+
+        var indexNotes = LibraryIndexText.Notes(status.Items).ToList();
+        if (indexNotes.Count > 0)
+            Logger.LogInformation("");
+        foreach (var note in indexNotes)
+            Logger.LogInformation("{Note}", note);
 
         // AB#6869: every blocker of every shown blocked row, so the operator sees the update order without Studio.
         var blocked = items.Where(i => i.IsBlocked && !i.IsServiceManaged && i.IsCompatible).ToList();
