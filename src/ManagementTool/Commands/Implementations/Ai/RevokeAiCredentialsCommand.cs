@@ -1,5 +1,7 @@
+using System.Net;
 using Meshmakers.Common.CommandLineParser;
 using Meshmakers.Octo.Frontend.ManagementTool.Services;
+using Meshmakers.Octo.Sdk.ServiceClient;
 using Meshmakers.Octo.Sdk.ServiceClient.AiServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,8 +11,9 @@ namespace Meshmakers.Octo.Frontend.ManagementTool.Commands.Implementations.Ai;
 /// <summary>
 ///     Marks the active tenant's AI credential lease as <c>Revoked</c>. The ciphertext is
 ///     retained for audit, but new sessions refuse to start until a fresh subscription is
-///     registered via the ticket-redeem flow. Destructive — gated on
-///     <see cref="IConfirmationService" /> like every other destructive CLI verb.
+///     registered with <c>RegisterAiCredentials</c>. Destructive — gated on
+///     <see cref="IConfirmationService" /> like every other destructive CLI verb. The AI service allows it only to
+///     holders of the tenant role TenantManagement in the tenant (AB#10698); a 403 says so.
 /// </summary>
 internal class RevokeAiCredentialsCommand : ServiceClientOctoCommand<IAiServicesClient>
 {
@@ -47,7 +50,17 @@ internal class RevokeAiCredentialsCommand : ServiceClientOctoCommand<IAiServices
             "Revoking AI credential lease for tenant '{TenantId}' at '{ServiceClientServiceUri}'",
             Options.Value.TenantId, ServiceClient.ServiceUri);
 
-        var status = await ServiceClient.RevokeCredentialsAsync();
+        CredentialsStatusDto status;
+        try
+        {
+            status = await ServiceClient.RevokeCredentialsAsync();
+        }
+        catch (ServiceClientResultException ex) when (ex.HttpStatusCode == HttpStatusCode.Forbidden)
+        {
+            throw new ToolException(
+                $"No permission to revoke the AI credential of tenant '{Options.Value.TenantId}' (HTTP 403). " +
+                $"{RegisterAiCredentialsCommand.RoleRequiredHint(Options.Value.TenantId)} Nothing was revoked.");
+        }
 
         Logger.LogInformation(
             "Lease revoked: status={Status}, generation={Generation}",
