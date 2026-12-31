@@ -15,6 +15,13 @@ public interface ILiveHub
     ///     batch provably did not leave this process (no connection); any other exception leaves it unknown.
     /// </summary>
     Task<JsonObject> AppendAsync(JsonObject batch, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     AB#11410 criterion 3: sends one working-state event (<c>PublishSessionStateAsync</c>) and returns the hub's
+    ///     answer. Throws <see cref="LiveNotSentException" /> when it provably did not leave this process.
+    /// </summary>
+    Task<JsonObject> PublishStateAsync(JsonObject state, CancellationToken cancellationToken) =>
+        throw new LiveNotSentException("no state channel");
 }
 
 /// <summary>The batch did not leave this process: the publisher may send it another way.</summary>
@@ -34,6 +41,13 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
     /// <inheritdoc />
     public async Task<JsonObject> ForwardAsync(JsonObject batch, CancellationToken cancellationToken)
     {
+        if (batch["type"] is JsonValue tv && tv.TryGetValue<string>(out var type))
+        {
+            return type == "state"
+                ? await ForwardStateAsync(batch, cancellationToken)
+                : LiveSocketServer.Refusal(400, "bad-request");
+        }
+
         var sessionId = (batch["sessionId"] as JsonValue)?.TryGetValue<string>(out var s) == true ? s : null;
         var fromSeq = (batch["fromSeq"] as JsonValue)?.TryGetValue<long>(out var f) == true ? f : (long?)null;
         if (sessionId == null || !SessionIdRx().IsMatch(sessionId) || fromSeq is null or < 0 ||
@@ -48,6 +62,14 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
         }
 
         var name = batch["sessionName"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
+        // AB#11872: the project key (SHA-256 of the project folder's name, lowercase hex) passes only in that shape; any
+        // other value is refused, never forwarded or logged; no key stays no key (the hub decides)
+        var projectKey = Text(batch, "projectKey");
+        if (batch["projectKey"] is not null && (projectKey == null || !ProjectKeyRx().IsMatch(projectKey)))
+        {
+            return LiveSocketServer.Refusal(400, "bad-request");
+        }
+
         var sentAt = _clock.GetUtcNow().UtcDateTime;
         var outgoing = new JsonObject
         {
@@ -55,6 +77,7 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
             ["fromSeq"] = fromSeq,
             ["entries"] = entries.DeepClone(),
             ["sessionName"] = name,
+            ["projectKey"] = projectKey,
             ["hostSentAt"] = sentAt
         };
         JsonObject answer;
@@ -69,14 +92,88 @@ public sealed partial class LiveForwarder(ILiveHub hub, ILogger logger, TimeProv
 
         answer["forwarded"] = true;
         var status = (answer["status"] as JsonValue)?.TryGetValue<int>(out var st) == true ? st : 0;
+        if (LiveHubContract.IsRetryable(status, Text(answer, "reason")))
+        {
+            // the publisher backs off and keeps the batch (a briefly unavailable AI service)
+            answer["retryable"] = true;
+        }
+
         logger.LogInformation(
             "Live batch {Session} {From}-{To}: status {Status}, hostSentAt {SentAt:O}, answered {AnsweredAt:O}",
             sessionId, fromSeq, fromSeq + entries.Count - 1, status, sentAt, _clock.GetUtcNow().UtcDateTime);
         return answer;
     }
 
+    /// <summary>
+    ///     AB#11410 criterion 3 (AB#11426): a working-state event of the plugin's hooks. Only the contract's fields are
+    ///     forwarded - session, sequence, time, state, tool name, sub-agent id - each checked here; any other field (a
+    ///     prompt, a tool input, a secret) is dropped and never logged. The hub checks the same contract again.
+    /// </summary>
+    private async Task<JsonObject> ForwardStateAsync(JsonObject state, CancellationToken cancellationToken)
+    {
+        var sessionId = Text(state, "sessionId");
+        var seq = (state["seq"] as JsonValue)?.TryGetValue<long>(out var q) == true ? q : (long?)null;
+        var at = Text(state, "at");
+        var kind = Text(state, "state");
+        var tool = Text(state, "tool");
+        var agentId = Text(state, "agentId");
+        var isTool = kind is "toolStarted" or "toolFinished";
+        if (sessionId == null || !SessionIdRx().IsMatch(sessionId) || seq is null or < 0 || at == null ||
+            !DateTime.TryParse(at, null, System.Globalization.DateTimeStyles.RoundtripKind, out var atTime) ||
+            kind is not ("turnStarted" or "toolStarted" or "toolFinished" or "turnEnded") ||
+            (isTool ? tool == null || !ToolNameRx().IsMatch(tool) : tool != null) ||
+            (agentId != null && !AgentIdRx().IsMatch(agentId)))
+        {
+            return LiveSocketServer.Refusal(400, "bad-request");
+        }
+
+        if (!hub.IsConnected)
+        {
+            return LiveSocketServer.Refusal(503, "live-unavailable");
+        }
+
+        var sentAt = _clock.GetUtcNow().UtcDateTime;
+        var outgoing = new JsonObject
+        {
+            ["sessionId"] = sessionId.ToLowerInvariant(),
+            ["seq"] = seq,
+            ["at"] = atTime.ToUniversalTime(),
+            ["state"] = kind,
+            ["tool"] = tool,
+            ["agentId"] = agentId,
+            ["hostSentAt"] = sentAt
+        };
+        JsonObject answer;
+        try
+        {
+            answer = await hub.PublishStateAsync(outgoing, cancellationToken);
+        }
+        catch (LiveNotSentException)
+        {
+            return LiveSocketServer.Refusal(503, "live-unavailable");
+        }
+
+        answer["forwarded"] = true;
+        var status = (answer["status"] as JsonValue)?.TryGetValue<int>(out var st) == true ? st : 0;
+        logger.LogInformation("Live state {Session} {Seq} {State}: status {Status}, hostSentAt {SentAt:O}", sessionId, seq,
+            kind, status, sentAt);
+        return answer;
+    }
+
+    private static string? Text(JsonObject o, string name) =>
+        o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
     [GeneratedRegex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")]
     internal static partial Regex SessionIdRx();
+
+    [GeneratedRegex("^[A-Za-z0-9_.:-]{1,128}$")]
+    private static partial Regex ToolNameRx();
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
+    private static partial Regex AgentIdRx();
+
+    [GeneratedRegex("^[0-9a-f]{64}$")]
+    private static partial Regex ProjectKeyRx();
 }
 
 /// <summary>
@@ -137,5 +234,106 @@ public sealed class WakeFiles(string directory, uint? ownUid = null)
 
         File.SetLastWriteTimeUtc(path, now);
         return true;
+    }
+
+    /// <summary>
+    ///     AB#11410 criterion 4: makes <c>&lt;directory&gt;/wake/commands</c> a new, empty, owner-only file - the session
+    ///     commander's signal that a command waits (content-free; the command is fetched over the host's inbox). Same
+    ///     order and checks as <see cref="Touch" />.
+    /// </summary>
+    public void TouchCommands(DateTime now) => Replace(CommandsName, [], now);
+
+    /// <summary>
+    ///     AB#11375 AC3: writes the pending rename of a session to <c>&lt;directory&gt;/rename/&lt;session id&gt;</c>
+    ///     (owner-only, created new: an old entry is unlinked first, a link never followed). The plugin's hook of that
+    ///     session takes it and gives the session the title. <c>false</c> for an id that is not a UUID or a name that is
+    ///     empty, longer than 80 characters or holds a control character (the AI service cleaned it already; this is the
+    ///     second check, the name stays text).
+    /// </summary>
+    public bool WriteRename(string sessionId, string name, DateTime now)
+    {
+        if (!LiveForwarder.SessionIdRx().IsMatch(sessionId) || string.IsNullOrWhiteSpace(name) || name.Length > 80 ||
+            name.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        Replace(Path.Combine("..", RenameFolderName, sessionId.ToLowerInvariant()), System.Text.Encoding.UTF8.GetBytes(name),
+            now);
+        return true;
+    }
+
+    /// <summary>
+    ///     The hub-connected mark <c>&lt;directory&gt;/hub-connected</c>: present and fresh (refreshed every
+    ///     <see cref="HubMarkRefresh" />) while the hub connection is up and admitted, removed when it is down. The plugin
+    ///     switches its command and message polls off only while the mark is fresh; a mark older than three refreshes (a
+    ///     host agent that died) counts as down.
+    /// </summary>
+    public void MarkHub(bool connected, DateTime now)
+    {
+        if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
+        var owner = ownUid ?? UnixPeer.RealUid();
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_root, owner);
+        var path = Path.Combine(_root, HubMarkName);
+        if (!connected)
+        {
+            if (UnixFileStatus.LStat(path) is { IsDirectory: false })
+            {
+                File.Delete(path);
+            }
+
+            return;
+        }
+
+        // the content is the refresh time (UTC, round-trip format): the plugin reads it, a stale one counts as down
+        Create(path, System.Text.Encoding.UTF8.GetBytes(now.ToUniversalTime().ToString("O")), now);
+    }
+
+    /// <summary>How often the hub-connected mark is refreshed while connected.</summary>
+    public static readonly TimeSpan HubMarkRefresh = TimeSpan.FromSeconds(30);
+
+    /// <summary>The name of the commands wake file in <see cref="Folder" />.</summary>
+    public const string CommandsName = "commands";
+
+    /// <summary>The folder of the pending renames, next to <see cref="Folder" />.</summary>
+    public const string RenameFolderName = "rename";
+
+    /// <summary>The hub-connected mark in the live folder.</summary>
+    public const string HubMarkName = "hub-connected";
+
+    private void Replace(string relativeToWake, byte[] content, DateTime now)
+    {
+        if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
+        var owner = ownUid ?? UnixPeer.RealUid();
+        var path = Path.GetFullPath(Path.Combine(Folder, relativeToWake));
+        var folder = Path.GetDirectoryName(path)!;
+        LiveSocketServer.EnsureOwnerOnlyDirectory(_root, owner);
+        LiveSocketServer.EnsureOwnerOnlyDirectory(folder, owner);
+        Create(path, content, now);
+    }
+
+    private static void Create(string path, byte[] content, DateTime now)
+    {
+        if (OperatingSystem.IsWindows()) throw new ToolException("The live host agent needs macOS or Linux.");
+        var existing = UnixFileStatus.LStat(path);
+        if (existing is { IsDirectory: true })
+        {
+            throw new ToolException($"{path} is a directory, not a file of the live host agent; remove it.");
+        }
+
+        if (existing != null)
+        {
+            File.Delete(path); // the entry itself (a planted link too, never its target)
+        }
+
+        using (var stream = new FileStream(path, new FileStreamOptions
+               {
+                   Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = OwnerOnlyFile
+               }))
+        {
+            stream.Write(content);
+        }
+
+        File.SetLastWriteTimeUtc(path, now);
     }
 }

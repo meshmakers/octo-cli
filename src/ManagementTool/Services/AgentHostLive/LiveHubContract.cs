@@ -61,10 +61,12 @@ public static partial class LiveHubContract
             ["not-publisher"] = 403,
             ["not-enrolled"] = 403,
             ["publishing-off"] = 403,
+            ["project-not-released"] = 403,
             ["not-found"] = 404,
             ["gap"] = 409,
             ["conflict"] = 409,
             ["session-ended"] = 409,
+            ["project-mismatch"] = 409,
             ["batch-entries"] = 413,
             ["entry-size"] = 413,
             ["batch-size"] = 413,
@@ -73,6 +75,17 @@ public static partial class LiveHubContract
             ["session-quota"] = 507,
             ["tenant-quota"] = 507
         };
+
+    /// <summary>
+    ///     The batch answers that are retryable (the AI service is briefly unavailable): the publisher backs off and
+    ///     keeps the batch, nothing was stored, and no long pause follows.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RetryableBatchReasons =
+        new HashSet<string>(StringComparer.Ordinal) { "unavailable" };
+
+    /// <summary><c>true</c> for a 503 answer whose reason is in <see cref="RetryableBatchReasons" />.</summary>
+    public static bool IsRetryable(int status, string? reason) =>
+        status == 503 && reason != null && RetryableBatchReasons.Contains(reason);
 
     /// <summary>The first contract code in the exception chain, or <c>null</c>.</summary>
     public static string? CodeOf(Exception? exception)

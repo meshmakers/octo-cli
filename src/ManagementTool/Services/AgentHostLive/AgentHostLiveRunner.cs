@@ -113,7 +113,40 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
                 logger.LogInformation(
                     "Message waiting {Session}: hub sentAt {SentAt:O}, received {ReceivedAt:O}, wake file {Woke}",
                     sessionId, sentAt, receivedAt, woke ? "touched" : "refused (not a session id)");
-            });
+            },
+            sentAt =>
+            {
+                // AB#11410 criterion 4: the commander fetches its commands now (its poll stays the fallback)
+                var receivedAt = DateTime.UtcNow;
+                try
+                {
+                    wake.TouchCommands(receivedAt);
+                    logger.LogInformation("Command waiting: hub sentAt {SentAt:O}, received {ReceivedAt:O}, wake touched",
+                        sentAt, receivedAt);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    logger.LogWarning("Command waiting: wake file not touched: {Reason}",
+                        e is ToolException ? e.Message : e.GetType().Name);
+                }
+            },
+            (sessionId, name, sentAt) =>
+            {
+                // AB#11375 AC3: the session's hook gives the session the title; never the name in the log
+                var receivedAt = DateTime.UtcNow;
+                try
+                {
+                    var written = wake.WriteRename(sessionId, name, receivedAt);
+                    logger.LogInformation("Rename {Session}: hub sentAt {SentAt:O}, received {ReceivedAt:O}, {Result}",
+                        sessionId, sentAt, receivedAt, written ? "pending for the session" : "refused (shape)");
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    logger.LogWarning("Rename {Session}: not written: {Reason}", sessionId,
+                        e is ToolException ? e.Message : e.GetType().Name);
+                }
+            },
+            connected => MarkHub(wake, connected));
         // a refused start removes nothing: the server unlinks only a socket it bound itself (AB#11434 AC1)
         await using var server = new LiveSocketServer(directory, new LiveForwarder(hub, logger), new UnixPeer(), logger,
             contextLockPath: ContextLockPath(contextName));
@@ -138,8 +171,16 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
 
         try
         {
+            using var refresh = new Timer(_ =>
+            {
+                if (hub.IsConnected)
+                {
+                    MarkHub(wake, true);
+                }
+            }, null, WakeFiles.HubMarkRefresh, WakeFiles.HubMarkRefresh);
             await new LiveHubSupervisor(hub, logger).RunAsync(first =>
             {
+                MarkHub(wake, true);
                 if (first)
                 {
                     started($"live {settings.WorkstationId}: socket {server.SocketPath}, hub connected");
@@ -154,12 +195,30 @@ public sealed partial class AgentHostLiveRunner(AgentHostService service, ILogge
         {
             throw new CommandExitException(HostRefusedExitCode, refused.Message);
         }
+        finally
+        {
+            MarkHub(wake, false);
+        }
     }
 
     /// <summary>
     ///     The first token request was refused by the identity service (HTTP 400/401/403 for the host client): the run
     ///     ends with <see cref="HostRefusedExitCode" />. No local enrolment (-9) and other failures are not a refusal here.
     /// </summary>
+    /// <summary>Sets or removes the hub-connected mark; a refused folder is logged, never thrown.</summary>
+    private void MarkHub(WakeFiles wake, bool connected)
+    {
+        try
+        {
+            wake.MarkHub(connected, DateTime.UtcNow);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            logger.LogWarning("Hub mark not {Action}: {Reason}", connected ? "set" : "removed",
+                e is ToolException ? e.Message : e.GetType().Name);
+        }
+    }
+
     internal static bool IsStartRefusal(CommandExitException e) =>
         e.ExitCode == AgentHostChannel.AuthenticationExitCode && LiveHubSupervisor.IsRefusal(e);
 
