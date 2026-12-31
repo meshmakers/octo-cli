@@ -18,7 +18,7 @@ internal static class BlueprintArchiveActivationReport
     {
         foreach (var warning in warnings)
         {
-            logger.LogWarning("{Warning}", warning);
+            logger.LogWarning("{Warning}", Text(warning));
         }
 
         if (activations.Count == 0)
@@ -30,7 +30,7 @@ internal static class BlueprintArchiveActivationReport
 
         foreach (var archive in activations)
         {
-            var name = Label(archive);
+            var name = Label(archive.ArchiveRtId, archive.WellKnownName);
             switch (archive.Outcome)
             {
                 case "Activated":
@@ -39,13 +39,13 @@ internal static class BlueprintArchiveActivationReport
                 case "Failed":
                     logger.LogError(
                         "Archive {Archive} could not be activated: {Reason}. It is Failed; retry with RetryArchiveActivation once the cause is fixed.",
-                        name, archive.Reason ?? "-");
+                        name, Text(archive.Reason));
                     break;
                 case "SkippedPreExisting":
                     break; // untouched on purpose; counted in the summary
                 default:
                     logger.LogWarning("Archive {Archive} was not activated ({Outcome}): {Reason}",
-                        name, archive.Outcome, archive.Reason ?? "-");
+                        name, Text(archive.Outcome), Text(archive.Reason));
                     break;
             }
         }
@@ -55,7 +55,7 @@ internal static class BlueprintArchiveActivationReport
     internal static string Summarize(IReadOnlyCollection<BlueprintArchiveActivationDto> activations)
     {
         var byOutcome = string.Join(", ",
-            activations.GroupBy(a => a.Outcome).Select(g => $"{g.Count()} {g.Key}"));
+            activations.GroupBy(a => a.Outcome).Select(g => $"{g.Count()} {Text(g.Key)}"));
         var queued = activations.Count(a => a.Backfill == "Queued");
         return queued == 0 ? byOutcome : $"{byOutcome}; {queued} rollup backfill(s) queued";
     }
@@ -67,24 +67,25 @@ internal static class BlueprintArchiveActivationReport
             case "Queued":
                 logger.LogInformation(
                     "Rollup {Archive} activated; its backfill runs as job {JobId} (follow it with ListRecomputeJobs)",
-                    name, archive.BackfillJobRtId ?? "-");
+                    name, Text(archive.BackfillJobRtId));
                 break;
             case "NothingToBackfill":
                 logger.LogInformation("Rollup {Archive} activated; the sources hold no data yet, nothing to backfill", name);
                 break;
             case "NotQueued":
                 logger.LogWarning("Rollup {Archive} activated, but its backfill was not queued: {Reason}",
-                    name, archive.BackfillReason ?? "-");
+                    name, Text(archive.BackfillReason));
                 break;
             case "Failed":
                 logger.LogError("Rollup {Archive} activated, but queueing its backfill failed: {Reason}",
-                    name, archive.BackfillReason ?? "-");
+                    name, Text(archive.BackfillReason));
                 break;
         }
     }
 
-    private static string Label(BlueprintArchiveActivationDto archive) =>
-        string.IsNullOrEmpty(archive.WellKnownName)
-            ? archive.ArchiveRtId
-            : $"{archive.ArchiveRtId} ('{archive.WellKnownName}')";
+    /// <summary>The archive in a log line: its id, and its well-known name when it has one.</summary>
+    internal static string Label(string archiveRtId, string? wellKnownName) =>
+        Text(string.IsNullOrEmpty(wellKnownName) ? archiveRtId : $"{archiveRtId} ('{wellKnownName}')");
+
+    private static string Text(string? text) => BlueprintSnapshotText.Visible(text ?? "-");
 }

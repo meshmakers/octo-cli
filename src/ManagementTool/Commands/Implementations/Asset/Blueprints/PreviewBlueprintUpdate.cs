@@ -75,6 +75,8 @@ internal class PreviewBlueprintUpdate : ServiceClientOctoCommand<IAssetServicesC
                 "Tenant-owned seed entities (rtBlueprintLocked: false) are never rewritten: the output lists those left untouched ('tenant-owned, skipped') and those the tenant deleted that stay deleted, with key, type and rtId ('-' when deleted) and no values. They are not blanking and do not trigger --failOnBlanking.",
                 "The JSON result is written to standard output; the blanking and tenant-owned tables and the warnings are log output.",
                 "Services older than the blanking protection (AB#6315) report no blanking list.",
+                "Can the update be undone: the command says yes, or no with one line per cause (e.g. CkMigration, MigrationMode, ArchiveChange, PreviousVersionRejectsCkModel, NoSnapshot), or not known when the service gave no verdict. Not known is never a yes.",
+                "The output also names the attributes whose old value cannot be restored and, when the overwritten values cannot be saved, the reason: UpdateBlueprint then stops unless it runs with --allow-without-snapshot. The JSON carries reversibility, snapshotError and notRestorable. The verdict does not change the exit code.",
                 "Tenant upgrade guard: isBlocked, ckUpdateSet and blockers in the JSON list the installed models the CK models of the update would break (dependent, update, kind, subject, code, resolve hint); the same lines are logged. Nothing is written. UpdateBlueprint refuses such an update (CK_UPGRADE_BLOCKED) unless it is forced with --force. Services older than the guard report no blockers.",
             ]);
 
@@ -110,6 +112,8 @@ internal class PreviewBlueprintUpdate : ServiceClientOctoCommand<IAssetServicesC
         BlueprintBlanking.ReportTenantOwned(
             Logger, preview: true, preview.TenantOwnedSkipped, preview.TenantOwnedStaysDeleted,
             preview.TenantOwnedRefreshed, preview.TenantOwnedUpdateAvailable);
+
+        BlueprintSnapshotReport.LogPreview(Logger, preview);
 
         // --failOnBlocked ends the command only after the blanking report below, so a CI log that uses it together
         // with --failOnBlanking still shows every finding.

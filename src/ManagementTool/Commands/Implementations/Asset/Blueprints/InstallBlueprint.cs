@@ -23,6 +23,7 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
     private readonly IArgument _childTenantIdArg;
     private readonly IArgument _forceArg;
     private readonly IArgument _forceBreakingUpdateArg;
+    private readonly IArgument _allowWithoutSnapshotArg;
 
     public InstallBlueprint(
         ILogger<InstallBlueprint> logger,
@@ -58,6 +59,12 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             ],
             false, 0);
 
+        _allowWithoutSnapshotArg = CommandArgumentValue.AddArgument("aws", "allow-without-snapshot",
+            [
+                "Install also when the overwritten values cannot be saved. There is then no way back to them.",
+                "Without it the service stops in that case, where the installation saves overwritten values."
+            ], false, 0);
+
         _childTenantIdArg = CommandArgumentValue.AddArgument("ctid", "child-tenant-id",
             ["ID of a child tenant of the context's tenant to install into instead of the context's tenant; your token " +
              "for that tenant is obtained as Delete --disable-features does"], false, 1);
@@ -90,6 +97,8 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
                 "The tenant upgrade guard judges the CK models the blueprint installs or raises as one set against the installed models (same rules and output as ImportFromCatalog).",
                 "--force re-applies the seed data of an already installed version; it does not override the guard. Use --forceBreakingUpdate for that.",
                 "A refused install changes nothing: no CK model, no installation record, no seed data.",
+                "Where the installation saves overwritten values (off by default), an install that raises or re-applies installed blueprints says per blueprint whether the change can be undone (yes, no with one line per cause, or not known) and names the snapshot; read it with GetBlueprintSnapshot. Elsewhere it gives no verdict: there is no way back to values it overwrote. A first install overwrites nothing and has no snapshot. The JSON carries snapshots; null means not known, never yes.",
+                "The install stops when the overwritten values cannot be saved (BLUEPRINT_SNAPSHOT_FAILED, BLUEPRINT_SNAPSHOT_TOO_LARGE; --allow-without-snapshot overrides) or when another update of the blueprint runs (BLUEPRINT_UPDATE_RUNNING). The message says whether something was changed. An asset repository older than the snapshots ignores the option.",
                 "Archives the seed creates are activated and new rollups are backfilled; the output lists each archive (activated, skipped with a reason, failed) and the backfill job ids. On a tenant without stream data the install succeeds, the archives are left out and a warning says so.",
                 "--child-tenant-id <tenant> installs into a child tenant (at any depth) of the context's tenant with your " +
                 "token for that child (a user session exchanges the context's token, a client-credentials session uses the " +
@@ -116,6 +125,7 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
         var blueprintId = CommandArgumentValue.GetArgumentScalarValue<string>(_blueprintIdArg);
         var force = CommandArgumentValue.IsArgumentUsed(_forceArg);
         var forceBreakingUpdate = CommandArgumentValue.IsArgumentUsed(_forceBreakingUpdateArg);
+        var allowWithoutSnapshot = CommandArgumentValue.IsArgumentUsed(_allowWithoutSnapshotArg);
         var childTenantId = CommandArgumentValue.IsArgumentUsed(_childTenantIdArg)
             ? CommandArgumentValue.GetArgumentScalarValue<string>(_childTenantIdArg)
             : null;
@@ -155,13 +165,18 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             result = await client.ApplyBlueprintAsync(targetTenantId,
                 new BlueprintApplyRequestDto
                 {
-                    BlueprintId = blueprintId, Force = force, ForceBreakingUpdate = forceBreakingUpdate
+                    BlueprintId = blueprintId, Force = force, ForceBreakingUpdate = forceBreakingUpdate,
+                    Snapshot = BlueprintSnapshotReport.RequestValue(allowWithoutSnapshot)
                 });
         }
         catch (CkUpgradeBlockedException blocked)
         {
             throw BlueprintUpgradeGuardReport.Refused(Logger, "installation", blueprintId, blocked,
                 BlueprintUpgradeGuardReport.ForceOption);
+        }
+        catch (BlueprintSnapshotException stopped)
+        {
+            throw BlueprintSnapshotReport.Stopped("installation", blueprintId, stopped);
         }
 
         if (!result.Success)
@@ -176,6 +191,7 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             "Blueprint '{BlueprintId}' applied to tenant '{TenantId}' (mode={Mode}, seedFiles={SeedFiles})",
             result.BlueprintId, result.TenantId, result.ApplicationMode, result.SeedDataFilesApplied);
 
+        BlueprintSnapshotReport.LogInstall(Logger, result.Snapshots, allowWithoutSnapshot, force);
         BlueprintArchiveActivationReport.Log(Logger, result.ArchiveActivations, result.Warnings);
 
         var resultString = JsonConvert.SerializeObject(result, Formatting.Indented);

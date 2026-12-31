@@ -18,6 +18,7 @@ public static class MachineReadableOutput
     public static readonly IReadOnlyList<string> CommandNames =
         [
             "GraphQl", "GetOperation", "ListOperations", "GetIndexUpgradeState", "GetIndexStates", "GetClientRoles",
+            "ListBlueprintSnapshots", "GetBlueprintSnapshot",
             "EnrolAgentHost", "SendAgentHostHeartbeat", "RunAgentHostLive",
             "GetAgentHostStatus", "RemoveAgentHost", "ServeKnowledgeMcp", "ReportAgentSession", "SetAgentSessionHandover",
             "GetAgentSessionHandover", "GetAgentSessionInbox", "AcknowledgeAgentSessionMessage"

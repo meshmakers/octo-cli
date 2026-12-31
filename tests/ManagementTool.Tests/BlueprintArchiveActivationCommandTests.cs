@@ -105,6 +105,55 @@ public class BlueprintArchiveActivationCommandTests
         Assert.Contains($"job {Job}", Joined(logger, LogLevel.Information));
     }
 
+    /// <summary>Names, reasons and warnings can hold an escape sequence or a line break; the log shows them as \uXXXX.</summary>
+    [Fact]
+    public async Task Update_ShowsControlCharactersOfEveryServerText()
+    {
+        const string hostile = "a\u001b[31m\n\u202eb";
+        BlueprintArchiveActivationDto Archive(string outcome, string backfill = "NotApplicable") => new()
+        {
+            ArchiveRtId = hostile, WellKnownName = hostile, Outcome = outcome, Reason = hostile, Backfill = backfill,
+            BackfillReason = hostile, BackfillJobRtId = hostile
+        };
+        BlueprintArchiveColumnAdditionDto Column(string? error, bool computed) => new()
+        {
+            ArchiveRtId = hostile, ArchiveWellKnownName = hostile, Column = hostile, Error = error, IsComputed = computed,
+            BackfillJobRtId = hostile
+        };
+        var client = A.Fake<IAssetServicesClient>();
+        A.CallTo(() => client.ApplyBlueprintUpdateAsync(A<string>._, A<BlueprintUpdateRequestDto>._))
+            .Returns(new BlueprintUpdateResultDto
+            {
+                Success = true,
+                Warnings = [hostile],
+                ArchiveActivations =
+                [
+                    Archive("Activated", "Queued"), Archive("Activated", "NothingToBackfill"), Archive("Activated", "NotQueued"),
+                    Archive("Activated", "Failed"), Archive("Failed"), Archive(hostile)
+                ],
+                ArchiveColumnsAdded = [Column(hostile, false), Column(null, true), Column(null, false)],
+                TenantOwnedSkipped = [new BlueprintTenantOwnedEntityDto { Key = hostile, CkTypeId = hostile, EntityId = hostile }],
+                BlankedAttributes =
+                [
+                    new BlueprintBlankedAttributeDto
+                    {
+                        RtId = hostile, CkTypeId = hostile, AttributeName = hostile, Reason = hostile, CurrentSummary = hostile
+                    }
+                ]
+            });
+        var logger = new RecordingLogger<UpdateBlueprint>();
+        var command = new UpdateBlueprint(logger, Options.Create(new OctoToolOptions { TenantId = "acme" }), client,
+            A.Fake<IAuthenticationService>());
+        command.CommandArgumentValue.ParseLayer(["-tv", "Shop-2.0.0"]);
+
+        await command.Execute();
+
+        // 1 warning, 6 archives, 3 columns, the summary, 2 table rows and the example of --confirm-blanking
+        Assert.Equal(14, logger.Entries.Count(e => e.Message.Contains(@"a\u001b[31m\u000a\u202eb")));
+        Assert.All(logger.Entries.Select(e => e.Message),
+            m => Assert.DoesNotContain(m, c => char.IsControl(c) || c == '\u202e'));
+    }
+
     [Fact]
     public async Task Install_WithoutArchives_LogsNoArchiveLine()
     {

@@ -17,6 +17,7 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
     private readonly IArgument _confirmBlankingArg;
     private readonly IArgument _forceArg;
     private readonly IArgument _forceBreakingUpdateArg;
+    private readonly IArgument _allowWithoutSnapshotArg;
 
     public UpdateBlueprint(
         ILogger<UpdateBlueprint> logger,
@@ -57,6 +58,12 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
 
         _forceBreakingUpdateArg = CommandArgumentValue.AddArgument("fbu", "forceBreakingUpdate",
             ["Same as --force (the name InstallBlueprint uses, where --force means re-apply)"], false, 0);
+
+        _allowWithoutSnapshotArg = CommandArgumentValue.AddArgument("aws", "allow-without-snapshot",
+            [
+                "Update also when the overwritten values cannot be saved. There is then no way back to them.",
+                "Without it the service stops in that case, where the installation saves overwritten values."
+            ], false, 0);
     }
 
     public override CommandDocumentation? GetDocumentation() =>
@@ -88,6 +95,13 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
                         new CodeSampleArgument(_forceArg)
                     ],
                     description: "Update although the blueprint's CK models would break installed models (they become ResolveFailed)"),
+                new CodeSample(
+                    arguments:
+                    [
+                        new CodeSampleArgument(_targetVersionArg, "Eda.Adapter-1.2.0"),
+                        new CodeSampleArgument(_allowWithoutSnapshotArg)
+                    ],
+                    description: "Update also when the overwritten values cannot be saved"),
             ],
             Notes:
             [
@@ -102,6 +116,9 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
                 "Against services older than the blanking protection (AB#6315) the update behaves as before and no blanking list is reported.",
                 "Tenant upgrade guard: the CK models the target blueprint installs or raises are judged as one set against the installed models. A set that would break an installed model is refused with CK_UPGRADE_BLOCKED before the first change (blockers are listed, nothing is changed); --force overrides it and needs the data model management role.",
                 "With --dry-run the blockers are listed and nothing is written, whether or not --force is given.",
+                "Can the update be undone: the command says yes, or no with one line per cause (e.g. CkMigration, MigrationMode, ArchiveChange, PreviousVersionRejectsCkModel, NoSnapshot), or not known when the service gave no verdict. Not known is never a yes.",
+                "Where the installation saves overwritten values (off by default), the command prints the id of the snapshot; read it with GetBlueprintSnapshot. The update stops before it writes an entity when the values cannot be saved (BLUEPRINT_SNAPSHOT_FAILED, BLUEPRINT_SNAPSHOT_TOO_LARGE; --allow-without-snapshot overrides) or when another update of the blueprint runs (BLUEPRINT_UPDATE_RUNNING). The message says whether something was changed.",
+                "An asset repository older than the snapshots ignores --allow-without-snapshot: the update runs and the command says that it is not known whether values were saved.",
             ]);
 
     public override async Task Execute()
@@ -120,6 +137,7 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
         var allowBlanking = CommandArgumentValue.IsArgumentUsed(_allowBlankingArg);
         var forceBreakingUpdate = CommandArgumentValue.IsArgumentUsed(_forceArg) ||
                                   CommandArgumentValue.IsArgumentUsed(_forceBreakingUpdateArg);
+        var allowWithoutSnapshot = CommandArgumentValue.IsArgumentUsed(_allowWithoutSnapshotArg);
         var confirmations = ParseConfirmations();
 
         if (allowBlanking)
@@ -145,7 +163,8 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             DryRun = dryRun,
             AllowBlanking = allowBlanking,
             ConfirmedBlankings = allowBlanking || confirmations.Count == 0 ? null : confirmations,
-            ForceBreakingUpdate = forceBreakingUpdate
+            ForceBreakingUpdate = forceBreakingUpdate,
+            Snapshot = BlueprintSnapshotReport.RequestValue(allowWithoutSnapshot)
         };
 
         BlueprintUpdateResultDto result;
@@ -156,6 +175,10 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
         catch (CkUpgradeBlockedException blocked)
         {
             throw BlueprintUpgradeGuardReport.Refused(Logger, "update", targetVersion, blocked, "--force");
+        }
+        catch (BlueprintSnapshotException stopped)
+        {
+            throw BlueprintSnapshotReport.Stopped("update", targetVersion, stopped);
         }
 
         Logger.LogInformation(dryRun
@@ -172,6 +195,7 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             BlueprintUpgradeGuardReport.LogForced(Logger, "--force", result.Blockers);
         }
 
+        BlueprintSnapshotReport.LogUpdate(Logger, result, dryRun, allowWithoutSnapshot);
         ReportBlanking(result.BlankedAttributes, dryRun, allowBlanking ? [] : confirmations);
         BlueprintBlanking.ReportTenantOwned(
             Logger, dryRun, result.TenantOwnedSkipped, result.TenantOwnedStaysDeleted,
@@ -185,24 +209,23 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
     {
         foreach (var addition in additions)
         {
-            var archive = string.IsNullOrEmpty(addition.ArchiveWellKnownName)
-                ? addition.ArchiveRtId
-                : $"{addition.ArchiveRtId} ('{addition.ArchiveWellKnownName}')";
+            var archive = BlueprintArchiveActivationReport.Label(addition.ArchiveRtId, addition.ArchiveWellKnownName);
+            var column = BlueprintSnapshotText.Visible(addition.Column);
             if (addition.Error != null)
             {
                 Logger.LogError("Column '{Column}' could not be added to archive {Archive}: {Error}. Apply the update again to retry.",
-                    addition.Column, archive, addition.Error);
+                    column, archive, BlueprintSnapshotText.Visible(addition.Error));
             }
             else if (addition.IsComputed)
             {
                 Logger.LogInformation(
                     "Computed column '{Column}' added to archive {Archive}; its backfill runs as job {JobId} (follow it with ListRecomputeJobs)",
-                    addition.Column, archive, addition.BackfillJobRtId ?? "-");
+                    column, archive, BlueprintSnapshotText.Visible(addition.BackfillJobRtId ?? "-"));
             }
             else
             {
                 Logger.LogInformation("Column '{Column}' added to archive {Archive}; existing rows read null for it",
-                    addition.Column, archive);
+                    column, archive);
             }
         }
     }

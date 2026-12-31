@@ -147,15 +147,17 @@ internal static class BlueprintBlanking
         }
     }
 
-    private static List<string> FormatRows(List<string[]> rows)
+    /// <summary>Aligned text rows; the first row is the header. Control characters are shown (<see cref="BlueprintSnapshotText.Visible" />).</summary>
+    internal static List<string> FormatRows(List<string[]> rows)
     {
+        rows = rows.Select(r => r.Select(BlueprintSnapshotText.Visible).ToArray()).ToList();
         var widths = Enumerable.Range(0, rows[0].Length).Select(i => rows.Max(r => r[i].Length)).ToArray();
         return rows.Select(r => FormatRow(r, widths)).ToList();
     }
 
     /// <summary>The <c>--confirm-blanking</c> argument that would confirm this attribute.</summary>
     public static string ConfirmationArgument(BlueprintBlankedAttributeDto blanked) =>
-        $"--confirm-blanking {blanked.RtId}:{blanked.AttributeName}";
+        BlueprintSnapshotText.Visible($"--confirm-blanking {blanked.RtId}:{blanked.AttributeName}");
 
     public static bool SameAttribute(BlueprintBlankingConfirmationDto confirmation, BlueprintBlankedAttributeDto blanked) =>
         string.Equals(confirmation.RtId, blanked.RtId, StringComparison.OrdinalIgnoreCase) &&
