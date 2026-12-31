@@ -353,6 +353,103 @@ public sealed class BlueprintSnapshotCommandTests
         A.CallTo(() => _client.GetBlueprintSnapshotAsync("acme", SnapshotId, 2, 3, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
+    // An escape sequence, the one-character form of its start, a line break and a change of the writing direction.
+    private const string Hostile = "a\u001b[31m\u009b2J\n\u202eb";
+    private const string HostileShown = @"a\u001b[31m\u009b2J\u000a\u202eb";
+
+    private static BlueprintReversibilityDto HostileVerdict => new()
+    {
+        Reasons = [new BlueprintIrreversibleReasonDto { Cause = Hostile, Subject = Hostile, Message = Hostile }]
+    };
+
+    private static void AssertNothingInvisible(string text) => Assert.DoesNotContain(text.Replace("\n", ""),
+        c => char.IsControl(c) || c == '\u202e');
+
+    [Fact]
+    public async Task Get_ShowsControlCharactersOfEveryServerText_AndTheJsonKeepsTheValues()
+    {
+        A.CallTo(() => _client.GetBlueprintSnapshotAsync(A<string>._, A<string>._, A<int>._, A<int>._, A<CancellationToken>._))
+            .ReturnsLazily(() => new BlueprintSnapshotDetailsDto
+            {
+                SnapshotId = SnapshotId, BlueprintName = Hostile, FromVersion = Hostile, ToVersion = Hostile, Mode = Hostile,
+                State = Hostile, Reversibility = HostileVerdict, EntityCount = 1,
+                Entities =
+                [
+                    new BlueprintSnapshotEntityDto
+                    {
+                        Action = Hostile, CkTypeId = Hostile, RtId = Hostile, WellKnownName = Hostile, StateBefore = Hostile,
+                        Attributes = [new() { Name = Hostile, HadValue = true, IsWritten = true, Before = Hostile, Written = Hostile }],
+                        Associations =
+                        [
+                            new()
+                            {
+                                RoleId = Hostile, OriginCkTypeId = Hostile, OriginRtId = Hostile, TargetCkTypeId = Hostile,
+                                TargetRtId = Hostile
+                            }
+                        ]
+                    }
+                ]
+            });
+        async Task RunAsync(params string[] args)
+        {
+            var command = new GetBlueprintSnapshot(new RecordingLogger<GetBlueprintSnapshot>(), _console, Tenant, _client,
+                A.Fake<IAuthenticationService>());
+            command.CommandArgumentValue.ParseLayer(args);
+            await command.Execute();
+        }
+
+        await RunAsync("-id", SnapshotId);
+
+        Assert.Equal(7, _output.Count);
+        Assert.All(_output, line => Assert.DoesNotContain('\n', line));
+        AssertNothingInvisible(Output);
+        Assert.Contains($"('{HostileShown}')", _output[4]);
+        Assert.Contains(@"""a\u001b[31m\u009b2J\n\u202eb"" -> ", _output[5]);
+
+        _output.Clear();
+        await RunAsync("-id", SnapshotId, "-j");
+
+        using var json = JsonDocument.Parse(Assert.Single(_output));
+        var entity = json.RootElement.GetProperty("entities")[0];
+        Assert.Equal(Hostile, entity.GetProperty("wellKnownName").GetString());
+        Assert.Equal(Hostile, entity.GetProperty("attributes")[0].GetProperty("before").GetString());
+    }
+
+    [Fact]
+    public async Task TheOtherCommands_ShowControlCharactersOfEveryServerText()
+    {
+        var lost = new BlueprintNotRestorableAttributeDto
+        {
+            EntityId = Hostile, CkTypeId = Hostile, EntityWellKnownName = Hostile, AttributeName = Hostile
+        };
+
+        var preview = await PreviewAsync(new BlueprintUpdatePreviewDto
+        {
+            Reversibility = HostileVerdict, SnapshotError = Hostile, NotRestorable = [lost]
+        });
+        var install = await InstallAsync(
+        [
+            new BlueprintSnapshotReferenceDto { BlueprintName = Hostile, SnapshotId = Hostile, Reversibility = HostileVerdict }
+        ]);
+        _output.Clear();
+        await ListAsync([new BlueprintSnapshotDto { SnapshotId = Hostile, BlueprintName = Hostile, FromVersion = Hostile,
+            ToVersion = Hostile, State = Hostile }]);
+        A.CallTo(() => _client.ApplyBlueprintUpdateAsync(A<string>._, A<BlueprintUpdateRequestDto>._))
+            .Throws(new BlueprintSnapshotException(BlueprintSnapshotException.SnapshotFailed, "Shop-2.0.0", Hostile));
+        var stopped = await Assert.ThrowsAsync<ToolException>(() =>
+            NewUpdate(new RecordingLogger<UpdateBlueprint>()).Execute());
+
+        Assert.Equal(2, _output.Count);
+        Assert.All(preview.Entries.Concat(install.Entries).Select(e => e.Message).Concat(_output).Append(stopped.Message),
+            line =>
+            {
+                Assert.DoesNotContain('\n', line);
+                AssertNothingInvisible(line);
+            });
+        Assert.Contains(preview.Entries, e => e.Message.Contains($"('{HostileShown}')"));
+        Assert.Contains(HostileShown, stopped.Message);
+    }
+
     [Fact]
     public async Task Get_Json_CarriesTheAnswerOfTheService()
     {

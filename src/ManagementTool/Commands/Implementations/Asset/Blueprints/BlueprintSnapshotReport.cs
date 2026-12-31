@@ -25,7 +25,7 @@ internal static class BlueprintSnapshotReport
         {
             logger.LogWarning(
                 "The values the update overwrites cannot be saved: {Error}. UpdateBlueprint is then refused unless it runs with " +
-                "{Option}; try it without that option first.", preview.SnapshotError.TrimEnd('.'), AllowWithoutOption);
+                "{Option}; try it without that option first.", Visible(preview.SnapshotError.TrimEnd('.')), AllowWithoutOption);
         }
 
         LogNotRestorable(logger, preview.NotRestorable);
@@ -67,7 +67,7 @@ internal static class BlueprintSnapshotReport
 
         foreach (var snapshot in snapshots)
         {
-            LogVerdict(logger, $"Can the change of blueprint '{snapshot.BlueprintName}' be undone", snapshot.Reversibility,
+            LogVerdict(logger, $"Can the change of blueprint '{Visible(snapshot.BlueprintName)}' be undone", snapshot.Reversibility,
                 allowWithout);
             if (string.IsNullOrEmpty(snapshot.SnapshotId))
             {
@@ -93,7 +93,7 @@ internal static class BlueprintSnapshotReport
         var next = stopped.Code == BlueprintSnapshotException.UpdateRunning
             ? "Wait until it has finished and repeat the command."
             : $"Repeat the command with {AllowWithoutOption} to run it without a way back to the overwritten values.";
-        return new ToolException($"The {operation} of {blueprintId} was stopped ({stopped.Code}). {detail.Trim()} {next}", stopped);
+        return new ToolException($"The {operation} of {blueprintId} was stopped ({stopped.Code}). {Visible(detail.Trim())} {next}", stopped);
     }
 
     /// <summary><c>yes</c>, <c>no</c> or <c>unknown</c>.</summary>
@@ -103,7 +103,9 @@ internal static class BlueprintSnapshotReport
     /// <summary>One line per cause.</summary>
     public static IEnumerable<string> ReasonLines(BlueprintReversibilityDto? verdict) =>
         (verdict?.Reasons ?? []).Select(r =>
-            r.Cause + (string.IsNullOrWhiteSpace(r.Subject) ? string.Empty : $" ({r.Subject})") + $": {r.Message}");
+            Visible(r.Cause + (string.IsNullOrWhiteSpace(r.Subject) ? string.Empty : $" ({r.Subject})") + $": {r.Message}"));
+
+    private static string Visible(string text) => BlueprintSnapshotText.Visible(text);
 
     // Every operation against an older service has no verdict; that is a warning only for an operator who gave up the backup.
     private static LogLevel UnknownLevel(bool allowWithout) => allowWithout ? LogLevel.Warning : LogLevel.Information;
@@ -128,7 +130,8 @@ internal static class BlueprintSnapshotReport
     private static void LogSnapshot(ILogger logger, string snapshotId, string? blueprintName) =>
         logger.LogInformation(
             "The overwritten values{Of} are saved as snapshot {SnapshotId}; read them with GetBlueprintSnapshot -id {SnapshotId}",
-            blueprintName == null ? string.Empty : $" of blueprint '{blueprintName}'", snapshotId, snapshotId);
+            blueprintName == null ? string.Empty : $" of blueprint '{Visible(blueprintName)}'",
+            Visible(snapshotId), Visible(snapshotId));
 
     private static void LogNoSnapshot(ILogger logger, BlueprintReversibilityDto? verdict, bool allowWithout)
     {
@@ -152,9 +155,11 @@ internal static class BlueprintSnapshotReport
         logger.LogWarning("The old value of {Count} attribute(s) is not saved and cannot be restored:", attributes.Count);
         foreach (var attribute in attributes)
         {
-            logger.LogWarning("  {EntityId}{Name} {CkTypeId}: {AttributeName}", attribute.EntityId,
-                string.IsNullOrEmpty(attribute.EntityWellKnownName) ? string.Empty : $" ('{attribute.EntityWellKnownName}')",
-                attribute.CkTypeId, attribute.AttributeName);
+            logger.LogWarning("  {EntityId}{Name} {CkTypeId}: {AttributeName}", Visible(attribute.EntityId),
+                string.IsNullOrEmpty(attribute.EntityWellKnownName)
+                    ? string.Empty
+                    : $" ('{Visible(attribute.EntityWellKnownName)}')",
+                Visible(attribute.CkTypeId), Visible(attribute.AttributeName));
         }
     }
 }

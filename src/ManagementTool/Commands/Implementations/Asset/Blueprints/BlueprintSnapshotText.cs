@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Meshmakers.Octo.Sdk.ServiceClient.AssetRepositoryServices.Blueprints;
 
@@ -21,12 +22,44 @@ internal static class BlueprintSnapshotText
             {
                 s.SnapshotId, s.BlueprintName, s.FromVersion, s.ToVersion, Time(s.CreatedAt), s.State,
                 BlueprintSnapshotReport.Word(s.Reversibility)
-            })
+            }.Select(Visible).ToArray())
             .Prepend(Header)
             .ToList());
 
     /// <summary>One snapshot: head, verdict, then per entity its attributes and associations.</summary>
-    public static IEnumerable<string> Lines(BlueprintSnapshotDetailsDto snapshot)
+    public static IEnumerable<string> Lines(BlueprintSnapshotDetailsDto snapshot) => RawLines(snapshot).Select(Visible);
+
+    /// <summary>
+    ///     A text of the service for one line of the terminal: control, line-separator and invisible format characters
+    ///     (e.g. an escape sequence in a name, or a change of the writing direction) are written as <c>\uXXXX</c>.
+    /// </summary>
+    public static string Visible(string text)
+    {
+        if (!text.Any(IsInvisible))
+        {
+            return text;
+        }
+
+        var visible = new StringBuilder(text.Length + 16);
+        foreach (var c in text)
+        {
+            if (IsInvisible(c))
+            {
+                visible.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                visible.Append(c);
+            }
+        }
+
+        return visible.ToString();
+    }
+
+    private static bool IsInvisible(char c) => char.GetUnicodeCategory(c) is UnicodeCategory.Control
+        or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+
+    private static IEnumerable<string> RawLines(BlueprintSnapshotDetailsDto snapshot)
     {
         yield return $"Snapshot {snapshot.SnapshotId} of {snapshot.BlueprintName}: {snapshot.FromVersion} -> " +
                      $"{snapshot.ToVersion} ({snapshot.Mode}), taken {Time(snapshot.CreatedAt)}, {snapshot.State}";
@@ -97,7 +130,7 @@ internal static class BlueprintSnapshotText
         !attribute.IsWritten ? "(not written)" :
         attribute.IsWithheld ? "(not shown)" : Quote(attribute.Written);
 
-    // JSON quoting keeps a value on one line and control characters off the terminal.
+    // JSON quoting shows where a value starts and ends; Visible covers the control characters it leaves as they are.
     private static string Quote(string? value) => value == null ? "(null)" : Newtonsoft.Json.JsonConvert.ToString(value);
 
     private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

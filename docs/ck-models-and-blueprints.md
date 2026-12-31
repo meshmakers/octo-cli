@@ -145,7 +145,8 @@ default), saves the values it overwrites. Nothing here undoes an update.
   the CK models can already be raised, and only the detail knows.
 - **`ListBlueprintSnapshots [-n <name>] [-j]`** and **`GetBlueprintSnapshot -id <id> [-sk] [-t] [-j]`** (`BlueprintSnapshotText`) are in
   `MachineReadableOutput.CommandNames`. A value is printed in quotes and escaped; a missing one says why in brackets, so a withheld
-  or unsaved value never looks empty. `isIncomplete` is printed as NOT SHOWN COMPLETELY. Values go to standard output only,
-  never to a log line.
+  or unsaved value never looks empty. Every text of the service in the text output and the log lines goes through
+  `BlueprintSnapshotText.Visible`, which writes control and invisible format characters as `\uXXXX`; the JSON is not touched.
+  `isIncomplete` is printed as NOT SHOWN COMPLETELY. Values go to standard output only, never to a log line.
 - An older asset repository has no such endpoints: `BlueprintSnapshotsUnsupportedException`, exit `-3`.
 - Tests: `BlueprintSnapshotCommandTests`.
