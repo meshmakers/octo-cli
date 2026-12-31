@@ -114,6 +114,7 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
     [Fact]
     public void CommandsWake_IsANewEmptyOwnerOnlyFile()
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "the live host agent needs macOS or Linux (Unix file modes)");
         var files = new WakeFiles(_dir);
         files.TouchCommands(DateTime.UtcNow);
 
@@ -125,6 +126,7 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
     [Fact]
     public void Rename_IsWrittenAsText_OwnerOnly()
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "the live host agent needs macOS or Linux (Unix file modes)");
         var files = new WakeFiles(_dir);
         Assert.True(files.WriteRename(Sid.ToUpperInvariant(), "AB#11410 live commands", DateTime.UtcNow));
 
@@ -157,6 +159,7 @@ public sealed class AgentHostLiveCommandsTests : IDisposable
     [Fact]
     public void HubMark_HoldsTheRefreshTime_AndGoesWhenDown()
     {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), "the live host agent needs macOS or Linux (Unix file modes)");
         var files = new WakeFiles(_dir);
         var now = new DateTime(2026, 12, 30, 20, 0, 0, DateTimeKind.Utc);
         files.MarkHub(true, now);
