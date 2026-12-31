@@ -67,7 +67,7 @@ public sealed class BlueprintSnapshotCommandTests
         Assert.Contains("Can the update be undone: no", warnings);
         Assert.Contains("MigrationMode (MigrationMode-subject): MigrationMode text", warnings);
         Assert.Contains("SomethingNew (SomethingNew-subject): SomethingNew text", warnings);
-        Assert.Contains("cannot be saved: too large. UpdateBlueprint is then refused unless it runs with --allow-without-snapshot", warnings);
+        Assert.Contains("can be saved: too large. If they cannot, UpdateBlueprint is refused unless it runs with --allow-without-snapshot", warnings);
         Assert.Contains("e1 ('one') Demo/A: password", warnings);
     }
 
@@ -114,7 +114,49 @@ public sealed class BlueprintSnapshotCommandTests
             LogLevel.Information);
 
         Assert.Contains("Can the update be undone: yes", log);
-        Assert.Contains($"GetBlueprintSnapshot -id {SnapshotId}", log);
+        Assert.Contains($"The overwritten values are saved as snapshot {SnapshotId}; read them with GetBlueprintSnapshot -id {SnapshotId}", log);
+    }
+
+    /// <summary>Migration mode, and a snapshot that could not be completed with -aws: the service answers with an id.</summary>
+    [Theory]
+    [InlineData("MigrationMode")]
+    [InlineData("NoSnapshot")]
+    [InlineData("SnapshotTooLarge", "NoSnapshot")]
+    [InlineData("CkMigration", "NoSnapshot")]
+    public async Task Update_ASnapshotWithoutTheValues_IsNeverCalledSaved(params string[] causes)
+    {
+        var result = new BlueprintUpdateResultDto { Success = true, SnapshotId = SnapshotId, Reversibility = No(causes) };
+
+        var warnings = await UpdateAsync(result, LogLevel.Warning, "-aws");
+        var all = await UpdateAsync(result, null, "-aws");
+
+        Assert.Contains($"Snapshot {SnapshotId} was created, but holds none or only a part of the overwritten values", warnings);
+        Assert.DoesNotContain("are saved", all);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_ASnapshotTheAnswerDoesNotJudge_IsNotKnown(bool newCause)
+    {
+        var log = await UpdateAsync(new BlueprintUpdateResultDto
+        {
+            Success = true, SnapshotId = SnapshotId, Reversibility = newCause ? No("CkMigration", "SomethingNew") : null
+        }, null);
+
+        Assert.Contains($"Does snapshot {SnapshotId} hold the overwritten values: not known", log);
+        Assert.DoesNotContain("are saved", log);
+    }
+
+    [Fact]
+    public async Task Update_NamesWhatIsMissingInASavedSnapshot()
+    {
+        var log = await UpdateAsync(new BlueprintUpdateResultDto
+        {
+            Success = true, SnapshotId = SnapshotId, Reversibility = No("CkMigration", "ArchiveChange"), NotRestorable = Lost
+        }, LogLevel.Information);
+
+        Assert.Contains($"are saved as snapshot {SnapshotId}, except what the CK model migration changed and the attributes listed below;", log);
     }
 
     [Fact]
@@ -124,7 +166,7 @@ public sealed class BlueprintSnapshotCommandTests
 
         Assert.Contains("Can the update be undone: no", log);
         Assert.Contains("NoSnapshot", log);
-        Assert.Contains("The overwritten values were not saved.", log);
+        Assert.Contains("The overwritten values were not saved; there is no way back to them.", log);
     }
 
     [Fact]
@@ -201,9 +243,34 @@ public sealed class BlueprintSnapshotCommandTests
 
         Assert.Contains("Can the change of blueprint 'Shop' be undone: yes", Joined(logger, LogLevel.Information));
         Assert.Contains($"GetBlueprintSnapshot -id {SnapshotId}", Joined(logger, LogLevel.Information));
+        Assert.Contains($"of blueprint 'Shop' are saved as snapshot {SnapshotId}, except values a warning names as not restorable;",
+            Joined(logger, LogLevel.Information));
         Assert.Contains("Can the change of blueprint 'Base' be undone: no", Joined(logger, LogLevel.Warning));
+        Assert.Contains("The overwritten values were not saved; there is no way back to them.", Joined(logger, LogLevel.Warning));
         A.CallTo(() => _client.ApplyBlueprintAsync("acme",
             A<BlueprintApplyRequestDto>.That.Matches(r => r.Snapshot == "AllowWithout"))).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Install_ASnapshotWithoutTheValues_IsNeverCalledSaved()
+    {
+        var logger = await InstallAsync(
+            [new BlueprintSnapshotReferenceDto { BlueprintName = "Shop", SnapshotId = SnapshotId, Reversibility = No("NoSnapshot") }], "-aws");
+
+        Assert.Contains($"Snapshot {SnapshotId} of blueprint 'Shop' was created, but holds none or only a part of the overwritten values",
+            Joined(logger, LogLevel.Warning));
+        Assert.DoesNotContain("are saved", Joined(logger));
+    }
+
+    /// <summary>Where nothing is saved the list is empty, also when a forced install overwrote values.</summary>
+    [Theory]
+    [InlineData("-f")]
+    [InlineData("-aws")]
+    public async Task Install_ThatMayHaveOverwrittenValues_WarnsThatThereIsNoWayBack(string option)
+    {
+        var logger = await InstallAsync([], option);
+
+        Assert.Contains("the overwritten values were not saved and there is no way back to them", Joined(logger, LogLevel.Warning));
     }
 
     [Fact]
@@ -439,6 +506,14 @@ public sealed class BlueprintSnapshotCommandTests
         var stopped = await Assert.ThrowsAsync<ToolException>(() =>
             NewUpdate(new RecordingLogger<UpdateBlueprint>()).Execute());
 
+        A.CallTo(() => _client.ApplyBlueprintAsync(A<string>._, A<BlueprintApplyRequestDto>._))
+            .Returns(new BlueprintApplyResultDto { Success = true, BlueprintId = "Shop-2.0.0", Snapshots = [], Warnings = [Hostile] });
+        var warned = new RecordingLogger<InstallBlueprint>();
+        await NewInstall(warned).Execute();
+        _output.RemoveAt(_output.Count - 1); // the JSON of the install
+        // Asserted on the texts: a log entry in a failure message holds raw control characters, and the runner then drops the result.
+        Assert.Contains(HostileShown, warned.Entries.Select(e => e.Message));
+
         Assert.Equal(2, _output.Count);
         Assert.All(preview.Entries.Concat(install.Entries).Select(e => e.Message).Concat(_output).Append(stopped.Message),
             line =>
@@ -446,7 +521,7 @@ public sealed class BlueprintSnapshotCommandTests
                 Assert.DoesNotContain('\n', line);
                 AssertNothingInvisible(line);
             });
-        Assert.Contains(preview.Entries, e => e.Message.Contains($"('{HostileShown}')"));
+        Assert.Contains(preview.Entries.Select(e => e.Message), m => m.Contains($"('{HostileShown}')"));
         Assert.Contains(HostileShown, stopped.Message);
     }
 

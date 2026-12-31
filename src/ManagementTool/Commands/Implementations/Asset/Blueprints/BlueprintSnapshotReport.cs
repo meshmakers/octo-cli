@@ -24,8 +24,8 @@ internal static class BlueprintSnapshotReport
         if (!string.IsNullOrWhiteSpace(preview.SnapshotError))
         {
             logger.LogWarning(
-                "The values the update overwrites cannot be saved: {Error}. UpdateBlueprint is then refused unless it runs with " +
-                "{Option}; try it without that option first.", Visible(preview.SnapshotError.TrimEnd('.')), AllowWithoutOption);
+                "The preview could not make sure that the overwritten values can be saved: {Error}. If they cannot, UpdateBlueprint is " +
+                "refused unless it runs with {Option}; try it without that option first.", Visible(preview.SnapshotError.TrimEnd('.')), AllowWithoutOption);
         }
 
         LogNotRestorable(logger, preview.NotRestorable);
@@ -37,7 +37,8 @@ internal static class BlueprintSnapshotReport
         LogVerdict(logger, "Can the update be undone", result.Reversibility, allowWithout);
         if (!string.IsNullOrEmpty(result.SnapshotId))
         {
-            LogSnapshot(logger, result.SnapshotId, null);
+            LogSnapshot(logger, result.SnapshotId, null, result.Reversibility,
+                result.NotRestorable.Count > 0 ? "the attributes listed below" : null);
         }
         else if (!dryRun)
         {
@@ -49,7 +50,7 @@ internal static class BlueprintSnapshotReport
 
     /// <summary>The snapshots of the installed blueprints an install changed.</summary>
     public static void LogInstall(ILogger logger, IReadOnlyCollection<BlueprintSnapshotReferenceDto>? snapshots,
-        bool allowWithout)
+        bool allowWithout, bool force)
     {
         if (snapshots == null)
         {
@@ -60,8 +61,10 @@ internal static class BlueprintSnapshotReport
 
         if (snapshots.Count == 0)
         {
-            logger.LogInformation(
-                "No snapshot: the installation changed no installed blueprint, or overwritten values are not saved here.");
+            // The answer does not tell whether an installed blueprint changed; if one did, its values are not saved.
+            logger.Log(force || allowWithout ? LogLevel.Warning : LogLevel.Information,
+                "No snapshot. If the installation changed an installed blueprint, the overwritten values were not saved and there " +
+                "is no way back to them.");
             return;
         }
 
@@ -75,7 +78,9 @@ internal static class BlueprintSnapshotReport
             }
             else
             {
-                LogSnapshot(logger, snapshot.SnapshotId, snapshot.BlueprintName);
+                // The answer of an install names lost attributes only in the text of its warnings.
+                LogSnapshot(logger, snapshot.SnapshotId, snapshot.BlueprintName, snapshot.Reversibility,
+                    "values a warning names as not restorable");
             }
         }
     }
@@ -127,11 +132,65 @@ internal static class BlueprintSnapshotReport
         }
     }
 
-    private static void LogSnapshot(ILogger logger, string snapshotId, string? blueprintName) =>
-        logger.LogInformation(
-            "The overwritten values{Of} are saved as snapshot {SnapshotId}; read them with GetBlueprintSnapshot -id {SnapshotId}",
-            blueprintName == null ? string.Empty : $" of blueprint '{Visible(blueprintName)}'",
-            Visible(snapshotId), Visible(snapshotId));
+    // Causes that do not keep the blueprint's overwritten values out of the snapshot. Any other cause is one of the next list or new.
+    private static readonly string[] CausesWithSavedValues =
+        [CkMigration, "ArchiveChange", "PreviousVersionRejectsCkModel", "PreviousVersionUnavailable"];
+
+    // Causes with which a snapshot holds none or only a part of the overwritten values, although it has an id.
+    private static readonly string[] CausesWithoutSavedValues = ["NoSnapshot", "MigrationMode", "SnapshotTooLarge"];
+
+    private const string CkMigration = "CkMigration";
+
+    /// <summary>
+    ///     Whether a snapshot with an id holds the overwritten values: true only when the verdict proves it, false when a
+    ///     cause says that they are missing, null when the answer does not tell (no verdict, or a cause this version does
+    ///     not know).
+    /// </summary>
+    internal static bool? HoldsOverwrittenValues(BlueprintReversibilityDto? verdict)
+    {
+        if (verdict == null)
+        {
+            return null;
+        }
+
+        var causes = verdict.Reasons.Select(r => r.Cause).ToList();
+        if (causes.Any(CausesWithoutSavedValues.Contains))
+        {
+            return false;
+        }
+
+        return causes.All(CausesWithSavedValues.Contains) && (verdict.IsReversible || causes.Count > 0) ? true : null;
+    }
+
+    private static void LogSnapshot(ILogger logger, string snapshotId, string? blueprintName, BlueprintReversibilityDto? verdict,
+        string? except)
+    {
+        var id = Visible(snapshotId);
+        var of = blueprintName == null ? string.Empty : $" of blueprint '{Visible(blueprintName)}'";
+        switch (HoldsOverwrittenValues(verdict))
+        {
+            case true:
+                var missing = new[]
+                {
+                    verdict!.Reasons.Any(r => r.Cause == CkMigration) ? "what the CK model migration changed" : null, except
+                }.OfType<string>().ToList();
+                logger.LogInformation(
+                    "The overwritten values{Of} are saved as snapshot {SnapshotId}{Except}; read them with GetBlueprintSnapshot -id {SnapshotId}",
+                    of, id, missing.Count == 0 ? string.Empty : $", except {string.Join(" and ", missing)}", id);
+                break;
+            case false:
+                logger.LogWarning(
+                    "Snapshot {SnapshotId}{Of} was created, but holds none or only a part of the overwritten values; there is no way " +
+                    "back to the others. GetBlueprintSnapshot -id {SnapshotId} shows what it holds",
+                    id, of, id);
+                break;
+            default:
+                logger.LogWarning(
+                    "Does snapshot {SnapshotId}{Of} hold the overwritten values: not known. GetBlueprintSnapshot -id {SnapshotId} shows what it holds",
+                    id, of, id);
+                break;
+        }
+    }
 
     private static void LogNoSnapshot(ILogger logger, BlueprintReversibilityDto? verdict, bool allowWithout)
     {
@@ -141,7 +200,7 @@ internal static class BlueprintSnapshotReport
         }
         else
         {
-            logger.LogWarning("The overwritten values were not saved.");
+            logger.LogWarning("The overwritten values were not saved; there is no way back to them.");
         }
     }
 

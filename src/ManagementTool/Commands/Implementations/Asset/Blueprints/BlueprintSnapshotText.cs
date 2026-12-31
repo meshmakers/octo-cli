@@ -22,7 +22,7 @@ internal static class BlueprintSnapshotText
             {
                 s.SnapshotId, s.BlueprintName, s.FromVersion, s.ToVersion, Time(s.CreatedAt), s.State,
                 BlueprintSnapshotReport.Word(s.Reversibility)
-            }.Select(Visible).ToArray())
+            })
             .Prepend(Header)
             .ToList());
 

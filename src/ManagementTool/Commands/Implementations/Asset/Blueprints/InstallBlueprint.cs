@@ -97,7 +97,7 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
                 "The tenant upgrade guard judges the CK models the blueprint installs or raises as one set against the installed models (same rules and output as ImportFromCatalog).",
                 "--force re-applies the seed data of an already installed version; it does not override the guard. Use --forceBreakingUpdate for that.",
                 "A refused install changes nothing: no CK model, no installation record, no seed data.",
-                "An install that raises or re-applies installed blueprints says per blueprint whether the change can be undone (yes, no with one line per cause, or not known) and, where the installation saves overwritten values (off by default), the id of the snapshot; read it with GetBlueprintSnapshot. A first install overwrites nothing and has no snapshot. The JSON carries snapshots; null means not known, never yes.",
+                "Where the installation saves overwritten values (off by default), an install that raises or re-applies installed blueprints says per blueprint whether the change can be undone (yes, no with one line per cause, or not known) and names the snapshot; read it with GetBlueprintSnapshot. Elsewhere it gives no verdict: there is no way back to values it overwrote. A first install overwrites nothing and has no snapshot. The JSON carries snapshots; null means not known, never yes.",
                 "The install stops when the overwritten values cannot be saved (BLUEPRINT_SNAPSHOT_FAILED, BLUEPRINT_SNAPSHOT_TOO_LARGE; --allow-without-snapshot overrides) or when another update of the blueprint runs (BLUEPRINT_UPDATE_RUNNING). The message says whether something was changed. An asset repository older than the snapshots ignores the option.",
                 "Archives the seed creates are activated and new rollups are backfilled; the output lists each archive (activated, skipped with a reason, failed) and the backfill job ids. On a tenant without stream data the install succeeds, the archives are left out and a warning says so.",
                 "--child-tenant-id <tenant> installs into a child tenant (at any depth) of the context's tenant with your " +
@@ -191,7 +191,7 @@ internal class InstallBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
             "Blueprint '{BlueprintId}' applied to tenant '{TenantId}' (mode={Mode}, seedFiles={SeedFiles})",
             result.BlueprintId, result.TenantId, result.ApplicationMode, result.SeedDataFilesApplied);
 
-        BlueprintSnapshotReport.LogInstall(Logger, result.Snapshots, allowWithoutSnapshot);
+        BlueprintSnapshotReport.LogInstall(Logger, result.Snapshots, allowWithoutSnapshot, force);
         BlueprintArchiveActivationReport.Log(Logger, result.ArchiveActivations, result.Warnings);
 
         var resultString = JsonConvert.SerializeObject(result, Formatting.Indented);

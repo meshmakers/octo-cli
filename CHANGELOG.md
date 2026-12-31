@@ -9,7 +9,10 @@ All notable changes to octo-cli are listed here. Newest first.
   attributes whose old value cannot be restored and the id of the snapshot with the overwritten values. `--allow-without-snapshot`
   (`-aws`) at `UpdateBlueprint` and `InstallBlueprint` runs also when the values cannot be saved. `ListBlueprintSnapshots` lists the
   snapshots of the tenant, `GetBlueprintSnapshot -id <id>` shows the old and the new value per entity and attribute (both
-  with `-j` for JSON). Snapshots need an asset repository that offers them and an installation that saves them.
+  with `-j` for JSON). Snapshots need an asset repository that offers them and an installation that saves them; elsewhere
+  `InstallBlueprint` gives no verdict and says that there is no way back to overwritten values. The output calls the values saved
+  only when the verdict proves it: a snapshot can exist and hold none or only a part of them. Control characters in names and texts
+  of the service are shown as `\uXXXX`.
 
 - AB#5373 New: `GetIndexStates` lists the indexes declared by the CK models of the tenant that failed or are missing in the
   database (`-m <model>`, `-t <type>`, `-all` for every index, `-j` for JSON). Exit code `-14`: at least one index failed or is

@@ -131,12 +131,18 @@ The asset repository judges whether a blueprint update can be undone and, where 
 default), saves the values it overwrites. Nothing here undoes an update.
 
 - **Verdict** (`BlueprintSnapshotReport`): `PreviewBlueprintUpdate` and `UpdateBlueprint` (also `--dry-run`) log yes, or no with one line
-  per cause; `InstallBlueprint` does it per installed blueprint it changed. Causes are printed as the service names them, so a new one
+  per cause; `InstallBlueprint` does it per installed blueprint it changed, but only where values are saved. Elsewhere its answer is
+  an empty list, which does not tell whether something was overwritten: the output says that there is then no way back, as a warning
+  with `--force` or `--allow-without-snapshot`. Causes are printed as the service names them, so a new one
   needs no change here. The verdict changes no exit code.
 - **A null verdict is "not known", never yes.** It comes from an older asset repository, or from a preview that was not judged. The JSON
   of the commands keeps the null. It is an information line, and a warning together with `--allow-without-snapshot`.
-- Also logged: the snapshot id, the attributes whose old value cannot be restored (identity only) and, in the preview, why the values
-  cannot be saved.
+- **"Saved" needs a proof** (`HoldsOverwrittenValues`). A snapshot id alone is none: in `Migration` mode, and when a snapshot could
+  not be completed with `--allow-without-snapshot`, the service returns an id although values are missing. The causes `NoSnapshot`,
+  `MigrationMode` and `SnapshotTooLarge` read "holds none or only a part of the overwritten values"; no verdict, or a cause this
+  version does not know, reads "not known". With `CkMigration` the values are saved except what the migration changed.
+- Also logged: the attributes whose old value cannot be restored (identity only; an install names them only in its warnings) and,
+  in the preview, why it could not make sure that the values can be saved.
 - **`--allow-without-snapshot` (`-aws`)** at `UpdateBlueprint` and `InstallBlueprint` sends `snapshot: AllowWithout`. `Required` is not
   offered: it is the default where values are saved and a 400 elsewhere. An older asset repository ignores the option; the
   operation runs and the output says that the backup state is not known.
@@ -145,8 +151,9 @@ default), saves the values it overwrites. Nothing here undoes an update.
   the CK models can already be raised, and only the detail knows.
 - **`ListBlueprintSnapshots [-n <name>] [-j]`** and **`GetBlueprintSnapshot -id <id> [-sk] [-t] [-j]`** (`BlueprintSnapshotText`) are in
   `MachineReadableOutput.CommandNames`. A value is printed in quotes and escaped; a missing one says why in brackets, so a withheld
-  or unsaved value never looks empty. Every text of the service in the text output and the log lines goes through
-  `BlueprintSnapshotText.Visible`, which writes control and invisible format characters as `\uXXXX`; the JSON is not touched.
+  or unsaved value never looks empty. The texts of the service in the snapshot output, the verdict lines, the tables, the
+  archive lines and the warnings go through `BlueprintSnapshotText.Visible`, which writes control and invisible format characters
+  as `\uXXXX`; the JSON is not touched. The blockers of the upgrade guard (CK model names) are printed as they are.
   `isIncomplete` is printed as NOT SHOWN COMPLETELY. Values go to standard output only, never to a log line.
 - An older asset repository has no such endpoints: `BlueprintSnapshotsUnsupportedException`, exit `-3`.
-- Tests: `BlueprintSnapshotCommandTests`.
+- Tests: `BlueprintSnapshotCommandTests`, `BlueprintArchiveActivationCommandTests`.

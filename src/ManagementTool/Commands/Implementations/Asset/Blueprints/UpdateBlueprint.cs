@@ -209,24 +209,23 @@ internal class UpdateBlueprint : ServiceClientOctoCommand<IAssetServicesClient>
     {
         foreach (var addition in additions)
         {
-            var archive = string.IsNullOrEmpty(addition.ArchiveWellKnownName)
-                ? addition.ArchiveRtId
-                : $"{addition.ArchiveRtId} ('{addition.ArchiveWellKnownName}')";
+            var archive = BlueprintArchiveActivationReport.Label(addition.ArchiveRtId, addition.ArchiveWellKnownName);
+            var column = BlueprintSnapshotText.Visible(addition.Column);
             if (addition.Error != null)
             {
                 Logger.LogError("Column '{Column}' could not be added to archive {Archive}: {Error}. Apply the update again to retry.",
-                    addition.Column, archive, addition.Error);
+                    column, archive, BlueprintSnapshotText.Visible(addition.Error));
             }
             else if (addition.IsComputed)
             {
                 Logger.LogInformation(
                     "Computed column '{Column}' added to archive {Archive}; its backfill runs as job {JobId} (follow it with ListRecomputeJobs)",
-                    addition.Column, archive, addition.BackfillJobRtId ?? "-");
+                    column, archive, BlueprintSnapshotText.Visible(addition.BackfillJobRtId ?? "-"));
             }
             else
             {
                 Logger.LogInformation("Column '{Column}' added to archive {Archive}; existing rows read null for it",
-                    addition.Column, archive);
+                    column, archive);
             }
         }
     }
