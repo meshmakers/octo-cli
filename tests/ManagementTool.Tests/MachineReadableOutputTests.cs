@@ -21,6 +21,8 @@ public sealed class MachineReadableOutputTests
     [InlineData("octo-cli", "-c", "GetOperation", "-id", "x", "-j")]
     [InlineData("octo-cli", "-c", "GetIndexUpgradeState", "-all", "-j")]
     [InlineData("octo-cli", "-c", "GetIndexStates", "-j")]
+    [InlineData("octo-cli", "-c", "ListBlueprintSnapshots", "-j")]
+    [InlineData("octo-cli", "-c", "GetBlueprintSnapshot", "-id", "x", "-j")]
     [InlineData("octo-cli", "--context", "ctx", "-c", "listoperations", "-j")]
     public void OperationCommands_AreRecognised_SoTheirJsonCanBePiped(params string[] args) =>
         Assert.True(MachineReadableOutput.IsRequested(args));

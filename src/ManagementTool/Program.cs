@@ -382,6 +382,8 @@ internal static class Program
         services.AddTransient<ICommand, GetBlueprintHistory>();
         services.AddTransient<ICommand, PreviewBlueprintUpdate>();
         services.AddTransient<ICommand, UpdateBlueprint>();
+        services.AddTransient<ICommand, ListBlueprintSnapshots>();
+        services.AddTransient<ICommand, GetBlueprintSnapshot>();
         services.AddTransient<ICommand, ListBlueprintInstallations>();
         services.AddTransient<ICommand, UninstallBlueprint>();
 

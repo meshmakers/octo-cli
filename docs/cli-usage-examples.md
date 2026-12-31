@@ -111,6 +111,12 @@ octo-cli -c PreviewBlueprintUpdate -tv MyBlueprint-2.0.0 -fob       # --failOnBl
 octo-cli -c UpdateBlueprint -tv MyBlueprint-2.0.0 -f                # --force (= --forceBreakingUpdate): proceed although installed models break
 octo-cli -c InstallBlueprint -b MyBlueprint-2.0.0 -fbu              # --forceBreakingUpdate (InstallBlueprint -f already means re-apply)
 
+# Blueprint snapshots: can the update be undone (yes, no with the causes, not known), and which values did it overwrite.
+# Values are saved only where the installation has it switched on (off by default). There is no undo command.
+octo-cli -c UpdateBlueprint -tv MyBlueprint-2.0.0 -aws              # --allow-without-snapshot: update also when the old values cannot be saved
+octo-cli -c ListBlueprintSnapshots -n MyBlueprint                   # snapshots of one blueprint, newest first (-j: JSON)
+octo-cli -c GetBlueprintSnapshot -id <snapshotId>                   # old and new value per entity and attribute (-sk/-t = page, -j: JSON)
+
 # Blueprint archives: InstallBlueprint and UpdateBlueprint log what happened to the archives of the seed (BlueprintArchiveActivationReport):
 # a summary ("3 Activated, 1 SkippedStreamDataDisabled ...; 1 rollup backfill(s) queued"), the backfill job id per new rollup (follow with ListRecomputeJobs),
 # a warning per skipped archive and per service warning, an error per failed archive. InstallBlueprint also prints the JSON result with archiveActivations.

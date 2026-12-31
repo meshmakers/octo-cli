@@ -4,6 +4,13 @@ All notable changes to octo-cli are listed here. Newest first.
 
 ## Unreleased
 
+- AB#11302 New: `PreviewBlueprintUpdate`, `UpdateBlueprint` (also `--dry-run`) and `InstallBlueprint` say whether the change can
+  be undone: yes, no with one line per cause, or not known when the asset repository gives no verdict. They also name the
+  attributes whose old value cannot be restored and the id of the snapshot with the overwritten values. `--allow-without-snapshot`
+  (`-aws`) at `UpdateBlueprint` and `InstallBlueprint` runs also when the values cannot be saved. `ListBlueprintSnapshots` lists the
+  snapshots of the tenant, `GetBlueprintSnapshot -id <id>` shows the old and the new value per entity and attribute (both
+  with `-j` for JSON). Snapshots need an asset repository that offers them and an installation that saves them.
+
 - AB#5373 New: `GetIndexStates` lists the indexes declared by the CK models of the tenant that failed or are missing in the
   database (`-m <model>`, `-t <type>`, `-all` for every index, `-j` for JSON). Exit code `-14`: at least one index failed or is
   missing; `-15`: none is known to be, but at least one state is unknown. `LibraryStatus` has a new column INDEXES with the

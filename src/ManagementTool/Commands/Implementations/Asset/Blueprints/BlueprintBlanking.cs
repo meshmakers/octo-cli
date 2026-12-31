@@ -147,7 +147,8 @@ internal static class BlueprintBlanking
         }
     }
 
-    private static List<string> FormatRows(List<string[]> rows)
+    /// <summary>Aligned text rows; the first row is the header.</summary>
+    internal static List<string> FormatRows(List<string[]> rows)
     {
         var widths = Enumerable.Range(0, rows[0].Length).Select(i => rows.Max(r => r[i].Length)).ToArray();
         return rows.Select(r => FormatRow(r, widths)).ToList();
